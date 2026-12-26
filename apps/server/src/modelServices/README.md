@@ -253,9 +253,10 @@ contain credentials. This covers prepared routes and discovered model `baseUrl` 
 `request.prepare`, and must declare `models.discover` to provide the catalog.
 Other methods are optional; absent capabilities fail calls.
 
-`configSchema` is optional. Properties have type `string`, `boolean`, `integer`
-or `number`; `required` names only declared properties and is enforced; `enum`
-applies only to strings; `default` matches the field type and enum. Optional
+`configSchema` is optional. Properties have type `string`, `boolean`, `integer`,
+`number` or `array`; `required` names only declared properties and is enforced.
+`enum` supplies string choices for strings or array members. `default` matches
+the field type and enum. Optional
 hints are `title`, `description`, `placeholder`, `visibleWhen`, `order` and
 `default`, validated for shape but not injected into `driver.config`.
 `secret: true` fields belong in `driver.secrets`; all others belong in
@@ -263,6 +264,45 @@ hints are `title`, `description`, `placeholder`, `visibleWhen`, `order` and
 Secrets may be literal strings or secret references resolved by the host before
 `plugin.initialize`; plaintext secrets are passed to the trusted plugin. Without
 a schema, `driver.config` and resolved `driver.secrets` pass through as-is.
+
+Use `section` to group fields under a collapsible heading. Array fields store
+unique nonempty strings, not comma-separated text. `multi-select` is the
+default widget; `ordered-list` stores checked items in priority order.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "exclude": {
+      "type": "array",
+      "widget": "multi-select",
+      "optionsSource": "dynamic",
+      "section": "Routing"
+    },
+    "priority": {
+      "type": "array",
+      "widget": "ordered-list",
+      "enum": ["east", "west"],
+      "default": ["west", "east"],
+      "section": "Routing"
+    }
+  }
+}
+```
+
+For live choices, declare `config.options` in the manifest and initialization
+response. Instead of `enum`, set `optionsSource: "dynamic"` on a non-secret
+string or array. Required dynamic fields need a default so the service can
+be saved before the first lookup. Opening the editor or refreshing a field
+queries the enabled, saved service. The plugin receives `{ "field": "exclude" }`
+and returns an array, e.g. `[{"value":"team","label":"Team","description":"Shared","badge":"Pro","disabled":false}]`.
+Values must be unique. Only `value` and `label` are required. Refreshing does
+not erase saved selections that are no longer offered.
+
+Recovery defaults to sequential retries for upstream tools and retries for
+upstream non-transient errors before output starts. Previously saved `false`
+values still apply. The 429 policy remains independent. Retries can repeat
+upstream work; adjust these switches under Recovery limits and timing.
 
 Plugin listing returns valid manifests without `command`/`args`; invalid
 manifests are omitted, and no RPC accepts a command or executable path.
@@ -376,6 +416,7 @@ Output lines are limited to 1 MiB.
 | `plugin.initialize`  | `{ hostVersion, serviceId, config, secrets }`                     | `{ capabilities: string[], healthy: boolean }`                          |
 | `request.prepare`    | `{ modelId, protocol, attempt, previousError?: { status: 401 } }` | `{ baseUrl?, headers?, overrideAuthHeaders?, expiresAt?, cacheScope? }` |
 | `models.discover`    | `{}`                                                              | `{ models: ModelServiceModel[] }`                                       |
+| `config.options`     | `{ field: string }`                                               | `ModelServicePluginOption[]`                                            |
 | `auth.status`        | `{}`                                                              | `ModelServicePluginAuth`                                                |
 | `auth.loginBegin`    | `{}`                                                              | `ModelServicePluginAuth`                                                |
 | `auth.loginComplete` | `{ code?: string }`                                               | `ModelServicePluginAuth`                                                |
@@ -416,7 +457,8 @@ and routing never prompts it interactively.
 Plugin management is RPC only, through
 `WS_METHODS.modelServicePlugin` (`"modelService.plugin"`, exposed as
 `serverEnvironment.modelServicePlugin`) for callers with the
-`providers:manage` scope. Input is `list` or a login action; `list` returns
+`providers:manage` scope. Input is `list`, `config.options` (with `serviceId`
+and `field`, returning `{ options: ModelServicePluginOption[] }`) or a login action; `list` returns
 `{ "plugins": ModelServicePluginInfo[] }` without `command`/`args`.
 
 Login actions accept `serviceId`; `auth.loginComplete` also accepts optional
@@ -440,8 +482,12 @@ Login actions accept `serviceId`; `auth.loginComplete` also accepts optional
 `auth.status`, `auth.loginBegin` and `auth.loginComplete` work only for an
 enabled `driver` service with the matching capability. They return
 `ModelServicePluginAuth` with `status`
-`authenticated`, `expired` or `unauthenticated`, plus optional `expiresAt`,
-`verificationUrl`, `userCode` and `message`. `verificationUrl` must be HTTPS
+`authenticated`, `expired`, `pending` or `unauthenticated`, plus optional `expiresAt`,
+`verificationUrl`, `userCode`, `requiresCode` and `message`. Only an unfinished
+`auth.loginBegin` opens verification. For device authorization, show the
+`userCode` on the verification site and accept `auth.loginComplete` with `{}`.
+Set `requiresCode: true` to ask the user for a separate authorization code
+and receive it as `{ code }`. `verificationUrl` must be HTTPS
 without credentials. The plugin owns the login exchange; `auth.loginBegin` and
 `auth.loginComplete` invalidate cached prepared routes.
 

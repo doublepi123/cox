@@ -21,6 +21,7 @@ import { act, render } from "../../../test/render";
 import "~/index.css";
 import { LANGUAGE_STORAGE_KEY, setLanguagePreference } from "../../i18n";
 import { parseLanguagePreference } from "../../i18n/language";
+import { formatDateTimeTimestamp } from "../../timestampFormat";
 
 const state = vi.hoisted(() => ({
   settings: null as unknown as UnifiedSettings,
@@ -1531,12 +1532,18 @@ describe("model services settings", () => {
     await expect
       .element(screen.getByRole("checkbox", { name: "Respect 429 cooldown", exact: true }))
       .not.toBeInTheDocument();
+    const retry429 = screen.getByRole("checkbox", {
+      name: "Retry all 429 responses, including quota limits",
+      exact: true,
+    });
+    await expect.element(retry429).not.toBeChecked();
+    await retry429.click();
+    await screen.getByText("Recovery limits and timing", { exact: true }).click();
     for (const name of [
-      "Retry all 429 responses, including quota limits",
       "Retry non-transient upstream errors (e.g. HTTP 400)",
       "Retry failed requests with upstream tools",
     ]) {
-      await expect.element(screen.getByRole("checkbox", { name, exact: true })).not.toBeChecked();
+      await expect.element(screen.getByRole("checkbox", { name, exact: true })).toBeChecked();
       await screen.getByRole("checkbox", { name, exact: true }).click();
     }
     await expect
@@ -1547,7 +1554,6 @@ describe("model services settings", () => {
         }),
       )
       .toBeChecked();
-    await screen.getByText("Recovery limits and timing", { exact: true }).click();
     await screen.getByLabelText("Backup delay (seconds)", { exact: true }).fill("2");
     await screen.getByLabelText("Reasoning backup delay (seconds)", { exact: true }).fill("5");
     await screen.getByLabelText("Maximum attempts (including backups)", { exact: true }).fill("7");
@@ -1557,8 +1563,8 @@ describe("model services settings", () => {
     expect(state.save.mock.calls[0]![0].input.patch.modelServices[id].recovery).toEqual({
       retryEnabled: false,
       retryOn429: true,
-      retryNonTransientErrors: true,
-      retryToolRequests: true,
+      retryNonTransientErrors: false,
+      retryToolRequests: false,
       hedgeEnabled: true,
       hedgeDelayMs: 2000,
       reasoningHedgeDelayMs: 5000,
@@ -1569,11 +1575,14 @@ describe("model services settings", () => {
     });
   });
   it("localizes the non-transient retry switch and warning with live language changes", async () => {
-    setup({ [id]: configured });
+    setup({
+      [id]: { ...configured, recovery: { ...configured.recovery, retryNonTransientErrors: false } },
+    });
     const originalLanguage = localStorage.getItem(LANGUAGE_STORAGE_KEY);
     setLanguagePreference("zh");
     try {
       await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+      await screen.getByText("恢复上限与等待时间", { exact: true }).click();
       const toggle = screen.getByRole("checkbox", {
         name: "重试非常规上游错误（如 HTTP 400）",
         exact: true,
@@ -2498,6 +2507,13 @@ describe("model service plugins", () => {
     const picker = screen.getByLabelText("Installed plugin", { exact: true });
     await expect.element(picker.getByRole("option", { name: "Acme Gateway" })).toHaveValue("acme");
     await picker.selectOptions("acme");
+    const advanced = screen.getByText("Advanced connection settings", { exact: true });
+    await expect.element(advanced).toBeVisible();
+    expect(advanced.element().closest("details")?.open).toBe(false);
+    await advanced.click();
+    const permissions = screen.getByText("Plugin permissions", { exact: true });
+    expect(permissions.element().closest("details")?.open).toBe(false);
+    await permissions.click();
     await expect
       .element(screen.getByLabelText("API protocol", { exact: true }))
       .toHaveValue("auto");
@@ -2764,7 +2780,111 @@ describe("model service plugins", () => {
     expect(screen.container.textContent).not.toContain("op://vault/item/key");
   });
 
-  it("localizes plugin device login", async () => {
+  it("refreshes saved plugin options without losing selections and saves priorities as arrays", async () => {
+    setup({
+      [id]: decodeService({
+        name: "Routes",
+        driver: { kind: "plugin:acme", config: { routes: ["a", "b"], blocked: ["old"] } },
+      }),
+    });
+    const routes: ModelServicePluginInfo = {
+      ...plugin,
+      capabilities: ["request.prepare", "config.options"],
+      configSchema: {
+        type: "object",
+        properties: {
+          blocked: {
+            type: "array",
+            widget: "multi-select",
+            optionsSource: "dynamic",
+            title: "Block list",
+            section: "Filters",
+          },
+          routes: {
+            type: "array",
+            widget: "ordered-list",
+            enum: ["a", "b", "c"],
+            title: "Priority",
+          },
+        },
+      },
+    };
+    let reads = 0;
+    state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
+      if (input.action === "list") return { _tag: "Success", value: { plugins: [routes] } };
+      reads++;
+      return {
+        _tag: "Success",
+        value: {
+          options: [
+            { value: "1", label: "First", badge: "Pro", description: "Billing" },
+            { value: "2", label: "Second", disabled: true },
+            ...(reads > 1 ? [{ value: "3", label: "Third" }] : []),
+          ],
+        },
+      };
+    });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    const filters = screen.getByText("Filters", { exact: true });
+    await expect.element(filters).toBeVisible();
+    expect(filters.element().closest("details")?.open).toBe(false);
+    await filters.click();
+    const first = screen.getByRole("checkbox", { name: "First", exact: true });
+    await first.click();
+    await expect
+      .element(screen.getByRole("checkbox", { name: "Second", exact: true }))
+      .toBeDisabled();
+    await expect.element(screen.getByText("Pro", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Billing", { exact: true })).toBeVisible();
+    await screen.getByRole("button", { name: "Refresh options" }).click();
+    await screen.getByRole("checkbox", { name: "Third", exact: true }).click();
+    await expect.element(first).toBeChecked();
+    await screen.getByRole("button", { name: "Move b up" }).click();
+    await expect.element(screen.getByRole("button", { name: "Move b up" })).toBeDisabled();
+    await screen.getByRole("button", { name: "Save and fetch models" }).click();
+    expect(state.plugin).toHaveBeenCalledWith({
+      environmentId,
+      input: { action: "config.options", serviceId: id, field: "blocked" },
+    });
+    expect(state.save.mock.calls[0]![0].input.patch.modelServices[id].driver.config).toEqual({
+      blocked: ["old", "1", "3"],
+      routes: ["b", "a"],
+    });
+  });
+
+  it("only offers device confirmation after login begins and never sends a code", async () => {
+    setup({ [id]: decodeService({ name: "Device", driver: { kind: "plugin:acme" } }) });
+    state.plugin.mockImplementation(async ({ input }: { input: { action: string } }) => {
+      if (input.action === "list") return { _tag: "Success", value: { plugins: [plugin] } };
+      const status = input.action === "auth.loginBegin" ? "pending" : "authenticated";
+      return {
+        _tag: "Success",
+        value: {
+          auth: { status, verificationUrl: "https://login.acme.test/device", userCode: "DEVICE" },
+        },
+      };
+    });
+    await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
+    const login = screen.getByRole("button", { name: "Sign in again", exact: true });
+    const complete = screen.getByRole("button", { name: "I've authorized", exact: true });
+    await expect.element(login).toBeVisible();
+    expect(screen.container.textContent).not.toContain("DEVICE");
+    expect(screen.container.textContent).not.toContain("Authorization code");
+    await expect.element(complete).not.toBeInTheDocument();
+    await login.click();
+    await expect.element(complete).toBeVisible();
+    await expect.element(screen.getByText("DEVICE", { exact: true })).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Authorization code");
+    await complete.click();
+    await expect.element(login).toBeVisible();
+    await expect.element(complete).not.toBeInTheDocument();
+    expect(state.plugin).toHaveBeenCalledWith({
+      environmentId,
+      input: { action: "auth.loginComplete", serviceId: id },
+    });
+  });
+
+  it("localizes plugin authorization code login", async () => {
     const authService = decodeService({
       name: "Auth API",
       baseUrl: "",
@@ -2792,6 +2912,7 @@ describe("model service plugins", () => {
             value: {
               auth: {
                 status: "unauthenticated",
+                requiresCode: true,
                 verificationUrl: "https://login.acme.test/device",
                 userCode: "ABCD-1234",
                 message: "Enter this code to sign in",
@@ -2812,9 +2933,9 @@ describe("model service plugins", () => {
       },
     );
     await using screen = await render(<EnvironmentModelServices environmentId={environmentId} />);
-    await expect
-      .element(screen.getByText("Expires: 2030-01-01T00:00:00.000Z", { exact: true }))
-      .toBeVisible();
+    const expired = formatDateTimeTimestamp("2030-01-01T00:00:00.000Z", "locale");
+    const renewed = formatDateTimeTimestamp("2031-01-01T00:00:00.000Z", "locale");
+    await expect.element(screen.getByText(`Expires: ${expired}`, { exact: true })).toBeVisible();
     await screen.getByRole("button", { name: "Sign in", exact: true }).click();
     const link = screen.getByRole("link", { name: "Open verification link", exact: true });
     await expect.element(link).toHaveAttribute("href", "https://login.acme.test/device");
@@ -2823,11 +2944,15 @@ describe("model service plugins", () => {
     await expect
       .element(screen.getByText("Enter this code to sign in", { exact: true }))
       .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Complete sign in", exact: true }))
+      .toBeDisabled();
     await screen.getByLabelText("Authorization code", { exact: true }).fill("device-code");
     await screen.getByRole("button", { name: "Complete sign in", exact: true }).click();
-    await expect
-      .element(screen.getByText("Expires: 2031-01-01T00:00:00.000Z", { exact: true }))
-      .toBeVisible();
+    await expect.element(screen.getByText(`Expires: ${renewed}`, { exact: true })).toBeVisible();
+    expect(screen.container.querySelector("form time")?.getAttribute("datetime")).toBe(
+      "2031-01-01T00:00:00.000Z",
+    );
     await expect
       .element(screen.getByRole("button", { name: "Sign in again", exact: true }))
       .toBeVisible();
@@ -2842,8 +2967,16 @@ describe("model service plugins", () => {
     const preference = localStorage.getItem(LANGUAGE_STORAGE_KEY);
     try {
       await act(() => setLanguagePreference("zh"));
-      await expect.element(screen.getByText("插件登录", { exact: true })).toBeVisible();
+      await expect.element(screen.getByText("已认证", { exact: true })).toBeVisible();
+      await expect
+        .element(screen.getByLabelText("授权码", { exact: true }))
+        .not.toBeInTheDocument();
+      await expect
+        .element(screen.getByRole("button", { name: "完成登录", exact: true }))
+        .not.toBeInTheDocument();
       await expect.element(screen.getByText("插件权限", { exact: true })).toBeVisible();
+      await screen.getByText("1 个主机 · 1 个环境变量", { exact: true }).click();
+      await screen.getByText("高级连接设置", { exact: true }).click();
       const host = screen.getByRole("checkbox", { name: "api.acme.test:8443", exact: true });
       await expect.element(host).toBeChecked();
       await expect.element(host).toBeDisabled();
@@ -2858,9 +2991,7 @@ describe("model service plugins", () => {
       await expect
         .element(screen.getByText("自动模式会优先使用每个模型声明或适配的协议。", { exact: true }))
         .toBeVisible();
-      await expect
-        .element(screen.getByText("过期时间：2031-01-01T00:00:00.000Z", { exact: true }))
-        .toBeVisible();
+      await expect.element(screen.getByText(`过期时间：${renewed}`, { exact: true })).toBeVisible();
       await screen.getByRole("button", { name: "重新登录", exact: true }).click();
       await expect
         .element(screen.getByRole("link", { name: "打开验证链接", exact: true }))
@@ -2869,9 +3000,7 @@ describe("model service plugins", () => {
       await expect.element(screen.getByText("ABCD-1234", { exact: true })).toBeVisible();
       await screen.getByLabelText("授权码", { exact: true }).fill("device-code");
       await screen.getByRole("button", { name: "完成登录", exact: true }).click();
-      await expect
-        .element(screen.getByText("过期时间：2031-01-01T00:00:00.000Z", { exact: true }))
-        .toBeVisible();
+      await expect.element(screen.getByText(`过期时间：${renewed}`, { exact: true })).toBeVisible();
       await expect
         .element(screen.getByRole("button", { name: "重新登录", exact: true }))
         .toBeVisible();

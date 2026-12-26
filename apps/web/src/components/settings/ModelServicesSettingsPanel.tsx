@@ -28,6 +28,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { useTranslation } from "../../i18n";
+import { formatDateTimeTimestamp } from "../../timestampFormat";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useEnvironmentScope } from "../../state/session";
@@ -467,6 +468,7 @@ function ModelServiceEditor({
   const [authStatus, setAuthStatus] = useState<"idle" | "ready" | "error">("idle");
   const [authError, setAuthError] = useState<string | null>(null);
   const [loginCode, setLoginCode] = useState("");
+  const [challenge, setChallenge] = useState<ModelServicePluginAuth | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
   const serviceProtocols = service ? modelServiceProtocols(service) : [];
   const legacy = Boolean(
@@ -483,7 +485,7 @@ function ModelServiceEditor({
   >(service?.encryptedReasoningReplay);
   const [error, setError] = useState<string | null>(null);
   const [saving, setBusy] = useState(false);
-  const busy = saving || tests.running;
+  const busy = saving || tests.running || loginBusy;
   const running = useRef(false);
   const selectedPlugin = plugins.find((plugin) => plugin.id === driverKind);
   const authCapabilities = selectedPlugin?.capabilities ?? [];
@@ -570,6 +572,7 @@ function ModelServiceEditor({
     };
   }, [authStatus, readOnly, savedPluginSelected, selectedPlugin, serviceType, t]);
   function resetPluginSession() {
+    setChallenge(null);
     setAuth(null);
     setAuthError(null);
     setAuthStatus("idle");
@@ -639,6 +642,8 @@ function ModelServiceEditor({
   }
   async function beginPluginLogin() {
     if (loginBusy) return;
+    setLoginCode("");
+    setChallenge(null);
     setLoginBusy(true);
     setAuthError(null);
     try {
@@ -649,6 +654,15 @@ function ModelServiceEditor({
       if (result._tag === "Success") {
         const value = result.value as { readonly auth?: ModelServicePluginAuth };
         setAuth(value.auth ?? null);
+        const next = value.auth;
+        if (
+          next &&
+          next.status !== "authenticated" &&
+          next.status !== "expired" &&
+          (next.status === "pending" || next.verificationUrl || next.userCode || next.requiresCode)
+        ) {
+          setChallenge(next);
+        }
         setAuthStatus("ready");
       } else {
         setAuthError(commandError(result) ?? t("Could not begin sign-in."));
@@ -659,11 +673,11 @@ function ModelServiceEditor({
     setLoginBusy(false);
   }
   async function completePluginLogin() {
-    if (loginBusy) return;
+    if (loginBusy || !challenge) return;
     setLoginBusy(true);
     setAuthError(null);
     try {
-      const code = loginCode.trim();
+      const code = challenge.requiresCode ? loginCode.trim() : "";
       const result = await pluginCommand({
         environmentId,
         input: {
@@ -680,7 +694,16 @@ function ModelServiceEditor({
         } else {
           setAuthStatus("idle");
         }
-        setLoginCode("");
+        if (
+          !value.auth ||
+          value.auth.status === "authenticated" ||
+          value.auth.status === "expired"
+        ) {
+          setChallenge(null);
+          setLoginCode("");
+        } else if (value.auth.status === "pending") {
+          setChallenge({ ...challenge, ...value.auth });
+        }
       } else {
         setAuthError(commandError(result) ?? t("Could not complete sign-in."));
       }
@@ -1026,7 +1049,7 @@ function ModelServiceEditor({
     );
     return fetchModels ? previewModels() : null;
   }
-  const verificationUrl = safeVerificationUrl(auth?.verificationUrl);
+  const verificationUrl = safeVerificationUrl(challenge?.verificationUrl);
   const automaticModelProtocols = Boolean(
     service &&
     service.driver !== undefined &&
@@ -1040,7 +1063,9 @@ function ModelServiceEditor({
         ? t("Authenticated")
         : auth.status === "expired"
           ? t("Expired")
-          : t("Not signed in");
+          : challenge || auth.status === "pending"
+            ? t("Waiting for authorization")
+            : t("Not signed in");
   const protocolSelectValue =
     serviceType === "plugin"
       ? autoProtocol
@@ -1049,10 +1074,41 @@ function ModelServiceEditor({
           ? "saved"
           : protocol
       : protocol;
+  const pluginMode = serviceType === "plugin";
+  const ConnectionSettings = pluginMode ? "details" : "div";
+  const apiUrl = (
+    <label className="grid min-w-0 gap-2 text-sm font-medium">
+      <span className="flex items-center justify-between gap-3">
+        <span>{t("API URL")}</span>
+        {pluginMode ? (
+          <span className="text-xs font-normal text-muted-foreground">{t("Optional")}</span>
+        ) : null}
+      </span>
+      <Input
+        aria-label={t("API URL")}
+        value={baseUrl}
+        disabled={readOnly || busy}
+        onChange={(event) => setBaseUrl(event.target.value)}
+        placeholder="https://api.example.com/v1"
+        type="url"
+        required={!pluginMode}
+      />
+    </label>
+  );
+  const enableService = (
+    <label className="flex min-h-11 min-w-0 w-fit cursor-pointer items-center gap-2.5 text-sm">
+      <Checkbox
+        checked={enabled}
+        disabled={readOnly || busy}
+        onCheckedChange={(checked) => setEnabled(checked === true)}
+      />
+      {t("Enable model service")}
+    </label>
+  );
   return (
     <div className="mx-3 overflow-hidden rounded-xl border border-border/60 bg-card/40 shadow-xs/5 sm:mx-4">
       <form
-        className="grid lg:grid-cols-[minmax(0,3fr)_minmax(16rem,2fr)]"
+        className={cn("grid", !pluginMode && "lg:grid-cols-[minmax(0,3fr)_minmax(16rem,2fr)]")}
         onSubmit={(event) => {
           event.preventDefault();
           void run(() => save(fetchOnSave));
@@ -1119,7 +1175,7 @@ function ModelServiceEditor({
             ) : null}
             {serviceType === "plugin" && selectedPlugin ? (
               <div className="min-w-0 sm:col-span-2">
-                <ModelServicePluginPermissions plugin={selectedPlugin} />
+                <ModelServicePluginPermissions key={selectedPlugin.id} plugin={selectedPlugin} />
               </div>
             ) : null}
           </div>
@@ -1152,8 +1208,18 @@ function ModelServiceEditor({
             </Button>
           </div>
         ) : null}
-        <div className="min-w-0 space-y-6 p-4 sm:space-y-5 sm:p-5 lg:p-6">
-          <div className="grid min-w-0 gap-5 sm:grid-cols-2 sm:gap-4">
+        <div
+          className={cn(
+            "min-w-0 space-y-6 p-4 sm:space-y-5 sm:p-5 lg:p-6",
+            pluginMode && "lg:col-span-2",
+          )}
+        >
+          <div
+            className={cn(
+              "grid min-w-0 gap-5 sm:grid-cols-2 sm:gap-4",
+              pluginMode && "items-end max-sm:gap-2",
+            )}
+          >
             <label className="grid min-w-0 gap-2 text-sm font-medium">
               {t("Service name")}
               <Input
@@ -1163,23 +1229,7 @@ function ModelServiceEditor({
                 required
               />
             </label>
-            <label className="grid min-w-0 gap-2 text-sm font-medium">
-              <span className="flex items-center justify-between gap-3">
-                <span>{t("API URL")}</span>
-                {serviceType === "plugin" ? (
-                  <span className="text-xs font-normal text-muted-foreground">{t("Optional")}</span>
-                ) : null}
-              </span>
-              <Input
-                aria-label={t("API URL")}
-                value={baseUrl}
-                disabled={readOnly || busy}
-                onChange={(event) => setBaseUrl(event.target.value)}
-                placeholder="https://api.example.com/v1"
-                type="url"
-                required={serviceType !== "plugin"}
-              />
-            </label>
+            {pluginMode ? enableService : apiUrl}
           </div>
           {serviceType === "static" ? (
             <>
@@ -1208,6 +1258,13 @@ function ModelServiceEditor({
             <div className="min-w-0 space-y-5">
               {selectedPlugin ? (
                 <ModelServicePluginFields
+                  key={driverKind}
+                  optionsKey={`${environmentId}:${service?.revision}:${auth?.status === "authenticated"}`}
+                  serviceId={
+                    !readOnly && savedPluginSelected && service?.enabled && !authLoading
+                      ? id
+                      : undefined
+                  }
                   plugin={selectedPlugin}
                   environmentId={environmentId}
                   config={driverConfig}
@@ -1222,98 +1279,102 @@ function ModelServiceEditor({
                 </p>
               ) : null}
               {showAuth ? (
-                <div className="min-w-0 space-y-3 rounded-lg border border-border/60 bg-muted/15 p-3">
-                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                    <h4 className="text-sm font-medium">{t("Plugin sign-in")}</h4>
-                    {authStatusLabel ? (
-                      <span className="inline-flex shrink-0 items-center rounded-full bg-primary/10 px-2 py-0.5 text-[0.6875rem] leading-4 font-medium text-primary">
-                        {authStatusLabel}
-                      </span>
+                <div className="min-w-0 space-y-3 rounded-lg border border-border/60 bg-muted/15 p-3 max-sm:[&_button]:min-h-11">
+                  <div
+                    className="flex min-w-0 flex-wrap items-center justify-between gap-2"
+                    role="group"
+                    aria-label={t("Plugin sign-in")}
+                  >
+                    {authLoading ? (
+                      <p role="status" className="text-xs text-muted-foreground">
+                        {t("Checking sign-in status…")}
+                      </p>
+                    ) : null}
+                    {auth ? (
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                        <span className="font-medium">{authStatusLabel}</span>
+                        {auth.expiresAt ? (
+                          <time
+                            dateTime={auth.expiresAt}
+                            title={auth.expiresAt}
+                            className="text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                          >
+                            {t("Expires: {expiresAt}", {
+                              expiresAt:
+                                formatDateTimeTimestamp(auth.expiresAt, "locale") || auth.expiresAt,
+                            })}
+                          </time>
+                        ) : null}
+                      </div>
+                    ) : !authLoading ? (
+                      <p className="text-xs text-muted-foreground">{t("Sign-in status unknown")}</p>
+                    ) : null}
+                    {!readOnly && authCapabilities.includes("auth.loginBegin") ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy || authLoading}
+                        onClick={() => void beginPluginLogin()}
+                      >
+                        {t(
+                          challenge || auth?.status === "authenticated"
+                            ? "Sign in again"
+                            : "Sign in",
+                        )}
+                      </Button>
                     ) : null}
                   </div>
-                  {authLoading ? (
-                    <p role="status" className="text-xs text-muted-foreground">
-                      {t("Checking sign-in status…")}
+                  {auth?.message && auth.status !== "authenticated" ? (
+                    <p className="text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                      {auth.message}
                     </p>
                   ) : null}
-                  {auth ? (
-                    <div className="min-w-0 space-y-1 text-sm">
-                      <p>
-                        <span className="font-medium">{t("Sign-in status")}: </span>
-                        {authStatusLabel}
-                      </p>
-                      {auth.expiresAt ? (
-                        <p className="text-xs text-muted-foreground">
-                          {t("Expires: {expiresAt}", { expiresAt: auth.expiresAt })}
-                        </p>
-                      ) : null}
-                      {auth.message ? (
-                        <p className="text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-                          {auth.message}
-                        </p>
-                      ) : null}
-                      {verificationUrl ? (
-                        <p className="text-xs">
-                          <a
-                            href={verificationUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="underline underline-offset-2"
-                          >
-                            {t("Open verification link")}
-                          </a>
-                        </p>
-                      ) : null}
-                      {auth.userCode ? (
-                        <p className="text-xs">
-                          {t("Verification code")}:{" "}
-                          <code className="font-mono [overflow-wrap:anywhere]">
-                            {auth.userCode}
-                          </code>
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : !authLoading ? (
-                    <p className="text-xs text-muted-foreground">{t("Sign-in status unknown")}</p>
+                  {verificationUrl ? (
+                    <p className="text-xs">
+                      <a
+                        href={verificationUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline underline-offset-2"
+                      >
+                        {t("Open verification link")}
+                      </a>
+                    </p>
+                  ) : null}
+                  {challenge?.userCode ? (
+                    <p className="text-xs">
+                      {t("Verification code")}:{" "}
+                      <code className="font-mono [overflow-wrap:anywhere]">
+                        {challenge.userCode}
+                      </code>
+                    </p>
                   ) : null}
                   {authError ? (
                     <p role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]">
                       {authError}
                     </p>
                   ) : null}
-                  {!readOnly ? (
+                  {!readOnly && challenge && authCapabilities.includes("auth.loginComplete") ? (
                     <div className="flex min-w-0 flex-wrap items-end gap-2">
-                      {authCapabilities.includes("auth.loginBegin") ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={busy || loginBusy}
-                          onClick={() => void beginPluginLogin()}
-                        >
-                          {t(auth?.status === "authenticated" ? "Sign in again" : "Sign in")}
-                        </Button>
+                      {challenge.requiresCode ? (
+                        <label className="grid min-w-0 flex-1 gap-1 text-sm">
+                          {t("Authorization code")}
+                          <Input
+                            value={loginCode}
+                            disabled={busy}
+                            onChange={(event) => setLoginCode(event.target.value)}
+                          />
+                        </label>
                       ) : null}
-                      {authCapabilities.includes("auth.loginComplete") ? (
-                        <>
-                          <label className="grid min-w-0 flex-1 gap-1 text-sm">
-                            {t("Authorization code")}
-                            <Input
-                              value={loginCode}
-                              disabled={busy || loginBusy}
-                              onChange={(event) => setLoginCode(event.target.value)}
-                            />
-                          </label>
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={busy || loginBusy}
-                            onClick={() => void completePluginLogin()}
-                          >
-                            {t("Complete sign in")}
-                          </Button>
-                        </>
-                      ) : null}
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy || (challenge.requiresCode && !loginCode.trim())}
+                        onClick={() => void completePluginLogin()}
+                      >
+                        {t(challenge.requiresCode ? "Complete sign in" : "I've authorized")}
+                      </Button>
                     </div>
                   ) : null}
                 </div>
@@ -1321,7 +1382,19 @@ function ModelServiceEditor({
             </div>
           ) : null}
         </div>
-        <div className="min-w-0 space-y-5 p-4 sm:p-5 lg:border-l lg:border-border/60 lg:bg-muted/10 lg:p-6">
+        <ConnectionSettings
+          className={
+            pluginMode
+              ? "mx-4 mb-4 min-w-0 space-y-4 rounded-lg bg-muted/25 px-3 open:pb-4 sm:mx-5 lg:col-span-2 lg:mx-6"
+              : "min-w-0 space-y-5 p-4 sm:p-5 lg:border-l lg:border-border/60 lg:bg-muted/10 lg:p-6"
+          }
+        >
+          {pluginMode ? (
+            <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
+              {t("Advanced connection settings")}
+            </summary>
+          ) : null}
+          {pluginMode ? apiUrl : null}
           {legacy ? (
             <fieldset className="min-w-0 space-y-2">
               <legend className="text-sm font-medium">{t("API protocol")}</legend>
@@ -1435,14 +1508,7 @@ function ModelServiceEditor({
               </span>
             </label>
           </details>
-          <label className="flex min-h-11 min-w-0 w-fit cursor-pointer items-center gap-2.5 text-sm">
-            <Checkbox
-              checked={enabled}
-              disabled={readOnly || busy}
-              onCheckedChange={(checked) => setEnabled(checked === true)}
-            />
-            {t("Enable model service")}
-          </label>
+          {!pluginMode ? enableService : null}
           <ModelServiceRecoverySettings
             value={recovery}
             disabled={readOnly || busy}
@@ -1468,9 +1534,14 @@ function ModelServiceEditor({
               )}
             </span>
           </label>
-        </div>
+        </ConnectionSettings>
         {!readOnly ? (
-          <div className="grid gap-2 lg:col-span-2 lg:border-t lg:border-border/60 lg:p-5 lg:pt-5 max-sm:[&_button]:min-h-11">
+          <div
+            className={cn(
+              "grid gap-2 lg:col-span-2 lg:border-t lg:border-border/60 lg:p-5 lg:pt-5 max-sm:[&_button]:min-h-11",
+              pluginMode && "max-lg:px-4 max-lg:pb-4",
+            )}
+          >
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="max-w-xl text-xs leading-relaxed text-muted-foreground">
                 {t(

@@ -2456,7 +2456,11 @@ it.layer(layer)("model service gateway", (it) => {
   ])("bounds unsupported tool-choice repair and respects retry policy: %j", (test) =>
     Effect.gen(function* () {
       const h = yield* harness({
-        recovery: { retryEnabled: test.retryEnabled, maxAttempts: test.maxAttempts },
+        recovery: {
+          retryEnabled: test.retryEnabled,
+          retryNonTransientErrors: false,
+          maxAttempts: test.maxAttempts,
+        },
         respond: () =>
           Response.json(
             {
@@ -2829,7 +2833,11 @@ it.layer(layer)("model service gateway", (it) => {
     (test) =>
       Effect.gen(function* () {
         const h = yield* harness({
-          recovery: { retryEnabled: test.retryEnabled, maxAttempts: test.maxAttempts },
+          recovery: {
+            retryEnabled: test.retryEnabled,
+            retryNonTransientErrors: false,
+            maxAttempts: test.maxAttempts,
+          },
           respond: () =>
             Response.json(
               {
@@ -4453,6 +4461,7 @@ it.layer(layer)("model service gateway", (it) => {
             retryEnabled: scenario.retryEnabled,
             maxAttempts: scenario.maxAttempts,
             retryNonTransientErrors: true,
+            retryToolRequests: false,
           },
           respond: () => Response.json({ error: invalidEncryptedError }, { status: 400 }),
         });
@@ -4473,7 +4482,7 @@ it.layer(layer)("model service gateway", (it) => {
           driver: "pi",
           protocol: "openai-responses",
           maxOutputTokens: null,
-          recovery: { retryEnabled: true },
+          recovery: { retryEnabled: true, retryNonTransientErrors: false },
           respond: () =>
             ++calls === 1 && kind !== "success"
               ? Response.json(
@@ -4939,7 +4948,7 @@ it.layer(layer)("model service gateway", (it) => {
   );
 
   it.effect.each([false, true])(
-    "keeps upstream-tool HTTP 400 retries opt-in (%s)",
+    "respects explicit retryToolRequests overrides for upstream-tool HTTP 400 retries (%s)",
     (retryToolRequests) =>
       Effect.gen(function* () {
         let calls = 0;
@@ -4965,6 +4974,56 @@ it.layer(layer)("model service gateway", (it) => {
         expect((yield* Fiber.join(fiber)).status).toBe(retryToolRequests ? 200 : 400);
         expect(h.calls).toHaveLength(retryToolRequests ? 2 : 1);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("retries upstream tool requests by default after transient failures", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const h = yield* harness({
+        protocol: "openai-responses",
+        recovery: { retryEnabled: true, maxAttempts: 5 },
+        respond: () =>
+          ++calls === 1
+            ? Response.json({ error: { code: "server_error" } }, { status: 503 })
+            : Response.json({
+                status: "completed",
+                output: [{ type: "message", content: [{ type: "output_text", text: "found" }] }],
+              }),
+      });
+      const fiber = yield* h
+        .invoke("/v1/responses", {
+          model: "Vendor/Exact",
+          input: "search",
+          tools: [{ type: "web_search" }],
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("2 seconds");
+      const result = yield* Fiber.join(fiber);
+      expect(result.status).toBe(200);
+      expect(result.text).toContain("found");
+      expect(h.calls).toHaveLength(2);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("retries upstream non-transient errors by default without upstream tools", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const h = yield* harness({
+        recovery: { retryEnabled: true, maxAttempts: 5 },
+        respond: () =>
+          ++calls === 1
+            ? Response.json({ error: { code: "invalid_request_error" } }, { status: 400 })
+            : Response.json({ choices: [{ message: { content: "recovered" } }] }),
+      });
+      const fiber = yield* h
+        .invoke("/v1/chat/completions", { model: "Vendor/Exact", messages: [] })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("2 seconds");
+      const result = yield* Fiber.join(fiber);
+      expect(result.status).toBe(200);
+      expect(result.text).toContain("recovered");
+      expect(h.calls).toHaveLength(2);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("does not replay non-transient stream errors after output starts", () =>
@@ -5079,6 +5138,7 @@ it.layer(layer)("model service gateway", (it) => {
         protocol: "openai-responses",
         recovery: {
           retryEnabled: true,
+          retryNonTransientErrors: false,
           retryOn429: scenario.retryOn429,
           retryToolRequests: scenario.retryToolRequests,
         },
@@ -5351,7 +5411,7 @@ it.layer(layer)("model service gateway", (it) => {
     (status) =>
       Effect.gen(function* () {
         const test = yield* harness({
-          recovery: { retryEnabled: true },
+          recovery: { retryEnabled: true, retryNonTransientErrors: false },
           respond: () => Response.json({ error: { code: "invalid_request_error" } }, { status }),
         });
         const session = ProviderSessionId.make("invalid-session");
@@ -6421,7 +6481,7 @@ it.layer(layer)("model service gateway", (it) => {
         const h = yield* harness({
           driver: "omo",
           protocol: "anthropic-messages",
-          recovery: { retryEnabled: true },
+          recovery: { retryEnabled: true, retryNonTransientErrors: false },
           respond: () =>
             Response.json(
               {
@@ -6460,7 +6520,7 @@ it.layer(layer)("model service gateway", (it) => {
       Effect.gen(function* () {
         const h = yield* harness({
           protocol: "anthropic-messages",
-          recovery: { retryEnabled: true },
+          recovery: { retryEnabled: true, retryNonTransientErrors: false },
           respond: () => new Response(body, { status: 400 }),
         });
         const result = yield* h.invoke("/v1/messages", { model: "Vendor/Exact", messages: [] });

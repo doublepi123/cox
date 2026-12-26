@@ -424,6 +424,32 @@ it.effect.each([
   }),
 );
 
+it.effect("retries upstream non-transient errors by default until the attempt budget", () =>
+  Effect.gen(function* () {
+    const h = harness({ maxAttempts: 2, hedgeEnabled: false });
+    const fiber = yield* h
+      .run(() =>
+        Effect.fail(
+          new ModelServiceRequestFailure({
+            detail: "Non-transient test failure",
+            status: 400,
+            source: "upstream",
+            retryable: false,
+          }),
+        ),
+      )
+      .pipe(Effect.flip, Effect.forkChild);
+    yield* TestClock.adjust("2 seconds");
+    expect(yield* Fiber.join(fiber)).toMatchObject({
+      status: 400,
+      attempts: 2,
+      terminationReason: "recovery_attempts_exhausted",
+    });
+    expect(h.started).toEqual([1, 2]);
+    expect(h.load.inFlight).toBe(0);
+  }),
+);
+
 it.effect.each([
   { retryOn429: false, retryEnabled: true, status: 429, attempts: 1 },
   { retryOn429: true, retryEnabled: true, status: 429, attempts: 2 },
@@ -640,7 +666,7 @@ it.effect.each([1, 2, 4])(
   "cancels a hanging sibling immediately when attempt %s fails permanently",
   (failedId) =>
     Effect.gen(function* () {
-      const h = harness({ hedgeDelayMs: 100, maxConcurrent: 4 });
+      const h = harness({ hedgeDelayMs: 100, maxConcurrent: 4, retryNonTransientErrors: false });
       const fiber = yield* h
         .run((id) =>
           id === failedId

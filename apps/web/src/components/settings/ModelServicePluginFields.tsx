@@ -3,11 +3,15 @@ import {
   type EnvironmentId,
   type ModelServicePluginField,
   type ModelServicePluginInfo,
+  type ModelServicePluginOption,
+  type ModelServiceId,
   type SettingsSecretValue,
 } from "@t3tools/contracts";
-import { XIcon } from "lucide-react";
-import { useId } from "react";
+import { ArrowDownIcon, ArrowUpIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 import { useTranslation } from "../../i18n";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
@@ -47,6 +51,13 @@ export function pluginConfigComplete(
     }
     const value = config[key];
     if (value !== undefined) {
+      if (
+        field.type === "array" &&
+        (!Array.isArray(value) ||
+          value.some((item) => typeof item !== "string" || !item.trim()) ||
+          new Set(value).size !== value.length)
+      )
+        return false;
       if (field.type === "string" && typeof value !== "string") return false;
       if (field.type === "boolean" && typeof value !== "boolean") return false;
       if (field.type === "integer" && (typeof value !== "number" || !Number.isSafeInteger(value)))
@@ -171,11 +182,198 @@ function SecretPluginField({
   );
 }
 
+function OptionField({
+  field,
+  fieldKey,
+  environmentId,
+  serviceId,
+  raw,
+  disabled,
+  required,
+  onChange,
+}: {
+  readonly field: ModelServicePluginField;
+  readonly fieldKey: string;
+  readonly environmentId: EnvironmentId;
+  readonly serviceId: ModelServiceId | undefined;
+  readonly raw: unknown;
+  readonly disabled: boolean;
+  readonly required: boolean;
+  readonly onChange: (value: string | readonly string[] | undefined) => void;
+}) {
+  const { t } = useTranslation();
+  const plugin = useAtomCommand(serverEnvironment.modelServicePlugin, { reportFailure: false });
+  const dynamic = field.optionsSource === "dynamic";
+  const [result, setResult] = useState<readonly ModelServicePluginOption[] | null>();
+  const request = useEffectEvent((serviceId: ModelServiceId) =>
+    plugin({ environmentId, input: { action: "config.options", serviceId, field: fieldKey } }),
+  );
+  useEffect(() => {
+    if (!dynamic || !serviceId || result !== undefined) return;
+    let active = true;
+    void request(serviceId)
+      .then((response) => {
+        if (active)
+          setResult(response._tag === "Success" ? (response.value.options ?? null) : null);
+      })
+      .catch(() => {
+        if (active) setResult(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [dynamic, serviceId, result]);
+  const label = field.title?.trim() || fieldKey;
+  const options: readonly ModelServicePluginOption[] = dynamic
+    ? (result ?? [])
+    : (field.enum ?? []).map((value) => ({ value, label: value }));
+  const saved = raw ?? field.default;
+  const selected: string[] = Array.isArray(saved)
+    ? saved.filter((v): v is string => typeof v === "string")
+    : typeof saved === "string"
+      ? [saved]
+      : [];
+  const ordered = field.widget === "ordered-list";
+  const lookup = new Map(options.map((option) => [option.value, option]));
+  const keys = new Set(selected);
+  const rows = [
+    ...selected
+      .filter((value) => ordered || !lookup.has(value))
+      .map(
+        (value) => lookup.get(value) ?? { value, label: value, description: t("Not available") },
+      ),
+    ...options.filter((option) => !ordered || !keys.has(option.value)),
+  ];
+  const move = (from: number, to: number) => {
+    const next = [...selected];
+    next.splice(to, 0, ...next.splice(from, 1));
+    onChange(next);
+  };
+  const unavailable = dynamic && (!serviceId || !result);
+  return (
+    <fieldset className="min-w-0 space-y-1 text-sm">
+      <legend className="sr-only">{label}</legend>
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <span className="font-medium [overflow-wrap:anywhere]">{label}</span>
+        {dynamic && serviceId ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={disabled || result === undefined}
+            onClick={() => setResult(undefined)}
+          >
+            <RefreshCwIcon className="size-3.5" />
+            {t("Refresh options")}
+          </Button>
+        ) : null}
+      </div>
+      {field.description ? (
+        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+          {field.description}
+        </p>
+      ) : null}
+      {unavailable ? (
+        <p role={result === null ? "alert" : "status"} className="text-xs text-muted-foreground">
+          {t(
+            !serviceId
+              ? "Save and enable this service to load options."
+              : result === null
+                ? "Could not load options."
+                : "Loading options…",
+          )}
+        </p>
+      ) : options.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{t("No options available.")}</p>
+      ) : null}
+      {field.type === "string" ? (
+        <select
+          className={inputClass}
+          aria-label={label}
+          value={selected[0] ?? ""}
+          required={required}
+          disabled={disabled || unavailable}
+          onChange={(e) => onChange(e.target.value || undefined)}
+        >
+          <option value="">{t("Select an option")}</option>
+          {rows.map((option) => (
+            <option key={option.value} disabled={option.disabled} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      ) : !unavailable ? (
+        <div className="max-h-72 divide-y divide-border/50 overflow-y-auto">
+          {rows.map((option: ModelServicePluginOption, index) => {
+            const checked = keys.has(option.value);
+            return (
+              <div key={option.value} className="flex min-w-0 items-center gap-1">
+                <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 py-1">
+                  <Checkbox
+                    aria-label={option.label}
+                    checked={checked}
+                    disabled={disabled || (option.disabled && !checked)}
+                    onCheckedChange={(next) =>
+                      onChange(
+                        next
+                          ? [...selected, option.value]
+                          : selected.filter((v) => v !== option.value),
+                      )
+                    }
+                  />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {ordered && checked ? `${index + 1}. ` : null}
+                    {option.label}
+                    {option.badge ? (
+                      <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs">
+                        {option.badge}
+                      </span>
+                    ) : null}
+                    {option.description ? (
+                      <span className="block text-xs text-muted-foreground">
+                        {option.description}
+                      </span>
+                    ) : null}
+                  </span>
+                </label>
+                {ordered && checked ? (
+                  <div className="flex gap-1 max-sm:[&_button]:size-11">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      disabled={disabled || index === 0}
+                      aria-label={t("Move {name} up", { name: option.label })}
+                      onClick={() => move(index, index - 1)}
+                    >
+                      <ArrowUpIcon />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      disabled={disabled || index === selected.length - 1}
+                      aria-label={t("Move {name} down", { name: option.label })}
+                      onClick={() => move(index, index + 1)}
+                    >
+                      <ArrowDownIcon />
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </fieldset>
+  );
+}
+
 function PluginField({
+  serviceId,
   id,
   fieldKey,
   field,
-  properties,
   environmentId,
   config,
   secrets,
@@ -187,7 +385,7 @@ function PluginField({
   readonly id: string;
   readonly fieldKey: string;
   readonly field: ModelServicePluginField;
-  readonly properties: Readonly<Record<string, ModelServicePluginField>>;
+  readonly serviceId: ModelServiceId | undefined;
   readonly environmentId: EnvironmentId;
   readonly config: PluginConfig;
   readonly secrets: PluginSecrets;
@@ -197,7 +395,6 @@ function PluginField({
   readonly onSecretsChange: (next: PluginSecrets) => void;
 }) {
   const { t } = useTranslation();
-  if (!fieldVisible(field, properties, config)) return null;
   if (field.secret === true)
     return (
       <SecretPluginField
@@ -214,6 +411,20 @@ function PluginField({
   const label = field.title?.trim() || fieldKey;
   const descriptionId = field.description === undefined ? undefined : `${id}-description`;
   const raw = config[fieldKey];
+  if (field.type === "array" || field.optionsSource === "dynamic") {
+    return (
+      <OptionField
+        field={field}
+        fieldKey={fieldKey}
+        raw={raw}
+        serviceId={serviceId}
+        environmentId={environmentId}
+        disabled={disabled}
+        required={required}
+        onChange={(value) => onConfigChange(withConfigValue(config, fieldKey, value))}
+      />
+    );
+  }
   if (field.type === "boolean") {
     const checked = typeof raw === "boolean" ? raw : field.default === true;
     return (
@@ -312,6 +523,8 @@ function PluginField({
 
 export function ModelServicePluginFields({
   plugin,
+  serviceId,
+  optionsKey,
   environmentId,
   config,
   secrets,
@@ -320,6 +533,8 @@ export function ModelServicePluginFields({
   onSecretsChange,
 }: {
   readonly plugin: ModelServicePluginInfo;
+  readonly serviceId: ModelServiceId | undefined;
+  readonly optionsKey: string;
   readonly environmentId: EnvironmentId;
   readonly config: PluginConfig;
   readonly secrets: PluginSecrets;
@@ -332,6 +547,7 @@ export function ModelServicePluginFields({
   if (schema === undefined) return null;
   const required = new Set(schema.required ?? []);
   const entries = Object.entries(schema.properties)
+    .filter(([, field]) => fieldVisible(field, schema.properties, config))
     .map(([key, field], index) => ({ key, field, index }))
     .toSorted((left, right) => {
       const leftOrder = left.field.order;
@@ -343,24 +559,43 @@ export function ModelServicePluginFields({
       return left.index - right.index;
     });
   if (entries.length === 0) return null;
+  const groups = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    const group = entry.field.section ?? "";
+    const members = groups.get(group);
+    if (members) members.push(entry);
+    else groups.set(group, [entry]);
+  }
   return (
     <div className="grid min-w-0 gap-4">
-      {entries.map(({ key, field }) => (
-        <PluginField
-          key={key}
-          id={`${baseId}-${key}`}
-          fieldKey={key}
-          field={field}
-          properties={schema.properties}
-          environmentId={environmentId}
-          config={config}
-          secrets={secrets}
-          disabled={disabled}
-          required={required.has(key)}
-          onConfigChange={onConfigChange}
-          onSecretsChange={onSecretsChange}
-        />
-      ))}
+      {Array.from(groups, ([section, members]) => {
+        const fields = members.map(({ key, field }) => (
+          <PluginField
+            key={field.optionsSource === "dynamic" ? `${optionsKey}:${key}` : key}
+            id={`${baseId}-${key}`}
+            fieldKey={key}
+            field={field}
+            serviceId={serviceId}
+            environmentId={environmentId}
+            config={config}
+            secrets={secrets}
+            disabled={disabled}
+            required={required.has(key)}
+            onConfigChange={onConfigChange}
+            onSecretsChange={onSecretsChange}
+          />
+        ));
+        return section ? (
+          <details key={section} className="min-w-0 rounded-lg bg-muted/25 px-3 open:pb-3">
+            <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium [overflow-wrap:anywhere]">
+              {section}
+            </summary>
+            <div className="grid min-w-0 gap-4">{fields}</div>
+          </details>
+        ) : (
+          fields
+        );
+      })}
     </div>
   );
 }
@@ -374,8 +609,16 @@ export function ModelServicePluginPermissions({
   const hosts = plugin.permissions.allowedHosts;
   const environment = plugin.permissions.allowedEnv;
   return (
-    <fieldset className="min-w-0 space-y-2 rounded-lg border border-border/60 bg-muted/25 p-3">
-      <legend className="px-1 text-sm font-medium">{t("Plugin permissions")}</legend>
+    <details className="min-w-0 space-y-2 rounded-lg bg-muted/25 px-3 open:pb-3">
+      <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
+        <span>{t("Plugin permissions")}</span>
+        <span className="ml-2 text-xs font-normal text-muted-foreground">
+          {t("Hosts: {hosts} · Environment variables: {env}", {
+            hosts: hosts.length,
+            env: environment.length,
+          })}
+        </span>
+      </summary>
       <p className="text-xs leading-relaxed text-muted-foreground">
         {t(
           "Cox forwards requests only to these hosts and passes only these environment variables. The plugin runs without a sandbox. Use only plugins you trust.",
@@ -419,6 +662,6 @@ export function ModelServicePluginPermissions({
           )}
         </div>
       </div>
-    </fieldset>
+    </details>
   );
 }

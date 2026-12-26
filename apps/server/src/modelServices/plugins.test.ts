@@ -195,6 +195,12 @@ lines.on("line", (line) => {
     });
     return;
   }
+  if (method === "config.options") {
+    log(method, { params });
+    const option = { value: "a", label: "Team A", badge: "Pro", description: "Primary", disabled: true };
+    reply(id, params.field === "duplicate" ? [option, option] : params.field === "broken" ? [{ value: "bad" }] : [option]);
+    return;
+  }
   if (method === "auth.status") {
     log("auth.status", { params });
     if (config.mode === "bad-auth") {
@@ -214,6 +220,7 @@ lines.on("line", (line) => {
           ? "http://login.test/device"
           : "https://login.test/device",
       userCode: loginCode,
+      requiresCode: true,
     });
     return;
   }
@@ -904,6 +911,85 @@ describe("model service plugin host", () => {
     ),
   );
 
+  it.live(
+    "loads only declared options from the saved plugin and validates lists in both directions",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const baseDir = yield* testBase;
+          const field = {
+            type: "array",
+            widget: "ordered-list",
+            optionsSource: "dynamic",
+            section: "Routing",
+          } as const;
+          const plugin = yield* installPlugin(baseDir, {
+            id: "routes",
+            capabilities: ["request.prepare", "config.options", "models.discover"],
+            configSchema: {
+              type: "object",
+              properties: {
+                routes: field,
+                duplicate: field,
+                broken: field,
+                tenant: { type: "string" },
+                token: { type: "string", secret: true },
+              },
+            },
+          });
+          yield* installPlugin(baseDir, { id: "plain", capabilities: ["request.prepare"] });
+          const id = serviceId("options");
+          const service = config({
+            driver: { kind: "plugin:routes", config: { routes: ["b", "a"] }, secrets: {} },
+          });
+          const plain = serviceId("plain");
+          yield* runWithPlugins(
+            baseDir,
+            ServerSettings.ServerSettingsService.layerTest({
+              modelServices: {
+                [id]: service,
+                [plain]: config({ driver: { kind: "plugin:plain", config: {}, secrets: {} } }),
+              },
+            }),
+            Effect.gen(function* () {
+              const plugins = yield* ModelServicePlugins;
+              const get = (field: string, serviceId = id) =>
+                plugins.manage({ action: "config.options", serviceId, field });
+              expect((yield* get("routes")).options).toEqual([
+                {
+                  value: "a",
+                  label: "Team A",
+                  badge: "Pro",
+                  description: "Primary",
+                  disabled: true,
+                },
+              ]);
+              for (const key of ["tenant", "missing", "token", "constructor"]) {
+                expect((yield* get(key).pipe(Effect.flip)).status).toBe(422);
+              }
+              expect((yield* get("routes", plain).pipe(Effect.flip)).status).toBe(501);
+              for (const key of ["duplicate", "broken"]) {
+                expect((yield* get(key).pipe(Effect.flip)).status).toBe(502);
+              }
+              for (const routes of ["a,b", ["a", "a"], ["a", 5], [" "]]) {
+                const bad = config({
+                  driver: { kind: "plugin:routes", config: { routes }, secrets: {} },
+                });
+                expect((yield* plugins.discover(id, bad).pipe(Effect.flip)).status).toBe(422);
+              }
+              const entries = yield* readLog(plugin.log);
+              expect(entries.find((e) => e.event === "initialize")?.params).toMatchObject({
+                config: { routes: ["b", "a"] },
+              });
+              expect(
+                entries.filter((e) => e.event === "config.options").map((e) => e.params),
+              ).toEqual([{ field: "routes" }, { field: "duplicate" }, { field: "broken" }]);
+            }),
+          );
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
+
   it.live("runs login, validates auth responses, and invalidates prepared routes", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -946,6 +1032,7 @@ describe("model service plugin host", () => {
               status: "unauthenticated",
               verificationUrl: "https://login.test/device",
               userCode: "login-code",
+              requiresCode: true,
             });
             const wrong = yield* plugins.manage({
               action: "auth.loginComplete",

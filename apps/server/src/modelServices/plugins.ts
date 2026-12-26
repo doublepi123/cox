@@ -4,6 +4,7 @@ import {
   ModelServiceModel,
   ModelServicePluginAuth,
   ModelServicePluginManifest,
+  ModelServicePluginOption,
   isSecretReference,
   type ModelServiceConfig,
   type ModelServiceDriver,
@@ -117,25 +118,28 @@ const validateConfigSchema = (
   }
   for (const [name, field] of Object.entries(properties)) {
     if (name.length === 0) return "The plugin manifest contains an empty config field name.";
-    if (field.enum !== undefined) {
-      if (field.type !== "string")
-        return `The plugin config field "${name}" has an enum but is not a string.`;
-      if (field.enum.some((value) => typeof value !== "string"))
-        return `The plugin config field "${name}" has an invalid enum.`;
-    }
+    const dynamic = field.optionsSource === "dynamic";
+    if (
+      dynamic &&
+      (field.secret || field.enum || (field.type !== "array" && field.type !== "string"))
+    )
+      return `The plugin config field "${name}" cannot load dynamic options.`;
+    if (dynamic && required.includes(name) && field.default === undefined)
+      return `The required dynamic field "${name}" needs a default for initial setup.`;
+    if (field.type === "array" && (field.secret || (!dynamic && !field.enum)))
+      return `The plugin array "${name}" requires non-secret options.`;
+    if (field.widget && field.type !== "array")
+      return `The plugin config field "${name}" requires an array.`;
+    if (
+      field.enum &&
+      ((field.type !== "string" && field.type !== "array") ||
+        field.enum.some((value) => !value.trim()) ||
+        new Set(field.enum).size !== field.enum.length)
+    )
+      return `The plugin config field "${name}" has an invalid enum.`;
     if (field.default !== undefined) {
-      const value = field.default;
-      const valid =
-        field.type === "string"
-          ? typeof value === "string"
-          : field.type === "boolean"
-            ? typeof value === "boolean"
-            : field.type === "integer"
-              ? typeof value === "number" && Number.isInteger(value)
-              : typeof value === "number" && Number.isFinite(value);
-      if (!valid) return `The plugin config field "${name}" has a default of the wrong type.`;
-      if (field.enum !== undefined && (typeof value !== "string" || !field.enum.includes(value)))
-        return `The plugin config field "${name}" has a default outside its enum.`;
+      const problem = fieldValueProblem(field, field.default);
+      if (problem) return `The plugin config field "${name}" default ${problem}.`;
     }
     if (field.order !== undefined && !Number.isFinite(field.order))
       return `The plugin config field "${name}" has an invalid order.`;
@@ -186,6 +190,13 @@ const validateManifest = (manifest: ModelServicePluginManifest): string | undefi
   if (manifest.capabilities.includes("auth.command"))
     return "The plugin declares a retired capability.";
   if (manifest.configSchema !== undefined) {
+    if (
+      !manifest.capabilities.includes("config.options") &&
+      Object.values(manifest.configSchema.properties).some(
+        (field) => field.optionsSource === "dynamic",
+      )
+    )
+      return "Dynamic plugin fields require the config.options capability.";
     const problem = validateConfigSchema(manifest.configSchema);
     if (problem !== undefined) return problem;
   }
@@ -208,6 +219,7 @@ const decodeInitializeResult = Schema.decodeUnknownEffect(
 );
 
 const decodePluginAuth = Schema.decodeUnknownEffect(ModelServicePluginAuth);
+const decodeOptions = Schema.decodeUnknownEffect(Schema.Array(ModelServicePluginOption));
 const decodeDiscoverResult = Schema.decodeUnknownEffect(
   Schema.Struct({ models: Schema.Array(ModelServiceModel) }),
 );
@@ -220,6 +232,17 @@ const fieldValueProblem = (
   value: unknown,
 ): string | undefined => {
   switch (field.type) {
+    case "array":
+      if (
+        !Array.isArray(value) ||
+        value.some(
+          (item) =>
+            typeof item !== "string" || !item.trim() || (field.enum && !field.enum.includes(item)),
+        ) ||
+        new Set(value).size !== value.length
+      )
+        return "must be a list of unique option values";
+      return undefined;
     case "string":
       if (typeof value !== "string") return "must be a string";
       if (field.enum !== undefined && !field.enum.includes(value))
@@ -844,11 +867,9 @@ export const make = Effect.gen(function* () {
     return infos;
   });
 
-  const manageAuth = Effect.fn("manageAuth")(function* (input: {
-    readonly action: "auth.status" | "auth.loginBegin" | "auth.loginComplete";
-    readonly serviceId: ModelServiceId;
-    readonly code?: string;
-  }) {
+  const manageService = Effect.fn("manageService")(function* (
+    input: Exclude<ModelServicePluginInput, { action: "list" }>,
+  ) {
     const serviceId = input.serviceId;
     const current = (yield* settings.getSettings.pipe(
       Effect.catch(() => failure("Could not read the model service settings.", 422)),
@@ -867,9 +888,20 @@ export const make = Effect.gen(function* () {
         `The plugin "${pluginId}" does not support the ${capability} capability.`,
         501,
       );
+    const params: Record<string, unknown> = {};
+    if (input.action === "config.options") {
+      const properties = loaded.manifest.configSchema?.properties;
+      if (
+        !properties ||
+        !Object.hasOwn(properties, input.field) ||
+        properties[input.field]?.optionsSource !== "dynamic"
+      )
+        return yield* failure("The plugin field does not declare dynamic options.", 422);
+      params.field = input.field;
+    } else if (input.action === "auth.loginComplete" && input.code !== undefined) {
+      params.code = input.code;
+    }
     const driverInput = yield* resolveDriverInput(loaded.manifest, current.driver);
-    const params: Record<string, unknown> =
-      input.action === "auth.loginComplete" && input.code !== undefined ? { code: input.code } : {};
     const raw = yield* callSession(
       serviceId,
       current,
@@ -879,8 +911,16 @@ export const make = Effect.gen(function* () {
       driverInput,
       capability,
       (session) => session.call(capability, params),
-      input.action === "auth.status",
+      input.action === "auth.status" || input.action === "config.options",
     );
+    if (input.action === "config.options") {
+      const options = yield* decodeOptions(raw).pipe(
+        Effect.catch(() => failure(`The plugin "${pluginId}" returned invalid options.`, 502)),
+      );
+      if (new Set(options.map((option) => option.value)).size !== options.length)
+        return yield* failure(`The plugin "${pluginId}" returned duplicate options.`, 502);
+      return { options } satisfies ModelServicePluginResult;
+    }
     const auth = yield* decodePluginAuth(raw).pipe(
       Effect.catch(() =>
         failure(`The plugin "${pluginId}" returned an invalid authentication result.`, 502),
@@ -912,7 +952,7 @@ export const make = Effect.gen(function* () {
   const manage: ModelServicePlugins["Service"]["manage"] = (input) =>
     input.action === "list"
       ? manageList().pipe(Effect.map((plugins) => ({ plugins })))
-      : manageAuth(input);
+      : manageService(input);
 
   const discover: ModelServicePlugins["Service"]["discover"] = Effect.fn("discover")(function* (
     id: ModelServiceId,

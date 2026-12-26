@@ -79,8 +79,8 @@ const boundedInteger = (minimum: number, maximum: number, fallback: number) =>
 export const ModelServiceRecovery = Schema.Struct({
   retryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   retryOn429: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  retryNonTransientErrors: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  retryToolRequests: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  retryNonTransientErrors: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  retryToolRequests: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   hedgeEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   hedgeDelayMs: boundedInteger(100, 600_000, 30_000),
   reasoningHedgeDelayMs: boundedInteger(100, 600_000, 60_000),
@@ -147,8 +147,20 @@ export const ModelServiceConfig = ModelServiceFields.rebuild(
 );
 export type ModelServiceConfig = typeof ModelServiceConfig.Type;
 
+export const ModelServicePluginOption = Schema.Struct({
+  value: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  description: Schema.optionalKey(Schema.String),
+  badge: Schema.optionalKey(Schema.String),
+  disabled: Schema.optionalKey(Schema.Boolean),
+});
+export type ModelServicePluginOption = typeof ModelServicePluginOption.Type;
+
 export const ModelServicePluginField = Schema.Struct({
-  type: Schema.Literals(["string", "boolean", "integer", "number"]),
+  type: Schema.Literals(["string", "boolean", "integer", "number", "array"]),
+  widget: Schema.optionalKey(Schema.Literals(["multi-select", "ordered-list"])),
+  optionsSource: Schema.optionalKey(Schema.Literal("dynamic")),
+  section: Schema.optionalKey(TrimmedNonEmptyString),
   title: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
   placeholder: Schema.optionalKey(Schema.String),
@@ -158,7 +170,9 @@ export const ModelServicePluginField = Schema.Struct({
   ),
   order: Schema.optionalKey(Schema.Number),
   enum: Schema.optionalKey(Schema.Array(Schema.String)),
-  default: Schema.optionalKey(Schema.Union([Schema.String, Schema.Boolean, Schema.Number])),
+  default: Schema.optionalKey(
+    Schema.Union([Schema.String, Schema.Boolean, Schema.Number, Schema.Array(Schema.String)]),
+  ),
 });
 export type ModelServicePluginField = typeof ModelServicePluginField.Type;
 
@@ -200,6 +214,11 @@ export const ModelServicePluginInput = Schema.Union([
     action: Schema.Literal("list"),
   }),
   Schema.Struct({
+    action: Schema.Literal("config.options"),
+    serviceId: ModelServiceId,
+    field: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
     action: Schema.Literals(["auth.status", "auth.loginBegin", "auth.loginComplete"]),
     serviceId: ModelServiceId,
     code: Schema.optionalKey(Schema.String),
@@ -208,7 +227,8 @@ export const ModelServicePluginInput = Schema.Union([
 export type ModelServicePluginInput = typeof ModelServicePluginInput.Type;
 
 export const ModelServicePluginAuth = Schema.Struct({
-  status: Schema.Literals(["authenticated", "expired", "unauthenticated"]),
+  status: Schema.Literals(["authenticated", "expired", "unauthenticated", "pending"]),
+  requiresCode: Schema.optionalKey(Schema.Boolean),
   expiresAt: Schema.optionalKey(Schema.String),
   verificationUrl: Schema.optionalKey(Schema.String),
   userCode: Schema.optionalKey(Schema.String),
@@ -217,6 +237,7 @@ export const ModelServicePluginAuth = Schema.Struct({
 export type ModelServicePluginAuth = typeof ModelServicePluginAuth.Type;
 
 export const ModelServicePluginResult = Schema.Struct({
+  options: Schema.optionalKey(Schema.Array(ModelServicePluginOption)),
   plugins: Schema.optionalKey(Schema.Array(ModelServicePluginInfo)),
   auth: Schema.optionalKey(ModelServicePluginAuth),
 });

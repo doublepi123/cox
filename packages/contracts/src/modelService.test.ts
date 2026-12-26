@@ -93,8 +93,8 @@ describe("model service contracts", () => {
     expect(DEFAULT_MODEL_SERVICE_RECOVERY).toEqual({
       retryEnabled: true,
       retryOn429: false,
-      retryNonTransientErrors: false,
-      retryToolRequests: false,
+      retryNonTransientErrors: true,
+      retryToolRequests: true,
       hedgeEnabled: true,
       hedgeDelayMs: 30000,
       reasoningHedgeDelayMs: 60000,
@@ -104,6 +104,10 @@ describe("model service contracts", () => {
       maxConcurrent: 5,
     });
     expect(recovery({ retryEnabled: false, hedgeEnabled: true }).retryEnabled).toBe(false);
+    expect(recovery({ retryNonTransientErrors: false, retryToolRequests: false })).toMatchObject({
+      retryNonTransientErrors: false,
+      retryToolRequests: false,
+    });
     expect(recovery({ maxConcurrent: 10 }).maxConcurrent).toBe(10);
     for (const retryOn429 of [false, true]) {
       for (const respectRetryAfter of [false, true]) {
