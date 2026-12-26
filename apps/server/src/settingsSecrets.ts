@@ -375,7 +375,7 @@ export function invalidStaticChannelMask(
   if (
     !previous?.staticChannels ||
     destination(previous.baseUrl) !== destination(service.baseUrl) ||
-    previous.modelsPath !== service.modelsPath
+    (previous.modelsPath ?? "") !== (service.modelsPath ?? "")
   )
     return true;
   const ids = new Set(previous.staticChannels.map((channel) => channel.id));

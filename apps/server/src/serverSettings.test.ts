@@ -420,6 +420,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.lengthOf(yield* files, 2);
         const reordered = yield* save({
           ...client,
+          modelsPath: "",
           baseUrl: "https://provider.test/v1/",
           staticChannels: [two!, { ...one, name: "Renamed" }],
         });
