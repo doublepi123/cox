@@ -9,7 +9,8 @@ public final class CoxLauncherUpdatesPlugin: CAPPlugin, CAPBridgedPlugin, URLSes
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "getInstalledClient", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "fetchClientManifest", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "openClientRelease", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "openClientRelease", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openPrivacyPolicy", returnType: CAPPluginReturnPromise)
     ]
 
     @objc public func getInstalledClient(_ call: CAPPluginCall) {
@@ -66,6 +67,19 @@ public final class CoxLauncherUpdatesPlugin: CAPPlugin, CAPBridgedPlugin, URLSes
                 } catch {
                     call.reject("The update manifest could not be fetched.", "updates_unavailable", error)
                 }
+            }
+        }
+    }
+
+    @objc public func openPrivacyPolicy(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isLauncher,
+                  let url = URL(string: Self.privacyPolicyURL) else {
+                return call.reject("The privacy policy could not be opened.", "privacy_unavailable")
+            }
+            UIApplication.shared.open(url) { opened in
+                if opened { call.resolve() }
+                else { call.reject("The privacy policy could not be opened.", "privacy_unavailable") }
             }
         }
     }
@@ -131,6 +145,7 @@ public final class CoxLauncherUpdatesPlugin: CAPPlugin, CAPBridgedPlugin, URLSes
     }
 
     private enum UpdatesFailure: Error { case invalidResponse }
+    private static let privacyPolicyURL = "https://doublepi.dev/cox/privacy/"
     private static let manifestURL = "https://github.com/doublepi123/cox/releases/download/cox-mobile-latest/mobile-updates.json"
     private static let aliasReleaseURL = "https://github.com/doublepi123/cox/releases/tag/cox-mobile-latest"
     private static let testFlightURL = "https://apps.apple.com/app/testflight/id899247664"

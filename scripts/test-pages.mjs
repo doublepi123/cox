@@ -16,7 +16,7 @@ test("builds only the explicit public website files and removes stale artifacts"
     await buildPages(destination);
     assert.deepEqual(
       (await readdir(destination, { recursive: true })).sort(),
-      [".nojekyll", "assets", "cox", "cocode", ...publicFiles].sort(),
+      [".nojekyll", "assets", "cox", "cox/privacy", "cocode", ...publicFiles].sort(),
     );
     assert.equal(await readFile(join(destination, ".nojekyll"), "utf8"), "");
     for (const file of publicFiles) {
@@ -235,4 +235,21 @@ test("ships CoCode under the same domain with relative assets and preserved attr
   );
   assert.ok(redirect.includes('content="0;url=https://doublepi.dev/cocode/"'));
   assert.ok(redirect.includes('href="https://doublepi.dev/cocode/"'));
+});
+
+test("publishes the bilingual Cox Mobile privacy policy and navigation", async () => {
+  const page = await readFile(new URL("../site/cox/privacy/index.html", import.meta.url), "utf8");
+  const home = await readFile(new URL("../site/index.html", import.meta.url), "utf8");
+  const sitemap = await readFile(new URL("../site/sitemap.xml", import.meta.url), "utf8");
+  assert.ok(publicFiles.includes("cox/privacy/index.html"));
+  assert.ok(home.includes('href="cox/privacy/"'));
+  assert.ok(sitemap.includes("https://doublepi.dev/cox/privacy/"));
+  assert.ok(page.includes('rel="canonical" href="https://doublepi.dev/cox/privacy/"'));
+  assert.ok(page.includes('id="en" lang="en"'));
+  assert.ok(page.includes('id="zh" lang="zh-CN"'));
+  assert.ok(page.includes("Effective date: December 27, 2026"));
+  assert.ok(page.includes("生效日期：2026 年 12 月 27 日。"));
+  assert.ok(page.includes("Keychain"));
+  assert.ok(page.includes("https://github.com/doublepi123/cox/issues"));
+  assert.equal(/<script|<iframe|<form/i.test(page), false);
 });

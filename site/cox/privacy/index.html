@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Cox Mobile privacy policy, in English and Simplified Chinese."
+    />
+    <link rel="canonical" href="https://doublepi.dev/cox/privacy/" />
+    <title>Cox Mobile Privacy Policy / Cox Mobile 隐私政策</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #f7f8fa;
+        color: #202632;
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: clamp(24px, 5vw, 64px) 24px 64px;
+      }
+      h1 {
+        font-size: clamp(1.75rem, 5vw, 2.5rem);
+        line-height: 1.2;
+      }
+      h2 {
+        font-size: 1.5rem;
+        margin-top: 0;
+      }
+      h3 {
+        font-size: 1.125rem;
+        margin-top: 2rem;
+      }
+      p {
+        font-size: 1rem;
+        line-height: 1.75;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: #1755ae;
+        text-underline-offset: 3px;
+      }
+      nav {
+        display: flex;
+        gap: 1rem;
+        flex-wrap: wrap;
+      }
+      section {
+        border-block-start: 1px solid #c9cdd5;
+        padding-block-start: 2rem;
+        margin-block-start: 2rem;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          background: #141923;
+          color: #e6eaf1;
+        }
+        a {
+          color: #93c0ff;
+        }
+        section {
+          border-color: #495366;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav aria-label="Navigation">
+        <a href="../../">Cox website</a><a href="#en" lang="en">English</a
+        ><a href="#zh" lang="zh-CN">简体中文</a>
+      </nav>
+      <h1>Cox Mobile</h1>
+      <section id="en" lang="en" aria-label="Privacy policy in English">
+        <h2>Cox Mobile Privacy Policy</h2>
+        <p>Effective date: December 27, 2026</p>
+        <p>
+          Cox Mobile is a remote client for self-hosted Cox servers. This policy describes the Cox
+          Mobile app, not a server or AI service that another person operates.
+        </p>
+        <h3>Data on your device</h3>
+        <p>
+          The app stores server connection labels and addresses, language and appearance
+          preferences, and per-server session data on your device. Saving a server password is
+          optional. On iOS, the password vault uses the system Keychain and device authentication
+          (Face ID, Touch ID or passcode where supported). Cox Mobile does not receive biometric
+          templates. Each saved server has a separate WebView storage profile.
+        </p>
+        <h3>Server connections and optional services</h3>
+        <p>
+          The app connects directly to the server you choose. Prompts, project files, code changes,
+          messages, uploads, and responses are exchanged with that server as needed for the features
+          you use. The server&#x27;s operator determines how remote project and conversation data is
+          processed, stored, and deleted. If you configure a server to use an external AI provider,
+          a notification service, or an authentication gateway such as Cloudflare Access, the
+          relevant provider may process data under its own privacy terms. Use servers and providers
+          that you trust. HTTPS is preferred; plain HTTP is available only with an explicit
+          per-server opt-in for trusted private networks and does not encrypt traffic.
+        </p>
+        <h3>Updates, tracking, and diagnostics</h3>
+        <p>
+          Cox Mobile does not require a Cox-hosted account. The app does not include advertising or
+          analytics SDKs in this version, and it is not designed to send user prompts, project
+          files, passwords or chat histories to a developer-operated collection service. The app
+          checks a public release manifest on GitHub for updates. GitHub and its delivery
+          infrastructure may receive standard request information, such as IP address and request
+          metadata, under their own privacy policies. The App Store and operating system may process
+          installation, update and diagnostic information under Apple&#x27;s privacy policy and your
+          device settings.
+        </p>
+        <h3>Your choices, retention, and deletion</h3>
+        <p>
+          You can remove a saved server in the Connection Manager. Removing the profile deletes its
+          local stored credential and isolated WebView data. It does not delete files, history or
+          accounts on the remote server; contact that server&#x27;s administrator to manage or
+          delete remote data. You may also uninstall the app and use the device settings to manage
+          its permissions. If you contact support, the information you voluntarily supply is used to
+          respond to your request. Do not include credentials, private source code or sensitive data
+          in a public issue.
+        </p>
+        <h3>Contact and changes</h3>
+        <p>
+          For support or privacy questions, use the project&#x27;s support page:
+          <a href="https://github.com/doublepi123/cox/issues"
+            >https://github.com/doublepi123/cox/issues</a
+          >
+          (do not post sensitive data publicly; request a private contact method if needed). Updates
+          to this policy will be posted on this page.
+        </p>
+      </section>
+      <section id="zh" lang="zh-CN" aria-label="简体中文隐私政策">
+        <h2>Cox Mobile 隐私政策</h2>
+        <p>生效日期：2026 年 12 月 27 日。</p>
+        <p>
+          Cox Mobile 是用于连接自托管 Cox 服务器的远程客户端。本政策仅说明 Cox Mobile
+          客户端的数据处理方式，不代表其他人运营的服务器或 AI 服务。
+        </p>
+        <h3>设备本地数据</h3>
+        <p>
+          应用在设备上保存服务器名称、地址、语言和外观偏好及各服务器独立的会话数据。保存服务器密码为可选功能。iOS
+          使用系统 Keychain 和设备认证（支持时为 Face ID、Touch ID
+          或设备密码）保护密码，应用不会获得生物识别模板。每个保存的服务器使用独立的 WebView 存储。
+        </p>
+        <h3>服务器连接及可选第三方服务</h3>
+        <p>
+          客户端直接连接你选定的服务器。根据你所使用的功能，提示词、项目文件、代码变更、消息、上传内容及回复会与该服务器交换。服务器运营者决定远程数据的处理、保存和删除方式。若服务器配置了外部
+          AI 模型提供商、通知服务或 Cloudflare Access
+          等认证网关，相关提供商可能按照其自身隐私条款处理数据。请仅连接你信任的服务器和服务。默认优先使用
+          HTTPS；仅在受信任的私有网络中主动为单个服务器启用 HTTP，HTTP 流量不加密。
+        </p>
+        <h3>更新检查、跟踪与诊断</h3>
+        <p>
+          Cox Mobile 不要求注册 Cox 托管账户。当前版本未集成广告或分析
+          SDK，也未设计将用户提示词、项目文件、密码或聊天记录发送至开发者运营的数据收集服务。应用通过
+          GitHub 的公开版本清单检查更新；GitHub 及其分发基础设施可能按照其自身隐私政策接收 IP
+          地址、请求元数据等一般网络请求信息。App Store 和操作系统可能根据 Apple
+          隐私政策及你的设备设置处理安装、更新及诊断信息。
+        </p>
+        <h3>数据选择、保留与删除</h3>
+        <p>
+          你可在连接管理器中删除保存的服务器。删除连接会清除该连接的本地凭据及独立 WebView
+          数据，但不会删除远端服务器中的文件、历史或账户。请联系相应服务器管理员管理或删除远程数据。你还可卸载应用并在设备设置中管理权限。若主动联系支持，所提供的信息用于回应请求。请勿在公开
+          issue 中提交凭据、私有代码或敏感数据。
+        </p>
+        <h3>联系方式与政策变更</h3>
+        <p>
+          支持及隐私问题可通过项目支持页面联系：<a href="https://github.com/doublepi123/cox/issues"
+            >https://github.com/doublepi123/cox/issues</a
+          >
+          。不要公开发布敏感数据；需要时请请求私密联系途径。政策更新将发布在本页面。
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

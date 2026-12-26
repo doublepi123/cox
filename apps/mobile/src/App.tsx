@@ -13,7 +13,13 @@ import {
   type Locale,
 } from "./i18n";
 import { applyThemePreference, readThemePreference, type ThemePreference } from "./theme";
-import { getInstalledClient, fetchClientManifest, openClientRelease } from "./updates/native";
+import {
+  getInstalledClient,
+  fetchClientManifest,
+  openClientRelease,
+  openPrivacyPolicy,
+  privacyPolicyUrl,
+} from "./updates/native";
 import {
   checkClientUpdate,
   snoozeClientRelease,
@@ -68,6 +74,7 @@ export function App({ store }: AppProps) {
   const [installedClient, setInstalledClient] = useState<InstalledClient | null>(null);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [releaseError, setReleaseError] = useState<string | null>(null);
+  const [privacyOpenFailed, setPrivacyOpenFailed] = useState(false);
   const t = translator(locale);
 
   useEffect(() => {
@@ -430,6 +437,35 @@ export function App({ store }: AppProps) {
               </button>
             ))}
           </div>
+        </div>
+        <div className="preference-row">
+          <span>{t("privacyPolicy")}</span>
+          {hasNativeWorkspace() ? (
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => {
+                setPrivacyOpenFailed(false);
+                void openPrivacyPolicy().catch(() => setPrivacyOpenFailed(true));
+              }}
+            >
+              {t("openPrivacyPolicy")}
+            </button>
+          ) : (
+            <a
+              className="button button-secondary"
+              href={privacyPolicyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t("openPrivacyPolicy")}
+            </a>
+          )}
+          {privacyOpenFailed ? (
+            <p role="alert" className="form-error">
+              {t("openPrivacyFailed")}
+            </p>
+          ) : null}
         </div>
         <p className="security-note">{t("securityNote")}</p>
       </footer>

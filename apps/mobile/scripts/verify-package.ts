@@ -1,7 +1,8 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, isDeepStrictEqual } from "node:util";
+import { createRequire } from "node:module";
 
 import { MobilePackageVerificationError } from "./verification-error.ts";
 import { verifyMobileReleaseMetadata } from "./verify-release.ts";
@@ -170,6 +171,55 @@ async function verifyIosInfoPlist(pbxprojPath: string, failures: string[]): Prom
   }
 }
 
+async function verifyIosPrivacyManifest(
+  pbxprojPath: string,
+  pbxproj: string,
+  failures: string[],
+): Promise<void> {
+  const path = join(dirname(pbxprojPath), "..", "App", "PrivacyInfo.xcprivacy");
+  const content = await readTextFile(path, "ios/App/App/PrivacyInfo.xcprivacy", failures);
+  if (content === "") return;
+  try {
+    const require = createRequire(import.meta.url);
+    const capacitorRequire = createRequire(require.resolve("@capacitor/cli"));
+    const plist = capacitorRequire("plist");
+    if (
+      !isDeepStrictEqual(plist.parse(content), {
+        NSPrivacyTracking: false,
+        NSPrivacyTrackingDomains: [],
+        NSPrivacyCollectedDataTypes: [],
+        NSPrivacyAccessedAPITypes: [
+          {
+            NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults",
+            NSPrivacyAccessedAPITypeReasons: ["CA92.1"],
+          },
+        ],
+      })
+    )
+      failures.push(
+        "PrivacyInfo.xcprivacy must declare CA92.1 for app-only UserDefaults without tracking or collection",
+      );
+  } catch {
+    failures.push("PrivacyInfo.xcprivacy is not a valid privacy manifest");
+  }
+  const file = pbxproj.match(
+    /([0-9A-F]{24})[^\n]*= \{isa = PBXFileReference;[^\n]*path = PrivacyInfo\.xcprivacy;/,
+  );
+  const build =
+    file?.[1] &&
+    pbxproj.match(
+      new RegExp(
+        `([0-9A-F]{24})[^\\n]*= \\{isa = PBXBuildFile; fileRef = ${file[1]}(?:\\s*\\/\\*[^*]*\\*\\/)?;`,
+      ),
+    );
+  const resources = [...pbxproj.matchAll(/\/\* Resources \*\/ = \{[^}]*\};/g)];
+  if (!build || !resources.some(([phase]) => phase.includes(build[1] ?? ""))) {
+    failures.push(
+      "project.pbxproj is missing PrivacyInfo.xcprivacy in the App PBXResourcesBuildPhase",
+    );
+  }
+}
+
 function verifyIosProject(pbxproj: string, failures: string[]): void {
   for (const line of missingLines(pbxproj, requiredIosPbxprojLines)) {
     failures.push(`ios/App/App.xcodeproj/project.pbxproj must contain "${line}"`);
@@ -220,6 +270,7 @@ export async function verifyMobilePackage(paths: MobilePackagePaths): Promise<re
   );
   verifyIosProject(pbxproj, failures);
   await verifyIosInfoPlist(paths.iosPbxprojPath, failures);
+  await verifyIosPrivacyManifest(paths.iosPbxprojPath, pbxproj, failures);
   await verifyAndroidProject(paths.androidGradlePath, failures);
   if (failures.length > 0) throw new MobilePackageVerificationError(failures);
   await verifyMobileWorkflows(

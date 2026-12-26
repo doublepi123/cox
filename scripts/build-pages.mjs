@@ -15,6 +15,7 @@ export const publicFiles = [
   "assets/cox.svg",
   "assets/social.png",
   "cox/index.html",
+  "cox/privacy/index.html",
   "cocode/index.html",
   "cocode/styles.css",
   "cocode/main.js",

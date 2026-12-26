@@ -16,15 +16,20 @@ import {
 
 const pbxprojTemplate = [
   "/* Begin PBXBuildFile section */",
+  "BB1000000000000000000004 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BB2000000000000000000004; };",
   "\t\tBB1000000000000000000001 /* CoxLauncherViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB2000000000000000000001; };",
   "\t\tBB1000000000000000000002 /* CoxWorkspaceWebViewPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB2000000000000000000002; };",
   "\t\tBB1000000000000000000003 /* CoxVaultPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB2000000000000000000003; };",
   "/* End PBXBuildFile section */",
   "/* Begin PBXFileReference section */",
+  "BB2000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; };",
   '\t\tBB2000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoxLauncherViewController.swift; sourceTree = "<group>"; };',
   '\t\tBB2000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoxWorkspaceWebViewPlugin.swift; sourceTree = "<group>"; };',
   '\t\tBB2000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoxVaultPlugin.swift; sourceTree = "<group>"; };',
   "/* End PBXFileReference section */",
+  "/* Begin PBXResourcesBuildPhase section */",
+  "BB3000000000000000000002 /* Resources */ = {isa = PBXResourcesBuildPhase; files = (BB1000000000000000000004,); };",
+  "/* End PBXResourcesBuildPhase section */",
   "/* Begin PBXSourcesBuildPhase section */",
   "\t\tBB3000000000000000000001 /* Sources */ = {",
   "\t\t\tisa = PBXSourcesBuildPhase;",
@@ -74,6 +79,17 @@ const infoPlistTemplate = [
   "</plist>",
 ].join("\n");
 
+const privacyManifestTemplate = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>NSPrivacyTracking</key><false/>
+<key>NSPrivacyTrackingDomains</key><array/>
+<key>NSPrivacyCollectedDataTypes</key><array/>
+<key>NSPrivacyAccessedAPITypes</key><array><dict>
+<key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+<key>NSPrivacyAccessedAPITypeReasons</key><array><string>CA92.1</string></array>
+</dict></array>
+</dict></plist>`;
+
 const tempRoots: string[] = [];
 
 async function createPackageFixture(): Promise<MobilePackagePaths> {
@@ -92,6 +108,11 @@ async function createPackageFixture(): Promise<MobilePackagePaths> {
   await mkdir(join(root, "ios", "App", "App"), { recursive: true });
   await mkdir(join(root, "ios", "App", "App.xcodeproj"), { recursive: true });
   await writeFile(join(root, "ios", "App", "App", "Info.plist"), infoPlistTemplate, "utf8");
+  await writeFile(
+    join(root, "ios", "App", "App", "PrivacyInfo.xcprivacy"),
+    privacyManifestTemplate,
+    "utf8",
+  );
   await writeFile(
     join(root, "ios", "App", "App.xcodeproj", "project.pbxproj"),
     pbxprojTemplate,
@@ -169,6 +190,32 @@ describe("mobile package verification", () => {
 
     expect(failure.message).toContain("CoxVaultPlugin.swift");
     expect(failure.message).toContain("PBXSourcesBuildPhase");
+  });
+
+  it("rejects a missing app privacy manifest", async () => {
+    const paths = await createPackageFixture();
+    await rm(join(paths.iosPbxprojPath, "..", "..", "App", "PrivacyInfo.xcprivacy"));
+    expect((await verificationFailure(paths)).message).toContain("PrivacyInfo.xcprivacy");
+  });
+
+  it("rejects an incorrect required-reason API declaration", async () => {
+    const paths = await createPackageFixture();
+    await writeFile(
+      join(paths.iosPbxprojPath, "..", "..", "App", "PrivacyInfo.xcprivacy"),
+      privacyManifestTemplate.replace("CA92.1", "1C8F.1"),
+      "utf8",
+    );
+    expect((await verificationFailure(paths)).message).toContain("CA92.1");
+  });
+
+  it("rejects a privacy manifest omitted from Xcode resources", async () => {
+    const paths = await createPackageFixture();
+    await writeFile(
+      paths.iosPbxprojPath,
+      pbxprojTemplate.replace("files = (BB1000000000000000000004,)", "files = ()"),
+      "utf8",
+    );
+    expect((await verificationFailure(paths)).message).toContain("PBXResourcesBuildPhase");
   });
 
   it("rejects an Android configuration below the SDK floor", async () => {

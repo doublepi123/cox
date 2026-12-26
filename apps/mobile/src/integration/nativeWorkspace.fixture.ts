@@ -23,10 +23,12 @@ export const native = (() => {
     getInstalledClient: new Array<unknown>(),
     fetchClientManifest: new Array<unknown>(),
     openClientRelease: new Array<unknown>(),
+    openPrivacyPolicy: new Array<unknown>(),
   };
   let installedClient: InstalledClientInfo = { channel: "unknown", version: "0.1.16", build: "16" };
   let clientManifest: unknown = { schema: 1, channels: {} };
   let openReleaseHandler: (() => Promise<void>) | undefined;
+  let openPrivacyHandler: (() => Promise<void>) | undefined;
   const reset = () => {
     calls.savePassword = [];
     calls.unlockAndAutofillPassword = [];
@@ -38,9 +40,11 @@ export const native = (() => {
     calls.getInstalledClient = [];
     calls.fetchClientManifest = [];
     calls.openClientRelease = [];
+    calls.openPrivacyPolicy = [];
     installedClient = { channel: "unknown", version: "0.1.16", build: "16" };
     clientManifest = { schema: 1, channels: {} };
     openReleaseHandler = undefined;
+    openPrivacyHandler = undefined;
     requestHandler = undefined;
     gatewaySignInHandler = undefined;
     openWorkspaceHandler = undefined;
@@ -54,10 +58,12 @@ export const native = (() => {
     };
     readonly manifest?: unknown;
     readonly openRelease?: () => Promise<void>;
+    readonly openPrivacy?: () => Promise<void>;
   }) => {
     if (handlers.installed) installedClient = handlers.installed;
     if ("manifest" in handlers) clientManifest = handlers.manifest;
     openReleaseHandler = handlers.openRelease;
+    openPrivacyHandler = handlers.openPrivacy;
   };
   const updates = {
     getInstalledClient: () => {
@@ -67,6 +73,10 @@ export const native = (() => {
     fetchClientManifest: () => {
       calls.fetchClientManifest.push(undefined);
       return Promise.resolve({ manifest: clientManifest });
+    },
+    openPrivacyPolicy: () => {
+      calls.openPrivacyPolicy.push(undefined);
+      return openPrivacyHandler ? openPrivacyHandler() : Promise.resolve();
     },
     openClientRelease: (options: unknown) => {
       calls.openClientRelease.push(options);

@@ -101,6 +101,20 @@ class CoxLauncherUpdatesPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun openPrivacyPolicy(call: PluginCall) {
+        activity.runOnUiThread {
+            try {
+                requireLauncher()
+                val view = Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL)).addCategory(Intent.CATEGORY_BROWSABLE)
+                activity.startActivity(view)
+                call.resolve()
+            } catch (error: Exception) {
+                call.reject("The privacy policy could not be opened.", "privacy_unavailable", error)
+            }
+        }
+    }
+
+    @PluginMethod
     fun openClientRelease(call: PluginCall) {
         activity.runOnUiThread {
             try {
@@ -140,6 +154,7 @@ class CoxLauncherUpdatesPlugin : Plugin() {
     }
 
     private companion object {
+        const val PRIVACY_POLICY_URL = "https://doublepi.dev/cox/privacy/"
         const val MANIFEST_URL = "https://github.com/doublepi123/cox/releases/download/cox-mobile-latest/mobile-updates.json"
         const val ALIAS_RELEASE_URL = "https://github.com/doublepi123/cox/releases/tag/cox-mobile-latest"
         const val MAX_MANIFEST_BYTES = 1_048_576

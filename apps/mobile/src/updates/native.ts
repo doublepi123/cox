@@ -9,6 +9,7 @@ export interface InstalledClient {
 }
 
 interface NativeUpdates {
+  openPrivacyPolicy(): Promise<void>;
   getInstalledClient(): Promise<InstalledClient>;
   fetchClientManifest(): Promise<{ readonly manifest: unknown }>;
   openClientRelease(options: {
@@ -18,6 +19,12 @@ interface NativeUpdates {
 }
 
 const nativeUpdates = registerPlugin<NativeUpdates>("CoxLauncherUpdates");
+
+export const privacyPolicyUrl = "https://doublepi.dev/cox/privacy/";
+
+export function openPrivacyPolicy(): Promise<void> {
+  return nativeUpdates.openPrivacyPolicy();
+}
 
 export function getInstalledClient(): Promise<InstalledClient> {
   return nativeUpdates.getInstalledClient();

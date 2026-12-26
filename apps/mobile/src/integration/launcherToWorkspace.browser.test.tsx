@@ -163,6 +163,38 @@ afterEach(() => {
 });
 
 describe("launcher to workspace integration", () => {
+  it("opens the privacy policy from launcher preferences in both languages", async () => {
+    renderApp(createStore());
+    await page
+      .getByRole("contentinfo")
+      .getByRole("button", { name: t("openPrivacyPolicy") })
+      .click();
+    expect(native.calls.openPrivacyPolicy).toHaveLength(1);
+    await page.getByRole("button", { name: "简体中文" }).click();
+    await page
+      .getByRole("contentinfo")
+      .getByRole("button", {
+        name: translator("zh-CN")("openPrivacyPolicy"),
+      })
+      .click();
+    expect(native.calls.openPrivacyPolicy).toHaveLength(2);
+    expect(native.calls.openClientRelease).toHaveLength(0);
+  });
+
+  it("shows a localized error if the system browser cannot open the privacy page", async () => {
+    native.setUpdateHandlers({
+      openPrivacy: async () => {
+        throw new Error("Unavailable");
+      },
+    });
+    renderApp(createStore());
+    await page.getByRole("button", { name: t("openPrivacyPolicy") }).click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(t("openPrivacyFailed"));
+    await page.getByRole("button", { name: "简体中文" }).click();
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(translator("zh-CN")("openPrivacyFailed"));
+  });
   it("checks installed releases on launch, localizes notes and opens the official release", async () => {
     native.setUpdateHandlers({
       installed: { channel: "android", version: "1.2", build: "9.8" },
