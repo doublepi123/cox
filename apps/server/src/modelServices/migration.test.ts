@@ -11,6 +11,7 @@ import {
 import {
   isModelServiceSelection,
   modelServiceReadableId,
+  modelServiceRouteCandidates,
   modelServiceTargets,
   normalizeModelServiceSelection,
   resolveModelServiceTarget,
@@ -18,7 +19,11 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import { migrateReadableModelServiceIds, splitModelService } from "./migration.ts";
+import {
+  migrateReadableModelServiceIds,
+  migrateSingleModelServices,
+  splitModelService,
+} from "./migration.ts";
 import { validateModelServiceBindings } from "./validation.ts";
 
 const decodeService = Schema.decodeSync(ModelServiceConfig);
@@ -426,6 +431,81 @@ describe("readable model service id migration", () => {
     });
     expect(validateModelServiceBindings(migrated)).toBeNull();
     expect(migrateReadableModelServiceIds(migrated)).toBe(migrated);
+  });
+
+  it("preserves routing choices and historical pins across single-source promotion and splits", () => {
+    const options = {
+      routingMode: "model",
+      capabilityPolicy: "common",
+      failoverEnabled: false,
+      allowPaidFallback: true,
+    } as const;
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      modelServices: { [serviceOneId]: serviceOne },
+      providerInstances: {
+        [omoInstanceId]: {
+          driver: ProviderDriverKind.make("omo"),
+          modelService: {
+            ...options,
+            serviceId: serviceOneId,
+            modelIds: [],
+            defaultModel: refOne.modelId,
+          },
+          config: { agentModels: { oracle: `cox/${canonicalOne}` } },
+        },
+      },
+      defaultModelSelection: { instanceId: omoInstanceId, model: `cox/${canonicalOne}` },
+    };
+    const promoted = migrateSingleModelServices(settings);
+    const instance = promoted.providerInstances[omoInstanceId]!;
+    expect(instance.modelService).toMatchObject({
+      ...options,
+      defaultModelRef: refOne,
+      legacyAliases: [{ id: refOne.modelId, model: refOne }],
+    });
+    expect(migrateReadableModelServiceIds(promoted)).toBe(promoted);
+    const split = Effect.runSync(
+      splitModelService(
+        {
+          ...promoted,
+          modelServices: {
+            [serviceOneId]: decodeService({
+              name: serviceOne.name,
+              baseUrl: serviceOne.baseUrl,
+              protocols: ["anthropic-messages", "openai-responses"],
+              models: [{ id: refOne.modelId, protocols: ["openai-responses"] }],
+            }),
+          },
+          providerInstances: {
+            [omoInstanceId]: {
+              ...instance,
+              modelService: {
+                ...instance.modelService!,
+                sources: [
+                  {
+                    serviceId: serviceOneId,
+                    modelIds: [],
+                    modelAliases: { [refOne.modelId]: "logical" },
+                  },
+                ],
+              },
+            },
+          },
+        },
+        { serviceId: serviceOneId, revision: serviceOne.revision },
+      ),
+    );
+    const moved = split.providerInstances[omoInstanceId]!.modelService!;
+    expect(moved).toMatchObject(options);
+    expect(moved.defaultModelRef?.serviceId).not.toBe(serviceOneId);
+    for (const requested of ["logical", refOne.modelId, canonicalOne]) {
+      expect(modelServiceRouteCandidates(split.modelServices, moved, requested)).toMatchObject([
+        { ref: moved.defaultModelRef },
+      ]);
+    }
+    expect(validateModelServiceBindings(split)).toBeNull();
+    expect(migrateReadableModelServiceIds(split)).toBe(split);
   });
 
   it("persists pre-split canonical and historical ids across a protocol split", () => {

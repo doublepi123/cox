@@ -42,24 +42,27 @@ export function makeRecoveryTracker() {
     const now = yield* DateTime.now;
     entry.started ??= now;
     const { input } = entry;
+    const channel = progress.channel;
     const message =
-      progress.phase === "waiting"
-        ? "Waiting for the model service to respond."
-        : progress.phase === "hedging"
-          ? "The model service is slow; a backup request is running."
-          : progress.phase === "responded"
-            ? "The model service responded."
-            : progress.phase === "recovered"
-              ? "The model service recovered."
-              : progress.phase === "failed"
-                ? progress.reason === "recovery_budget_exhausted"
-                  ? "The model service recovery budget was exhausted."
-                  : progress.reason === "recovery_attempts_exhausted"
-                    ? "The model service recovery attempt limit was reached."
-                    : "The model service request failed; recovery has stopped."
-                : progress.phase === "cancelled"
-                  ? "Model service recovery was stopped."
-                  : "The model service is temporarily unavailable; retrying.";
+      channel && (progress.phase === "retrying" || progress.phase === "recovered")
+        ? `${channel.from} (HTTP ${channel.status}) → ${channel.to}`
+        : progress.phase === "waiting"
+          ? "Waiting for the model service to respond."
+          : progress.phase === "hedging"
+            ? "The model service is slow; a backup request is running."
+            : progress.phase === "responded"
+              ? "The model service responded."
+              : progress.phase === "recovered"
+                ? "The model service recovered."
+                : progress.phase === "failed"
+                  ? progress.reason === "recovery_budget_exhausted"
+                    ? "The model service recovery budget was exhausted."
+                    : progress.reason === "recovery_attempts_exhausted"
+                      ? "The model service recovery attempt limit was reached."
+                      : "The model service request failed; recovery has stopped."
+                  : progress.phase === "cancelled"
+                    ? "Model service recovery was stopped."
+                    : "The model service is temporarily unavailable; retrying.";
     yield* entry.emit({
       type: "turn_item.updated",
       driver: input.providerThread.driver,
@@ -74,7 +77,10 @@ export function makeRecoveryTracker() {
         failure: {
           class: "provider_error",
           message,
-          code: `cox_model_service_${progress.reason ?? progress.phase}`,
+          code:
+            channel && (progress.phase === "retrying" || progress.phase === "recovered")
+              ? "cox_model_service_failover"
+              : `cox_model_service_${progress.reason ?? progress.phase}`,
           retryable: progress.phase !== "failed",
         },
         retry: {

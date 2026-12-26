@@ -279,10 +279,21 @@ export function modelServiceQualifiedId(model: ModelServiceModelRef): string {
   return modelServiceReadableId(model.serviceId, model.modelId);
 }
 
+export function modelServiceLogicalId(
+  binding: ModelServiceBinding,
+  ref: ModelServiceModelRef,
+): string {
+  const aliases = binding.sources?.find(
+    (source) => source.serviceId === ref.serviceId,
+  )?.modelAliases;
+  return aliases && Object.hasOwn(aliases, ref.modelId) ? aliases[ref.modelId]! : ref.modelId;
+}
+
 export function modelServiceRuntimeId(
   binding: ModelServiceBinding,
   model: ModelServiceModelRef,
 ): string {
+  if (binding.routingMode === "model") return modelServiceLogicalId(binding, model);
   if (!binding.sources) return model.modelId;
   const legacy = binding.legacyAliases?.find(
     (entry) => sameModelServiceRef(entry.model, model) && !entry.id.startsWith("cox-ms-"),
@@ -360,7 +371,7 @@ export function canonicalModelServiceRuntimeId(
   binding: ModelServiceBinding,
   requestedId: string,
 ): string | undefined {
-  return resolveModelServiceTarget(modelServiceTargets(services, binding), requestedId)?.id;
+  return modelServiceRouteCandidates(services, binding, requestedId)[0]?.id;
 }
 
 type ModelServiceSelectionSettings = Pick<ServerSettings, "providerInstances" | "modelServices">;
@@ -383,13 +394,16 @@ function modelServiceSelectionResolution(
   const prefix = modelServiceModelSlug(instance.driver, "");
   if (!selection.model.startsWith(prefix)) return undefined;
   const rest = selection.model.slice(prefix.length);
-  const targets = modelServiceTargets(settings.modelServices, binding);
-  const direct = resolveModelServiceTarget(targets, rest);
+  const resolve = (id: string) => {
+    const candidates = modelServiceRouteCandidates(settings.modelServices, binding, id);
+    return candidates.find(isModelServiceTargetAvailable) ?? candidates[0];
+  };
+  const direct = resolve(rest);
   if (direct) return { target: direct, suffix: "", driver: instance.driver };
   if (instance.driver !== "omp") return undefined;
   const separator = rest.lastIndexOf(":");
   if (separator <= 0 || separator >= rest.length - 1) return undefined;
-  const target = resolveModelServiceTarget(targets, rest.slice(0, separator));
+  const target = resolve(rest.slice(0, separator));
   if (target === undefined) return undefined;
   return { target, suffix: rest.slice(separator), driver: instance.driver };
 }
@@ -411,7 +425,7 @@ export function normalizeModelServiceSelection(
   return model === selection.model ? selection : { ...selection, model };
 }
 
-export function modelServiceTargets(
+export function modelServicePhysicalTargets(
   services: ServerSettings["modelServices"],
   binding: ModelServiceBinding,
 ): ReadonlyArray<ModelServiceTarget> {
@@ -430,7 +444,7 @@ export function modelServiceTargets(
       return [{ ref, key, aliases, readable, legacyIds, model, service, id: "" }];
     });
   });
-  if (!binding.sources) {
+  if (!binding.sources && binding.routingMode !== "model") {
     return rawTargets.map((target) => ({
       ref: target.ref,
       id: target.model.id,
@@ -456,7 +470,7 @@ export function modelServiceTargets(
     return owners !== undefined && [...owners].some((owner) => owner !== index);
   };
   rawTargets.forEach((target) => {
-    if (target.readable) {
+    if (target.readable && binding.routingMode !== "model") {
       target.id = target.readable.id;
       claimedCanonical.add(target.id.toLowerCase());
     }
@@ -467,6 +481,10 @@ export function modelServiceTargets(
       collides(candidate, index),
     );
     claimedCanonical.add(target.id.toLowerCase());
+    if (binding.routingMode === "model") {
+      target.legacyIds.add(target.id);
+      target.id = modelServiceLogicalId(binding, target.ref);
+    }
   });
   return rawTargets.map((target) => ({
     ref: target.ref,
@@ -475,6 +493,103 @@ export function modelServiceTargets(
     model: target.model,
     service: target.service,
   }));
+}
+
+function commonModelServiceModel(
+  primary: ModelServiceModel,
+  models: ReadonlyArray<ModelServiceModel>,
+): ModelServiceModel {
+  const minimum = (values: ReadonlyArray<number | undefined>) => {
+    const known = values.filter((value) => value !== undefined);
+    return known.length ? Math.min(...known) : undefined;
+  };
+  const maxOutputTokens = minimum(models.map((model) => model.maxOutputTokens));
+  const contextWindow = minimum(models.map((model) => model.capabilities?.contextWindow));
+  const supportsImages = models.every(
+    (model) => model.capabilities?.supportsImages ?? model.inputModalities?.includes("image"),
+  );
+  const isReasoning = (descriptor: ProviderOptionDescriptor) =>
+    descriptor.type === "select" &&
+    (descriptor.role === "reasoning" || MODEL_SERVICE_REASONING_DESCRIPTOR_IDS.has(descriptor.id));
+  const optionDescriptors =
+    primary.capabilities?.optionDescriptors?.flatMap<ProviderOptionDescriptor>((descriptor) => {
+      if (descriptor.type !== "select" || !isReasoning(descriptor)) return [descriptor];
+      const options = descriptor.options.filter(({ id }) =>
+        models.every(
+          (model) =>
+            model.supportsReasoning !== false &&
+            model.capabilities?.optionDescriptors?.some(
+              (other) =>
+                other.type === "select" &&
+                isReasoning(other) &&
+                other.options.some((option) => option.id === id),
+            ),
+        ),
+      );
+      if (!options.length) return [];
+      const { currentValue, ...rest } = descriptor;
+      return [
+        {
+          ...rest,
+          options,
+          ...(options.some((option) => option.id === currentValue) ? { currentValue } : {}),
+        },
+      ];
+    });
+  return {
+    ...primary,
+    ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+    ...(models.some((model) => model.supportsReasoning === false)
+      ? { supportsReasoning: false }
+      : {}),
+    ...(primary.inputModalities && !supportsImages
+      ? { inputModalities: primary.inputModalities.filter((value) => value !== "image") }
+      : {}),
+    capabilities: { contextWindow, supportsImages, optionDescriptors },
+  };
+}
+
+export function modelServiceTargets(
+  services: ServerSettings["modelServices"],
+  binding: ModelServiceBinding,
+): ReadonlyArray<ModelServiceTarget> {
+  const targets = modelServicePhysicalTargets(services, binding);
+  if (binding.routingMode !== "model") return targets;
+  const catalog = new Map<string, ModelServiceTarget[]>();
+  for (const target of targets) {
+    const group = catalog.get(target.id);
+    if (group) group.push(target);
+    else catalog.set(target.id, [target]);
+  }
+  return [...catalog.values()].map((group) => {
+    const available = group.filter(isModelServiceTargetAvailable);
+    const primary = available[0] ?? group[0]!;
+    const model =
+      binding.capabilityPolicy === "common" && available.length > 1
+        ? commonModelServiceModel(
+            primary.model,
+            available.map((target) => target.model),
+          )
+        : primary.model;
+    return { ...primary, model, legacyIds: [] };
+  });
+}
+
+export function modelServiceRouteCandidates(
+  services: ServerSettings["modelServices"],
+  binding: ModelServiceBinding,
+  requested: string,
+): ReadonlyArray<ModelServiceTarget> {
+  const targets = modelServicePhysicalTargets(services, binding);
+  if (binding.routingMode !== "model") {
+    const target = resolveModelServiceTarget(targets, requested);
+    return target ? [target] : [];
+  }
+  const matches = targets.filter((target) => target.id === requested);
+  const pinned = targets.filter((target) => target.legacyIds.includes(requested));
+  if (!pinned.length) return matches;
+  if (matches.length || pinned.length !== 1) return [];
+  return [{ ...pinned[0]!, id: requested }];
 }
 
 export function isModelServiceTargetAvailable(target: ModelServiceTarget): boolean {
@@ -539,11 +654,12 @@ export function multiSourceModelServiceBinding(
   const [source] = modelServiceSources(binding);
   if (!source) return binding;
   const defaultModelRef = modelServiceDefaultRef(binding);
+  const { serviceId: _serviceId, defaultModel: _defaultModel, ...options } = binding;
   return {
+    ...options,
     modelIds: [],
     sources: [source],
     ...(defaultModelRef ? { defaultModelRef } : {}),
-    ...(binding.defaultReasoning ? { defaultReasoning: binding.defaultReasoning } : {}),
     legacyAliases: modelServiceTargets(services, binding).map((target) => ({
       id: target.id,
       model: target.ref,

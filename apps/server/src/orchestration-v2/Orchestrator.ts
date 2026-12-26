@@ -96,6 +96,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { normalizeModelServiceSelection } from "@t3tools/shared/modelServices";
+import { preserveLegacyPin } from "./legacyModelServicePins.ts";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
@@ -8136,8 +8137,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       projection = applyToProjection(projection, event);
     }
-    let modelSelection = yield* normalizeSelection(
-      command.modelSelection ?? projection.thread.modelSelection,
+    let modelSelection = yield* serverSettings.getSettings.pipe(
+      Effect.orDie,
+      Effect.map((settings) =>
+        normalizeModelServiceSelection(
+          settings,
+          command.modelSelection === undefined
+            ? projection.thread.modelSelection
+            : preserveLegacyPin(settings, projection.thread.modelSelection, command.modelSelection),
+        ),
+      ),
     );
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);

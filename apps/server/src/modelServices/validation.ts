@@ -11,9 +11,9 @@ import * as Effect from "effect/Effect";
 import {
   MODEL_SERVICE_AGENT_DRIVERS,
   modelServiceDefaultRef,
+  modelServicePhysicalTargets,
   modelServiceRoleReferences,
   modelServiceSources,
-  modelServiceTargets,
   sameModelServiceRef,
 } from "@t3tools/shared/modelServices";
 import { omoFallbackModelSlug, OmoSettings } from "@t3tools/provider-omo/settings";
@@ -54,8 +54,12 @@ export function validateModelServiceBindings(settings: ServerSettings): string |
       const ids = new Set(service.models.map((model) => model.id));
       if (source.modelIds.some((id) => !ids.has(id)))
         return "The agent binding contains a missing or incompatible model.";
+      for (const key of Object.keys(source.modelAliases ?? {})) {
+        if (!ids.has(key) || (source.modelIds.length && !source.modelIds.includes(key)))
+          return "Model aliases must refer to models included in the agent binding.";
+      }
     }
-    const models = modelServiceTargets(settings.modelServices, binding);
+    const models = modelServicePhysicalTargets(settings.modelServices, binding);
     if (!models.length) return "The agent binding needs at least one compatible model.";
     const aliases = binding.legacyAliases ?? [];
     const aliasIds = new Set<string>();
@@ -65,6 +69,8 @@ export function validateModelServiceBindings(settings: ServerSettings): string |
       aliasIds.add(alias.id);
     }
     const owners = new Map<string, string>();
+    const boundRefs = new Set<string>();
+    const logicalSources = new Map<string, Set<string>>();
     const claim = (id: string, refKey: string) => {
       const existing = owners.get(id);
       if (existing !== undefined && existing !== refKey) return false;
@@ -72,8 +78,16 @@ export function validateModelServiceBindings(settings: ServerSettings): string |
       return true;
     };
     for (const model of models) {
-      const refKey = JSON.stringify(model.ref);
-      if (!claim(model.id, refKey))
+      const refKey = JSON.stringify([model.ref.serviceId, model.ref.modelId]);
+      boundRefs.add(refKey);
+      if (binding.routingMode === "model") {
+        const services = logicalSources.get(model.id) ?? new Set<string>();
+        if (services.has(model.ref.serviceId))
+          return "Each logical model identifier must be unique within a model service.";
+        services.add(model.ref.serviceId);
+        logicalSources.set(model.id, services);
+      }
+      if (!claim(model.id, binding.routingMode === "model" ? "logical" : refKey))
         return "The agent binding contains conflicting model identifiers.";
       for (const legacyId of model.legacyIds) {
         if (!claim(legacyId, refKey))
@@ -81,8 +95,8 @@ export function validateModelServiceBindings(settings: ServerSettings): string |
       }
     }
     for (const alias of aliases) {
-      if (!claim(alias.id, JSON.stringify(alias.model)))
-        return "The agent binding contains conflicting model identifiers.";
+      if (!boundRefs.has(JSON.stringify([alias.model.serviceId, alias.model.modelId])))
+        return "Legacy aliases must refer to models included in the agent binding.";
     }
     const defaultModel = modelServiceDefaultRef(binding);
     if (defaultModel && !models.some((model) => sameModelServiceRef(model.ref, defaultModel)))

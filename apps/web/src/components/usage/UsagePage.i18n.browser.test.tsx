@@ -65,7 +65,31 @@ vi.mock("../../state/usage", async (importOriginal) => ({
               accessRequests: [],
               canReadDiagnostics: true,
               error: null,
-              summary: null,
+              summary: {
+                contractVersion: USAGE_CONTRACT_VERSION,
+                sources: [],
+                buckets: [],
+                modelChannels: [
+                  {
+                    instanceId: "agent",
+                    provider: "claude",
+                    serviceId: "backup",
+                    serviceName: "Backup",
+                    model: "same-id",
+                    attempts: 2,
+                    successes: 1,
+                    failovers: 1,
+                    successfulFailovers: 1,
+                    outputs: 1,
+                    firstOutputMs: 32,
+                    elapsedMs: 250,
+                    totalTokens: 42,
+                    reportedAttempts: 1,
+                    pricedAttempts: 1,
+                    costUsd: 0.25,
+                  },
+                ],
+              },
             },
           ];
     return {
@@ -138,6 +162,11 @@ it("keeps historical model figures and filters on screen on mobile", async () =>
     expect(provider.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
     await expect.element(page.getByText("缓存读取", { exact: true })).toBeVisible();
     await expect.element(page.getByText("缓存写入", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "模型渠道" })).toBeVisible();
+    await expect.element(page.getByText("125 ms", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("32 ms", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("1 (100.0%)", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("1 (50.0%)", { exact: true })).toBeVisible();
     await button.click();
     await expect
       .element(

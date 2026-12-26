@@ -348,6 +348,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
           displayName,
           ...(config ? { config } : {}),
           modelService: {
+            routingMode: "model",
             modelIds: [],
             sources: [{ serviceId: sharedServiceId, modelIds: [] }],
           },

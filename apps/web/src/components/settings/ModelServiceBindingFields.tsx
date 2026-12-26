@@ -5,12 +5,14 @@ import {
   type ModelServiceSource,
 } from "@t3tools/contracts";
 import { useId } from "react";
+import { ArrowDownIcon, ArrowUpIcon, GripVerticalIcon } from "lucide-react";
 import {
   isModelServiceTargetAvailable,
   modelServiceAgentProtocol,
   modelServiceDefaultRef,
   modelServiceDefaultRuntimeId,
   modelServiceEffectiveDefaultTarget,
+  modelServicePhysicalTargets,
   modelServiceProtocols,
   modelServiceReasoningDescriptor,
   modelServiceSourceLabels,
@@ -22,6 +24,8 @@ import {
 } from "@t3tools/shared/modelServices";
 import { useTranslation } from "../../i18n";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { pruneModelServiceAliases } from "./ModelServicesSettingsPanel.logic";
 
 const selectClass =
   "min-h-11 min-w-0 w-full truncate rounded-md border border-input bg-background px-2";
@@ -67,30 +71,52 @@ export function ModelServiceBindingFields({
     return withoutReasoning;
   };
   const sourceLabels = modelServiceSourceLabels(services);
-  const showSource = sources.length > 1;
+  const logical = binding?.routingMode === "model";
+  const routes = new Map<string, (typeof targets)[number][]>();
+  if (logical) {
+    for (const target of modelServicePhysicalTargets(services, binding)) {
+      const group = routes.get(target.id);
+      if (group) group.push(target);
+      else routes.set(target.id, [target]);
+    }
+  }
+  const showSource = !logical && sources.length > 1;
   const setSources = (nextSources: ReadonlyArray<ModelServiceSource>) => {
     const [first, ...rest] = nextSources;
     if (!first) {
       onChange(undefined);
       return;
     }
-    const next =
-      binding?.serviceId === first.serviceId && nextSources.length === 1
+    const next: ModelServiceBinding =
+      !logical && binding?.serviceId === first.serviceId && nextSources.length === 1
         ? { ...binding, modelIds: first.modelIds }
-        : {
-            ...(binding && multiSourceModelServiceBinding(binding, services)),
+        : pruneModelServiceAliases({
+            ...(binding
+              ? multiSourceModelServiceBinding(binding, services)
+              : { routingMode: "model" }),
             modelIds: [],
             sources: [first, ...rest] as const,
-          };
+          });
     const defaultRef = modelServiceDefaultRef(next);
-    if (
+    const defaultRetained =
       defaultRef &&
-      !nextSources.some(
+      nextSources.some(
         (source) =>
           source.serviceId === defaultRef.serviceId &&
           (!source.modelIds.length || source.modelIds.includes(defaultRef.modelId)),
-      )
-    ) {
+      );
+    if (logical && defaultRef) {
+      const nextTargets = modelServiceTargets(services, next);
+      const replacement =
+        nextTargets.find((target) => target.id === defaultId) ??
+        (defaultRetained &&
+          nextTargets.find((target) => target.id === modelServiceDefaultRuntimeId(next)));
+      if (replacement) {
+        onChange(sanitizeDefaultReasoning({ ...next, defaultModelRef: replacement.ref }));
+        return;
+      }
+    }
+    if (defaultRef && !defaultRetained) {
       const { defaultModel: _legacy, defaultModelRef: _removed, ...remaining } = next;
       onChange(sanitizeDefaultReasoning(remaining));
       return;
@@ -116,8 +142,48 @@ export function ModelServiceBindingFields({
   const canAddSource = choices.some((choice) => !choice.reason);
   return (
     <div className="space-y-3">
-      {sources.map((source) => {
+      {binding && !logical ? (
+        <div className="space-y-2 rounded-md bg-muted/50 p-3 text-sm">
+          <p>
+            {t(
+              "Models are pinned to individual sources. Grouping matching IDs migrates defaults and OMO roles to the first available source. Retries may send conversation data to another provider and incur extra charges.",
+            )}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={readOnly}
+            onClick={() => {
+              const next = {
+                ...multiSourceModelServiceBinding(binding, services),
+                routingMode: "model" as const,
+              };
+              const ref = modelServiceDefaultRef(next);
+              const primary =
+                ref &&
+                modelServiceTargets(services, next).find(
+                  (target) => target.id === modelServiceDefaultRuntimeId(next),
+                );
+              onChange(
+                sanitizeDefaultReasoning(
+                  primary ? { ...next, defaultModelRef: primary.ref } : next,
+                ),
+              );
+            }}
+          >
+            {t("Group models by ID")}
+          </Button>
+        </div>
+      ) : null}
+      {sources.map((source, index) => {
         const sourceName = sourceLabels.get(source.serviceId) ?? source.serviceId;
+        const reorder = logical && sources.length > 1 && !readOnly;
+        const move = (from: number, to: number) => {
+          if (!reorder || from < 0 || from === to || to < 0 || to >= sources.length) return;
+          const next = [...sources];
+          next.splice(to, 0, ...next.splice(from, 1));
+          setSources(next);
+        };
         const allModels = source.modelIds.length === 0;
         const sourceTargets = modelServiceTargets(services, {
           serviceId: source.serviceId,
@@ -126,15 +192,32 @@ export function ModelServiceBindingFields({
           (target) =>
             isModelServiceTargetAvailable(target) || source.modelIds.includes(target.ref.modelId),
         );
-        const setIds = (modelIds: ReadonlyArray<string>) =>
-          setSources(sources.map((entry) => (entry === source ? { ...entry, modelIds } : entry)));
+        const updateSource = (next: ModelServiceSource) =>
+          setSources(sources.map((entry) => (entry === source ? next : entry)));
+        const setIds = (modelIds: ReadonlyArray<string>) => updateSource({ ...source, modelIds });
         return (
           <fieldset
             key={source.serviceId}
             disabled={readOnly}
             className="space-y-2 rounded-md border border-border px-3 pb-2"
+            onDragOver={(event) => {
+              if (reorder && event.dataTransfer.types.includes(id.toLowerCase())) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+              }
+            }}
+            onDrop={(event) => {
+              const dragged = event.dataTransfer.getData(id);
+              if (!reorder || !dragged) return;
+              event.preventDefault();
+              move(
+                sources.findIndex((entry) => entry.serviceId === dragged),
+                index,
+              );
+            }}
           >
             <legend className="max-w-full px-1 text-sm font-medium [overflow-wrap:anywhere]">
+              {logical ? `${index + 1}. ` : null}
               {sourceName}
             </legend>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -151,14 +234,46 @@ export function ModelServiceBindingFields({
                 />
                 {t("Use all compatible models")}
               </label>
-              <Button
-                size="sm"
-                variant="ghost-muted"
-                aria-label={t("Remove model source {name}", { name: sourceName })}
-                onClick={() => setSources(sources.filter((entry) => entry !== source))}
-              >
-                {t("Remove")}
-              </Button>
+              <div className="flex items-center gap-1">
+                {reorder ? (
+                  <>
+                    <button
+                      type="button"
+                      className="hidden size-8 cursor-grab items-center justify-center text-muted-foreground active:cursor-grabbing sm:flex"
+                      aria-label={t("Drag {name}", { name: sourceName })}
+                      draggable
+                      onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData(id, source.serviceId);
+                      }}
+                    >
+                      <GripVerticalIcon className="size-4" />
+                    </button>
+                    {([-1, 1] as const).map((direction) => (
+                      <Button
+                        key={direction}
+                        size="icon-lg"
+                        variant="ghost-muted"
+                        aria-label={t(direction < 0 ? "Move {name} up" : "Move {name} down", {
+                          name: sourceName,
+                        })}
+                        disabled={!sources[index + direction]}
+                        onClick={() => move(index, index + direction)}
+                      >
+                        {direction < 0 ? <ArrowUpIcon /> : <ArrowDownIcon />}
+                      </Button>
+                    ))}
+                  </>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost-muted"
+                  aria-label={t("Remove model source {name}", { name: sourceName })}
+                  onClick={() => setSources(sources.filter((entry) => entry !== source))}
+                >
+                  {t("Remove")}
+                </Button>
+              </div>
             </div>
             {!allModels ? (
               <div className="max-h-64 overflow-y-auto">
@@ -202,6 +317,44 @@ export function ModelServiceBindingFields({
                   );
                 })}
               </div>
+            ) : null}
+            {logical && sourceTargets.length > 0 ? (
+              <details className="text-sm">
+                <summary className="cursor-pointer py-2">{t("Model aliases")}</summary>
+                <p className="pb-2 text-xs text-muted-foreground">
+                  {t(
+                    "Enter the same ID to group equivalent models. Leave blank to use the upstream ID.",
+                  )}
+                </p>
+                <div className="max-h-64 space-y-2 overflow-y-auto p-1">
+                  {sourceTargets
+                    .filter(({ ref }) => allModels || source.modelIds.includes(ref.modelId))
+                    .map(({ ref: { modelId } }) => (
+                      <label key={modelId} className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
+                        {modelId}
+                        <Input
+                          aria-label={t("Logical ID for {model}", { model: modelId })}
+                          placeholder={modelId}
+                          value={
+                            source.modelAliases && Object.hasOwn(source.modelAliases, modelId)
+                              ? source.modelAliases[modelId]
+                              : ""
+                          }
+                          onChange={(event) => {
+                            const alias = event.target.value.trim();
+                            const { modelAliases, ...rest } = source;
+                            const next = { ...modelAliases };
+                            if (alias) next[modelId] = alias;
+                            else delete next[modelId];
+                            updateSource(
+                              Object.keys(next).length ? { ...rest, modelAliases: next } : rest,
+                            );
+                          }}
+                        />
+                      </label>
+                    ))}
+                </div>
+              </details>
             ) : null}
           </fieldset>
         );
@@ -255,6 +408,79 @@ export function ModelServiceBindingFields({
       )}
       {binding ? (
         <div className="@container grid min-w-0 gap-3">
+          {logical ? (
+            <div className="space-y-2 rounded-md border border-border p-3 text-sm">
+              <h4 className="font-medium">{t("Model routes")}</h4>
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  "Sources are tried in order for each model ID. Retries can share your conversation and tool results with another provider and may incur additional charges.",
+                )}
+              </p>
+              <ul className="max-h-48 divide-y overflow-y-auto [overflow-wrap:anywhere]">
+                {[...routes].map(([modelId, group]) => (
+                  <li key={modelId} className="py-1.5">
+                    <div className="flex flex-wrap justify-between gap-x-2">
+                      <span className="font-medium">{modelId}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {t("Sources: {count}", { count: group.length })}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {group
+                        .map((target) => {
+                          const { serviceId, modelId: actual } = target.ref;
+                          const name = sourceLabels.get(serviceId) ?? serviceId;
+                          return `${name}${actual === modelId ? "" : ` (${actual})`}${isModelServiceTargetAvailable(target) ? "" : ` · ${t("Unavailable")}`}`;
+                        })
+                        .join(" → ")}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              <label className="flex min-h-9 items-center gap-2">
+                <input
+                  type="checkbox"
+                  disabled={readOnly}
+                  checked={binding.failoverEnabled !== false}
+                  onChange={(event) =>
+                    onChange({ ...binding, failoverEnabled: event.target.checked })
+                  }
+                />
+                {t("Retry on the next source")}
+              </label>
+              <label className="flex min-h-9 items-center gap-2">
+                <input
+                  type="checkbox"
+                  disabled={readOnly || binding.failoverEnabled === false}
+                  checked={binding.allowPaidFallback === true}
+                  onChange={(event) =>
+                    onChange({ ...binding, allowPaidFallback: event.target.checked })
+                  }
+                />
+                {t("Allow switching after quota exhaustion (may incur charges)")}
+              </label>
+              <label className="grid min-w-0 gap-1.5" htmlFor={`${id}-capabilities`}>
+                {t("Model capabilities")}
+                <select
+                  id={`${id}-capabilities`}
+                  disabled={readOnly}
+                  className={selectClass}
+                  value={binding.capabilityPolicy ?? "primary"}
+                  onChange={(event) =>
+                    onChange(
+                      sanitizeDefaultReasoning({
+                        ...binding,
+                        capabilityPolicy: event.target.value === "common" ? "common" : "primary",
+                      }),
+                    )
+                  }
+                >
+                  <option value="primary">{t("Use primary source capabilities")}</option>
+                  <option value="common">{t("Shared by all sources")}</option>
+                </select>
+              </label>
+            </div>
+          ) : null}
           <div className="grid min-w-0 gap-3 @min-[32rem]:grid-cols-[minmax(0,1fr)_minmax(0,12rem)] @min-[32rem]:items-start">
             <label className="grid min-w-0 gap-1.5 text-sm" htmlFor={`${id}-default-model`}>
               {t("Default model")}
@@ -289,7 +515,7 @@ export function ModelServiceBindingFields({
                   )
                   .map((target) => {
                     const available = isModelServiceTargetAvailable(target);
-                    const name = modelServiceTargetName(target, false);
+                    const name = logical ? target.id : modelServiceTargetName(target, false);
                     const source = sourceLabels.get(target.ref.serviceId);
                     return (
                       <option key={target.id} value={target.id} disabled={!available}>

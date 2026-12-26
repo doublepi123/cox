@@ -15,6 +15,7 @@ export type ModelServiceModelRef = typeof ModelServiceModelRef.Type;
 
 export const ModelServiceSource = Schema.Struct({
   serviceId: ModelServiceId,
+  modelAliases: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString)),
   modelIds: Schema.Array(TrimmedNonEmptyString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -22,6 +23,10 @@ export const ModelServiceSource = Schema.Struct({
 export type ModelServiceSource = typeof ModelServiceSource.Type;
 
 export const ModelServiceBinding = Schema.Struct({
+  routingMode: Schema.optionalKey(Schema.Literals(["model", "legacy"])),
+  capabilityPolicy: Schema.optionalKey(Schema.Literals(["primary", "common"])),
+  failoverEnabled: Schema.optionalKey(Schema.Boolean),
+  allowPaidFallback: Schema.optionalKey(Schema.Boolean),
   serviceId: Schema.optionalKey(ModelServiceId),
   modelIds: Schema.Array(TrimmedNonEmptyString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),

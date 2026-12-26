@@ -497,6 +497,394 @@ it("rejects a model-service warning that is present with an undefined value", ()
   }
 });
 
+const routingChat = { model: "gpt-5", messages: [{ role: "user", content: "hi" }] };
+const routingPath = "/v1/chat/completions";
+const routingError = (status: number, code = "server_error") =>
+  Response.json(
+    { error: { code, message: code } },
+    { status, headers: status === 429 ? { "retry-after": "60" } : {} },
+  );
+const routingAnswer = (source: string) =>
+  Response.json({
+    id: `chat-${source}`,
+    model: "gpt-5",
+    choices: [{ index: 0, message: { role: "assistant", content: source }, finish_reason: "stop" }],
+  });
+const routingHarness = Effect.fn("ModelGateway.test.routingHarness")(function* (
+  scenario: string,
+  upstreams: { A: () => Response; B: () => Response },
+  options: {
+    reverse?: boolean;
+    legacy?: boolean;
+    responses?: boolean;
+    failoverEnabled?: boolean;
+    allowPaidFallback?: boolean;
+    maxAttempts?: number;
+    stallPrimary?: boolean;
+    imageSupport?: boolean;
+  } = {},
+) {
+  const a = ModelServiceId.make("routing-a");
+  const b = ModelServiceId.make("routing-b");
+  const legacy = ompBinding(options.reverse ? [b, a] : [a, b]);
+  const binding = options.legacy
+    ? legacy
+    : {
+        ...legacy,
+        routingMode: "model" as const,
+        ...(options.failoverEnabled === undefined
+          ? {}
+          : { failoverEnabled: options.failoverEnabled }),
+        ...(options.allowPaidFallback === undefined
+          ? {}
+          : { allowPaidFallback: options.allowPaidFallback }),
+      };
+  const fixture = (name: "A" | "B") =>
+    decodeService({
+      name,
+      baseUrl: `https://${name.toLowerCase()}.test/v1`,
+      apiKey: `fixture-key-${name}`,
+      headers: { [`x-only-${name.toLowerCase()}`]: `fixture-header-${name}` },
+      protocols: [options.responses ? "openai-responses" : "openai-chat"],
+      models: [
+        {
+          id: "gpt-5",
+          capabilities:
+            name === "B" && options.imageSupport === false ? { supportsImages: false } : null,
+        },
+      ],
+      recovery: {
+        ...DEFAULT_MODEL_SERVICE_RECOVERY,
+        retryEnabled: false,
+        hedgeEnabled: false,
+        maxAttempts: options.maxAttempts ?? 12,
+        budgetMs: options.stallPrimary ? 1000 : 600_000,
+      },
+    });
+  const attempts: { source: string; status: number; isolated: boolean }[] = [];
+  const h = yield* harness({
+    driver: "omo",
+    binding,
+    services: { [a]: fixture("A"), [b]: fixture("B") },
+    headersDelayMs: (attempt) => (options.stallPrimary && attempt === 1 ? 5000 : 0),
+    respond(request) {
+      const source = new URL(request.url).hostname === "a.test" ? "A" : "B";
+      const response = upstreams[source]();
+      const isolated =
+        request.url ===
+          `https://${source.toLowerCase()}.test${options.responses ? "/v1/responses" : routingPath}` &&
+        request.headers.authorization === `Bearer fixture-key-${source}` &&
+        request.headers[`x-only-${source.toLowerCase()}`] === `fixture-header-${source}` &&
+        request.headers[source === "A" ? "x-only-b" : "x-only-a"] === undefined &&
+        sentBody(request).model === "gpt-5";
+      attempts.push({ source, status: response.status, isolated });
+      return response;
+    },
+  });
+  const invoke = Effect.fn("ModelGateway.test.routingInvoke")(function* (
+    path: string,
+    body?: unknown,
+  ) {
+    const start = attempts.length;
+    const result = yield* h.invoke(path, body);
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain("fixture-key-");
+    expect(serialized).not.toContain("fixture-header-");
+    expect(serialized).not.toContain(h.token);
+    if (process.env.COX_TEST_ROUTING_EVIDENCE === "1")
+      process.stdout.write(
+        JSON.stringify({ scenario, path, body, attempts: attempts.slice(start), ...result }) + "\n",
+      );
+    expect(attempts.every((attempt) => attempt.isolated)).toBe(true);
+    return result;
+  });
+  return {
+    invoke,
+    chat: () => invoke(routingPath, routingChat),
+    order: () => attempts.map((attempt) => attempt.source),
+    pinned: modelServiceRuntimeId(legacy, { serviceId: a, modelId: "gpt-5" }),
+  };
+});
+
+it.layer(layer)("model routing", (it) => {
+  it.effect.each(
+    (
+      [
+        ["omo", "cox/gpt-5"],
+        ["pi", "cox/gpt-5"],
+        ["omp", "cox/gpt-5"],
+        ["opencode", "cox/gpt-5"],
+        ["dsh", "cox/gpt-5"],
+        ["codex", "gpt-5"],
+        ["claudeAgent", "gpt-5"],
+        ["antigravity", "gpt-5"],
+        ["cursorCli", "gpt-5"],
+        ["fx", "gpt-5"],
+      ] as const
+    ).map(([driver, slug]) => ({ driver, slug })),
+  )("materializes one logical model in $driver", ({ driver, slug }) =>
+    Effect.gen(function* () {
+      const a = ModelServiceId.make("first");
+      const b = ModelServiceId.make("second");
+      const fixture: ModelServiceConfig = {
+        ...service,
+        protocols: driver === "antigravity" ? ["gemini"] : ["openai-chat"],
+        models: [{ id: "gpt-5", capabilities: null }],
+      };
+      const h = yield* harness({
+        driver,
+        binding: { ...ompBinding([a, b]), routingMode: "model" },
+        services: { [a]: fixture, [b]: fixture },
+      });
+      expect(h.materialized[h.instanceId]?.enabled).toBe(true);
+      expect(h.config.customModels).toEqual([expect.objectContaining({ slug })]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("uses the physical ID with the backup but returns the logical alias to the agent", () =>
+    Effect.gen(function* () {
+      const a = ModelServiceId.make("first");
+      const b = ModelServiceId.make("backup");
+      const h = yield* harness({
+        driver: "omo",
+        binding: {
+          routingMode: "model",
+          modelIds: [],
+          sources: [
+            { serviceId: a, modelIds: [] },
+            { serviceId: b, modelIds: [], modelAliases: { "vendor/gpt-5": "gpt-5" } },
+          ],
+        },
+        services: {
+          [a]: { ...service, models: [{ id: "gpt-5", capabilities: null }] },
+          [b]: { ...service, models: [{ id: "vendor/gpt-5", capabilities: null }] },
+        },
+        respond: (request) =>
+          sentBody(request).model === "gpt-5"
+            ? routingError(503)
+            : Response.json({
+                model: sentBody(request).model,
+                choices: [{ message: { role: "assistant", content: "ok" } }],
+              }),
+      });
+      const response = yield* h.invoke(routingPath, routingChat);
+      expect(h.calls.map((request) => sentBody(request).model)).toEqual(["gpt-5", "vendor/gpt-5"]);
+      expect(JSON.parse(response.text).model).toBe("gpt-5");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reserves time for the backup when the primary stalls", () =>
+    Effect.gen(function* () {
+      const h = yield* routingHarness(
+        "stall",
+        { A: () => routingAnswer("A"), B: () => routingAnswer("B") },
+        { stallPrimary: true },
+      );
+      const fiber = yield* h.chat().pipe(Effect.forkChild);
+      yield* TestClock.adjust("600 millis");
+      const result = yield* Fiber.join(fiber);
+      expect(result.status).toBe(200);
+      expect(h.order()).toEqual(["B"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shares a single attempt limit across channels", () =>
+    Effect.gen(function* () {
+      const h = yield* routingHarness(
+        "limit",
+        { A: () => routingError(503), B: () => routingAnswer("B") },
+        { maxAttempts: 1 },
+      );
+      expect((yield* h.chat()).status).toBe(503);
+      expect(h.order()).toEqual(["A"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not send images to a text-only backup", () =>
+    Effect.gen(function* () {
+      const h = yield* routingHarness(
+        "image",
+        { A: () => routingError(503), B: () => routingAnswer("B") },
+        { imageSupport: false },
+      );
+      const result = yield* h.invoke(routingPath, {
+        model: "gpt-5",
+        messages: [
+          {
+            role: "user",
+            content: [{ type: "image_url", image_url: { url: "https://example.test/img" } }],
+          },
+        ],
+      });
+      expect(result.status).toBe(503);
+      expect(h.order()).toEqual(["A"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("routes a continuation to the backup that issued its state ID", () =>
+    Effect.gen(function* () {
+      const h = yield* routingHarness(
+        "linked-backup",
+        {
+          A: () => routingError(503),
+          B: () => Response.json({ id: "resp_B", ...responsesAnswer }),
+        },
+        { responses: true },
+      );
+      const body = { model: "gpt-5", input: "hi" };
+      expect((yield* h.invoke("/v1/responses", body)).status).toBe(200);
+      yield* TestClock.adjust("20 seconds");
+      expect(
+        (yield* h.invoke("/v1/responses", { ...body, previous_response_id: "resp_B" })).status,
+      ).toBe(200);
+      expect(h.order()).toEqual(["A", "B", "B"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("lists duplicate upstream models once under their raw ID", () =>
+    Effect.gen(function* () {
+      const h = yield* routingHarness("catalog", {
+        A: () => routingAnswer("A"),
+        B: () => routingAnswer("B"),
+      });
+      const result = yield* h.invoke("/v1/models");
+      expect(result.status).toBe(200);
+      expect(JSON.parse(result.text).data).toEqual([expect.objectContaining({ id: "gpt-5" })]);
+      expect(h.order()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([false, true])("fails over in source order (reverse=%s)", (reverse) =>
+    Effect.gen(function* () {
+      const h = yield* routingHarness(
+        reverse ? "B-A" : "A-B",
+        {
+          A: () => (reverse ? routingAnswer("A") : routingError(503)),
+          B: () => (reverse ? routingError(503) : routingAnswer("B")),
+        },
+        { reverse },
+      );
+      const result = yield* h.chat();
+      expect(result.status).toBe(200);
+      expect(JSON.parse(result.text).choices[0].message.content).toBe(reverse ? "A" : "B");
+      expect(h.order()).toEqual(reverse ? ["B", "A"] : ["A", "B"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("skips the rate-limited source until Retry-After expires", () =>
+    Effect.gen(function* () {
+      let limited = true;
+      const h = yield* routingHarness("cooldown", {
+        A: () => (limited ? routingError(429, "rate_limit_error") : routingAnswer("A")),
+        B: () => routingAnswer("B"),
+      });
+      expect((yield* h.chat()).status).toBe(200);
+      limited = false;
+      expect((yield* h.chat()).status).toBe(200);
+      expect(h.order()).toEqual(["A", "B", "B"]);
+      yield* TestClock.adjust("61 seconds");
+      expect((yield* h.chat()).status).toBe(200);
+      expect(h.order()).toEqual(["A", "B", "B", "A"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { status: 400, code: "invalid_request_error" },
+    { status: 401, code: "authentication_error" },
+    { status: 403, code: "permission_error" },
+    { status: 429, code: "insufficient_quota" },
+    { status: 503, code: "server_error" },
+  ])("stops at A for $code or disabled failover", ({ status, code }) =>
+    Effect.gen(function* () {
+      const h = yield* routingHarness(
+        code,
+        { A: () => routingError(status, code), B: () => routingAnswer("B") },
+        status === 503 ? { failoverEnabled: false } : {},
+      );
+      expect((yield* h.chat()).status).toBe(status);
+      expect(h.order()).toEqual(["A"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("allows paid fallback on exhausted quota only by opt-in", () =>
+    Effect.gen(function* () {
+      const h = yield* routingHarness(
+        "paid",
+        { A: () => routingError(429, "insufficient_quota"), B: () => routingAnswer("B") },
+        { allowPaidFallback: true },
+      );
+      expect((yield* h.chat()).status).toBe(200);
+      expect(h.order()).toEqual(["A", "B"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not replay an issued Responses ID on another service", () =>
+    Effect.gen(function* () {
+      let fail = false;
+      const h = yield* routingHarness(
+        "stateful",
+        {
+          A: () => (fail ? routingError(503) : Response.json({ id: "resp_A", ...responsesAnswer })),
+          B: () => Response.json({ id: "resp_B", ...responsesAnswer }),
+        },
+        { responses: true },
+      );
+      const body = { model: "gpt-5", input: "hi" };
+      expect((yield* h.invoke("/v1/responses", body)).status).toBe(200);
+      fail = true;
+      const result = yield* h.invoke("/v1/responses", { ...body, previous_response_id: "resp_A" });
+      expect(result.status).toBe(503);
+      expect(h.order()).toEqual(["A", "A"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not replay a transient stream failure after visible output", () =>
+    Effect.gen(function* () {
+      const encoder = new TextEncoder();
+      let finish!: () => void;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(chatStreamFrame({ content: "already delivered" })));
+          finish = () => {
+            controller.enqueue(
+              encoder.encode(sseFrame({ error: { status: 503, code: "server_error" } })),
+            );
+            controller.close();
+          };
+        },
+      });
+      const h = yield* routingHarness("stream", {
+        A: () => new Response(stream, { headers: { "content-type": "text/event-stream" } }),
+        B: () => routingAnswer("B"),
+      });
+      const fiber = yield* h
+        .invoke(routingPath, { ...routingChat, stream: true })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      finish();
+      const result = yield* Fiber.join(fiber);
+      expect(result.status).toBe(200);
+      expect(result.text).toContain("already delivered");
+      expect(result.text).toContain("error");
+      expect(h.order()).toEqual(["A"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps legacy service-qualified selections pinned", () =>
+    Effect.gen(function* () {
+      const h = yield* routingHarness(
+        "legacy",
+        { A: () => routingError(503), B: () => routingAnswer("B") },
+        { legacy: true },
+      );
+      expect(h.pinned).not.toBe("gpt-5");
+      const result = yield* h.invoke(routingPath, { ...routingChat, model: h.pinned });
+      expect(result.status).toBe(503);
+      expect(h.order()).toEqual(["A"]);
+    }).pipe(Effect.scoped),
+  );
+});
+
 it.layer(layer)("model service gateway", (it) => {
   it.effect(
     "routes same-named models in one OMO instance to their own credentials and native APIs",

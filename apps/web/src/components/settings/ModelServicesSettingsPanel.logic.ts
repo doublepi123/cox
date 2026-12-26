@@ -14,6 +14,7 @@ import { OMP_MODEL_ROLES, parseOmpSelector } from "@t3tools/provider-omp/setting
 import {
   isModelServiceTargetAvailable,
   modelServiceDefaultRef,
+  modelServiceDefaultRuntimeId,
   modelServiceEffectiveDefaultTarget,
   modelServiceReasoningDescriptor,
   modelServiceRoleReferences,
@@ -27,6 +28,36 @@ export interface ModelRemovalChanges {
   readonly providerInstances: ProviderInstanceConfigMap | undefined;
   readonly updatedAgents: readonly string[];
   readonly unboundAgents: readonly string[];
+}
+
+export function pruneModelServiceAliases(
+  binding: ModelServiceBinding,
+  removed?: (ref: ModelServiceModelRef) => boolean,
+): ModelServiceBinding {
+  if (!binding.sources) return binding;
+  const selected = (ref: ModelServiceModelRef) =>
+    !removed?.(ref) &&
+    binding.sources?.some(
+      (source) =>
+        source.serviceId === ref.serviceId &&
+        (!source.modelIds.length || source.modelIds.includes(ref.modelId)),
+    );
+  const prune = (source: ModelServiceSource): ModelServiceSource => {
+    const { modelAliases, ...rest } = source;
+    if (!modelAliases) return source;
+    const entries = Object.entries(modelAliases).filter(([modelId]) =>
+      selected({ serviceId: source.serviceId, modelId }),
+    );
+    return entries.length ? { ...rest, modelAliases: Object.fromEntries(entries) } : rest;
+  };
+  const { legacyAliases, ...base } = binding;
+  const [first, ...rest] = binding.sources;
+  const aliases = legacyAliases?.filter(({ model }) => selected(model));
+  return {
+    ...base,
+    sources: [prune(first), ...rest.map(prune)],
+    ...(aliases?.length ? { legacyAliases: aliases } : {}),
+  };
 }
 
 export function modelRemovalChanges(
@@ -241,18 +272,20 @@ function instanceWithoutModels(
   );
   const { modelService: _removed, ...unbound } = instance;
   const rebound = nextBinding ? { ...unbound, modelService: nextBinding } : unbound;
-  const nextRefs = new Set(
-    nextBinding
-      ? modelServiceTargets(nextServices, nextBinding).map((target) => JSON.stringify(target.ref))
-      : [],
-  );
+  const nextTargets = nextBinding ? modelServiceTargets(nextServices, nextBinding) : [];
+  const nextRefs = new Set(nextTargets.map((target) => JSON.stringify(target.ref)));
+  const nextIds = new Set(nextTargets.map((target) => target.id));
   const oldTargets = modelServiceTargets(services, binding);
   const catalogSlugs = new Set(
     oldTargets.flatMap((target) => [target.id, ...target.legacyIds].map((id) => `cox/${id}`)),
   );
   const removedSlugs = new Set(
     oldTargets.flatMap((target) =>
-      nextRefs.has(JSON.stringify(target.ref))
+      (
+        binding.routingMode === "model"
+          ? nextIds.has(target.id)
+          : nextRefs.has(JSON.stringify(target.ref))
+      )
         ? []
         : [target.id, ...target.legacyIds].map((id) => `cox/${id}`),
     ),
@@ -336,19 +369,23 @@ function bindingWithoutModels(
   const defaultRef = modelServiceDefaultRef(binding);
   const { defaultModel: _legacyDefault, defaultModelRef: _default, ...base } = binding;
   const draft: ModelServiceBinding = binding.sources
-    ? {
-        ...base,
-        sources: [first, ...rest],
-        ...(binding.legacyAliases
-          ? { legacyAliases: binding.legacyAliases.filter((entry) => !removed(entry.model)) }
-          : {}),
-      }
+    ? pruneModelServiceAliases(
+        {
+          ...base,
+          sources: [first, ...rest],
+        },
+        removed,
+      )
     : { ...base, modelIds: selected };
   const targets = modelServiceTargets(nextServices, draft);
   if (targets.length === 0) return undefined;
+  const survivingDefault =
+    binding.routingMode === "model"
+      ? targets.find((target) => target.id === modelServiceDefaultRuntimeId(binding))
+      : undefined;
   const nextDefault =
     defaultRef && removed(defaultRef)
-      ? (targets.find(isModelServiceTargetAvailable) ?? targets[0])!.ref
+      ? (survivingDefault ?? targets.find(isModelServiceTargetAvailable) ?? targets[0])!.ref
       : defaultRef;
   const withDefault: ModelServiceBinding = !nextDefault
     ? draft

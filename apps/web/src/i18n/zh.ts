@@ -4267,6 +4267,23 @@ export const zh = {
   "Preview and split this service before changing its protocols.":
     "请先预览并拆分此服务，再更改协议。",
   "Choose centrally managed model sources for this agent.": "为此 Agent 选择集中管理的模型来源。",
+  "Models are pinned to individual sources. Grouping matching IDs migrates defaults and OMO roles to the first available source. Retries may send conversation data to another provider and incur extra charges.":
+    "当前模型固定使用各自的来源。按 ID 合并后，默认模型和 OMO 角色将改用首个可用来源。重试可能会将对话数据发送给其他提供商，并产生额外费用。",
+  "Group models by ID": "按 ID 合并模型",
+  "Model routes": "模型路由",
+  "Sources: {count}": "来源数：{count}",
+  "Sources are tried in order for each model ID. Retries can share your conversation and tool results with another provider and may incur additional charges.":
+    "每个模型 ID 按顺序使用来源。重试可能会将对话和工具结果发送给其他提供商，并产生额外费用。",
+  "Retry on the next source": "失败时切换到下一个来源重试",
+  "Allow switching after quota exhaustion (may incur charges)":
+    "额度耗尽后仍允许切换来源（可能产生费用）",
+  "Model capabilities": "模型能力",
+  "Use primary source capabilities": "使用首选来源的能力",
+  "Shared by all sources": "仅使用所有来源共有的能力",
+  "Model aliases": "模型别名",
+  "Logical ID for {model}": "{model} 的逻辑 ID",
+  "Enter the same ID to group equivalent models. Leave blank to use the upstream ID.":
+    "为等效模型填写相同的逻辑 ID 即可合并。留空则使用上游模型 ID。",
   "Remove model source {name}": "移除模型来源 {name}",
   "Add model source": "添加模型来源",
   "Select a model service": "选择模型服务",
@@ -4312,6 +4329,8 @@ export const zh = {
     "模型服务备用请求运行中（{progress} 次尝试）",
   "Waiting for model service": "正在等待模型服务响应",
   "Retrying model service ({progress} attempts)": "正在重试模型服务（{progress} 次尝试）",
+  "Switching model channel ({progress} attempts)": "正在切换模型渠道（{progress} 次尝试）",
+  "Model channel switched ({progress} attempts)": "已切换模型渠道（{progress} 次尝试）",
   "Model service responded": "模型服务已返回响应",
   "Model service recovered ({progress} attempts)": "模型服务已恢复（{progress} 次尝试）",
   "Model service recovery failed ({progress} attempts)": "模型服务恢复失败（{progress} 次尝试）",
@@ -6975,6 +6994,14 @@ export const zh = {
   "Usage period": "用量周期",
   "Usage metric": "用量指标",
   Totals: "总计",
+  "Model channels": "模型渠道",
+  "Upstream attempts are shown separately, not added to transcript totals. Costs include only priced attempts with reported usage.":
+    "上游请求单独统计，不计入会话记录总计。费用仅包含上报用量且已定价的请求。",
+  Successes: "成功次数",
+  Failovers: "故障转移次数（成功率）",
+  "Mean time to first output": "平均首个输出耗时",
+  "Mean latency": "平均延迟",
+  "Priced attempts": "已定价次数",
   Breakdown: "明细",
   Tokens: "令牌",
   "No activity in this window.": "此时间段内没有活动。",

@@ -159,6 +159,27 @@ export const UsageAccessRequest = Schema.Struct({
 });
 export type UsageAccessRequest = typeof UsageAccessRequest.Type;
 
+export const UsageModelChannel = Schema.Struct({
+  provider: Schema.optionalKey(UsageProviderKind),
+  instanceId: TrimmedNonEmptyString,
+  serviceId: TrimmedNonEmptyString,
+  serviceName: TrimmedNonEmptyString,
+  logicalModelId: Schema.optionalKey(TrimmedNonEmptyString),
+  model: TrimmedNonEmptyString,
+  attempts: NonNegativeInt,
+  successes: NonNegativeInt,
+  failovers: NonNegativeInt,
+  successfulFailovers: Schema.optionalKey(NonNegativeInt),
+  firstOutputMs: Schema.optionalKey(NonNegativeInt),
+  outputs: Schema.optionalKey(NonNegativeInt),
+  elapsedMs: NonNegativeInt,
+  totalTokens: NonNegativeInt,
+  reportedAttempts: NonNegativeInt,
+  pricedAttempts: NonNegativeInt,
+  costUsd: Schema.Number,
+});
+export type UsageModelChannel = typeof UsageModelChannel.Type;
+
 export const UsageSummary = Schema.Struct({
   contractVersion: Schema.Number,
   readAt: Schema.String,
@@ -166,6 +187,7 @@ export const UsageSummary = Schema.Struct({
   sinceDay: UsageDay,
   untilDay: UsageDay,
   buckets: ForwardCompatibleArray(UsageBucket),
+  modelChannels: Schema.optional(ForwardCompatibleArray(UsageModelChannel)),
   sources: ForwardCompatibleArray(UsageSource),
   pricing: UsagePricing,
   scanDurationMs: NonNegativeInt,

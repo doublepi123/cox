@@ -36,9 +36,11 @@ import { createModelSelection, readCustomModelEntries, resolveSelectableModel } 
 import {
   isModelServiceTargetAvailable,
   modelServiceDefaultRuntimeId,
+  modelServiceLogicalId,
   modelServiceModelSlug,
   modelServiceReasoningDescriptor,
   modelServiceTargets,
+  resolveModelServiceSelectionTarget,
 } from "./modelServices.ts";
 import * as Equal from "effect/Equal";
 import {
@@ -93,6 +95,10 @@ export function textGenerationModelSelectionForInstance(
   const threadDefault = settings.defaultModelSelection;
   const preferred = defaultTextGenerationModel(driver);
   if (binding) {
+    if (binding.routingMode === "model" && selection?.instanceId === instanceId) {
+      const target = resolveModelServiceSelectionTarget(settings, selection);
+      if (target && target.id !== modelServiceLogicalId(binding, target.ref)) return selection;
+    }
     const available = modelServiceTargets(settings.modelServices, binding)
       .filter(isModelServiceTargetAvailable)
       .map((model) => ({ ...model, slug: modelServiceModelSlug(driver, model.id) }));

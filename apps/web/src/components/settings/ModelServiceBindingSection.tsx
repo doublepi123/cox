@@ -6,6 +6,7 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import { useState } from "react";
+import { stableStringify } from "@t3tools/shared/stableStringify";
 import { Link } from "@tanstack/react-router";
 import {
   isModelServiceTargetAvailable,
@@ -86,13 +87,13 @@ export function ModelServiceBindingSection({
   const { t } = useTranslation();
   const services = useEnvironmentSettings(environmentId, (settings) => settings.modelServices);
   const [binding, setBinding] = useState<ModelServiceBinding | undefined>(instance.modelService);
-  const savedBindingKey = JSON.stringify(instance.modelService ?? null);
-  const bindingChanged = JSON.stringify(binding ?? null) !== savedBindingKey;
+  const savedBindingKey = stableStringify(instance.modelService);
+  const draftBindingKey = stableStringify(binding);
+  const bindingChanged = draftBindingKey !== savedBindingKey;
   const [previousSavedBindingKey, setPreviousSavedBindingKey] = useState(savedBindingKey);
   if (previousSavedBindingKey !== savedBindingKey) {
     setPreviousSavedBindingKey(savedBindingKey);
-    if (JSON.stringify(binding ?? null) === previousSavedBindingKey)
-      setBinding(instance.modelService);
+    if (draftBindingKey === previousSavedBindingKey) setBinding(instance.modelService);
   }
   const [saving, setSaving] = useState(false);
   if (!(MODEL_SERVICE_AGENT_DRIVERS as ReadonlyArray<string>).includes(instance.driver))
@@ -165,7 +166,8 @@ export function ModelServiceBindingSection({
           onSavingChange={setSaving}
           onReset={() => setBinding(instance.modelService)}
           instance={candidate}
-          models={omoBoundRoleModels(targets, services)}
+          services={services}
+          models={omoBoundRoleModels(targets, services, binding?.routingMode === "model")}
           canSave={canSave}
           readOnly={readOnly}
           onUpdate={onUpdate}

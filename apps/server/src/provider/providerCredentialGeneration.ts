@@ -13,6 +13,7 @@ export interface ProviderCredentialSecrets {
 export interface ProviderCredentialFingerprint {
   readonly driver: ProviderInstanceConfig["driver"];
   readonly enabled: boolean;
+  readonly logicalRouting: boolean;
   readonly modelServiceIds: ReadonlyArray<string>;
   readonly environment: ReadonlyArray<readonly [string, string]>;
   readonly configSecrets: ReadonlyArray<readonly [string, string | undefined, string]>;
@@ -26,6 +27,7 @@ export function makeProviderCredentialFingerprint(
   return {
     driver: entry.driver,
     enabled,
+    logicalRouting: entry.modelService?.routingMode === "model",
     modelServiceIds: entry.modelService
       ? modelServiceSources(entry.modelService)
           .map((source) => source.serviceId)
@@ -43,6 +45,7 @@ export function sameProviderCredentialFingerprint(
   return (
     left.driver === right.driver &&
     left.enabled === right.enabled &&
+    left.logicalRouting === right.logicalRouting &&
     left.modelServiceIds.length === right.modelServiceIds.length &&
     left.modelServiceIds.every((id, index) => right.modelServiceIds[index] === id) &&
     left.environment.length === right.environment.length &&

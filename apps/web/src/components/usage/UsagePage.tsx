@@ -571,6 +571,7 @@ export function UsagePage() {
             ) : (
               <UsageOverview
                 merged={merged}
+                channelEnvironments={shown.environments}
                 shownWindow={shownWindow}
                 hour12={hour12}
                 days={days}
@@ -618,6 +619,7 @@ export function UsagePage() {
 }
 
 function UsageOverview({
+  channelEnvironments,
   merged,
   shownWindow,
   hour12,
@@ -632,6 +634,7 @@ function UsageOverview({
   onSelectModel,
 }: {
   readonly merged: MergedUsage;
+  readonly channelEnvironments: readonly EnvironmentUsageStatus[];
   readonly shownWindow: UsageSummaryInput;
   readonly hour12: boolean;
   readonly days: readonly string[];
@@ -692,6 +695,13 @@ function UsageOverview({
     0,
   );
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
+  const channels = channelEnvironments.flatMap((environment) =>
+    (environment.summary?.modelChannels ?? []).flatMap((channel) =>
+      channel.provider !== undefined && hiddenProviders.has(channel.provider)
+        ? []
+        : [{ environment, channel }],
+    ),
+  );
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
@@ -844,6 +854,75 @@ function UsageOverview({
           />
         </div>
       </section>
+
+      {channels.length > 0 && (
+        <section className="flex min-w-0 flex-col gap-2">
+          <h2 className="text-sm font-medium text-foreground">{t("Model channels")}</h2>
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "Upstream attempts are shown separately, not added to transcript totals. Costs include only priced attempts with reported usage.",
+            )}
+          </p>
+          {channels.map(({ environment, channel }) => (
+            <div
+              key={JSON.stringify([
+                environment.environmentId,
+                channel.instanceId,
+                channel.serviceId,
+                channel.logicalModelId,
+                channel.model,
+              ])}
+              className="flex flex-col gap-2 border-t py-2"
+            >
+              <p className="text-sm wrap-anywhere">
+                {channelEnvironments.length > 1 ? `${environment.label} · ` : null}
+                {channel.serviceName} ·{" "}
+                {channel.logicalModelId ? `${channel.logicalModelId} → ` : null}
+                {channel.model}
+                <span className="ms-2 text-xs text-muted-foreground">
+                  {channel.instanceId} / {channel.serviceId}
+                </span>
+              </p>
+              <dl className="grid grid-cols-2 gap-3 text-xs tabular-nums sm:grid-cols-4">
+                {[
+                  [t("Attempts"), formatCount(channel.attempts, locale)],
+                  [
+                    t("Successes"),
+                    `${formatCount(channel.successes, locale)} (${formatPercent(channel.successes / channel.attempts, undefined, locale)})`,
+                  ],
+                  [
+                    t("Failovers"),
+                    channel.failovers && channel.successfulFailovers !== undefined
+                      ? `${formatCount(channel.failovers, locale)} (${formatPercent(channel.successfulFailovers / channel.failovers, undefined, locale)})`
+                      : formatCount(channel.failovers, locale),
+                  ],
+                  [
+                    t("Mean time to first output"),
+                    channel.outputs && channel.firstOutputMs !== undefined
+                      ? `${formatCount(Math.round(channel.firstOutputMs / channel.outputs), locale)} ms`
+                      : "—",
+                  ],
+                  [
+                    t("Mean latency"),
+                    `${formatCount(Math.round(channel.elapsedMs / channel.attempts), locale)} ms`,
+                  ],
+                  [
+                    t("Tokens"),
+                    channel.reportedAttempts ? formatTokens(channel.totalTokens, locale) : "—",
+                  ],
+                  [t("Priced attempts"), `${channel.pricedAttempts} / ${channel.attempts}`],
+                  [t("Cost"), channel.pricedAttempts ? formatUsd(channel.costUsd, locale) : "—"],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ))}
+        </section>
+      )}
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-medium text-foreground">{t("Totals")}</h2>

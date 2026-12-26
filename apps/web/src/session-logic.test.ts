@@ -174,6 +174,18 @@ describe("V2 session presentation", () => {
         ...retryItem,
         status: "completed",
         completedAt: now,
+        failure: {
+          ...retryItem.failure,
+          code: "cox_model_service_failover",
+          message: "A (HTTP 503) → B",
+        },
+      }),
+    ).toEqual({ label: "Model channel switched (2/10 attempts)", detail: "A (HTTP 503) → B" });
+    expect(
+      providerErrorPresentation({
+        ...retryItem,
+        status: "completed",
+        completedAt: now,
       }),
     ).toMatchObject({ label: "Provider recovered (2/10 retries)" });
     expect(

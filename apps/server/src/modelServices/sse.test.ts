@@ -3,6 +3,15 @@ import { makeModelServiceSseParser } from "./sse.ts";
 import { makeAnthropicResponseModelStream } from "./anthropicResponseModel.ts";
 
 describe("model gateway SSE framing", () => {
+  it("rewrites the provider's model without changing nested user content or the terminator", () => {
+    const rewriter = makeAnthropicResponseModelStream("logical", "openai-chat");
+    const frame =
+      'data: {"model":"physical","choices":[{"delta":{"content":"physical"}}]}\n\ndata: [DONE]\n\n';
+    expect(new TextDecoder().decode(rewriter.push(new TextEncoder().encode(frame)))).toBe(
+      'data: {"model":"logical","choices":[{"delta":{"content":"physical"}}]}\n\ndata: [DONE]\n\n',
+    );
+    rewriter.finish();
+  });
   it("preserves Anthropic events while identifying the selected Cox model in usage", () => {
     const rewriter = makeAnthropicResponseModelStream("cox-ms-priced");
     const encoder = new TextEncoder();

@@ -4506,6 +4506,23 @@ export const en = {
     "Preview and split this service before changing its protocols.",
   "Choose centrally managed model sources for this agent.":
     "Choose centrally managed model sources for this agent.",
+  "Models are pinned to individual sources. Grouping matching IDs migrates defaults and OMO roles to the first available source. Retries may send conversation data to another provider and incur extra charges.":
+    "Models are pinned to individual sources. Grouping matching IDs migrates defaults and OMO roles to the first available source. Retries may send conversation data to another provider and incur extra charges.",
+  "Group models by ID": "Group models by ID",
+  "Model routes": "Model routes",
+  "Sources: {count}": "Sources: {count}",
+  "Sources are tried in order for each model ID. Retries can share your conversation and tool results with another provider and may incur additional charges.":
+    "Sources are tried in order for each model ID. Retries can share your conversation and tool results with another provider and may incur additional charges.",
+  "Retry on the next source": "Retry on the next source",
+  "Allow switching after quota exhaustion (may incur charges)":
+    "Allow switching after quota exhaustion (may incur charges)",
+  "Model capabilities": "Model capabilities",
+  "Use primary source capabilities": "Use primary source capabilities",
+  "Shared by all sources": "Shared by all sources",
+  "Model aliases": "Model aliases",
+  "Logical ID for {model}": "Logical ID for {model}",
+  "Enter the same ID to group equivalent models. Leave blank to use the upstream ID.":
+    "Enter the same ID to group equivalent models. Leave blank to use the upstream ID.",
   "Remove model source {name}": "Remove model source {name}",
   "Add model source": "Add model source",
   "Select a model service": "Select a model service",
@@ -4553,6 +4570,8 @@ export const en = {
     "Model service backup running ({progress} attempts)",
   "Waiting for model service": "Waiting for model service",
   "Retrying model service ({progress} attempts)": "Retrying model service ({progress} attempts)",
+  "Switching model channel ({progress} attempts)": "Switching model channel ({progress} attempts)",
+  "Model channel switched ({progress} attempts)": "Model channel switched ({progress} attempts)",
   "Model service responded": "Model service responded",
   "Model service recovered ({progress} attempts)": "Model service recovered ({progress} attempts)",
   "Model service recovery failed ({progress} attempts)":
@@ -7352,6 +7371,14 @@ export const en = {
   "Usage period": "Usage period",
   "Usage metric": "Usage metric",
   Totals: "Totals",
+  "Model channels": "Model channels",
+  "Upstream attempts are shown separately, not added to transcript totals. Costs include only priced attempts with reported usage.":
+    "Upstream attempts are shown separately, not added to transcript totals. Costs include only priced attempts with reported usage.",
+  Successes: "Successes",
+  Failovers: "Failovers (success rate)",
+  "Mean time to first output": "Mean time to first output",
+  "Mean latency": "Mean latency",
+  "Priced attempts": "Priced attempts",
   Breakdown: "Breakdown",
   Tokens: "Tokens",
   "No activity in this window.": "No activity in this window.",

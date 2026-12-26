@@ -5,14 +5,17 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ModelSelection,
-  type ModelServiceBinding,
+  ModelServiceBinding,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { sha256 } from "@noble/hashes/sha2";
 import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import { applyServerSettingsPatch } from "./serverSettings.ts";
+import {
+  applyServerSettingsPatch,
+  textGenerationModelSelectionForInstance,
+} from "./serverSettings.ts";
 import {
   boundModelServiceModels,
   canonicalModelServiceRuntimeId,
@@ -21,24 +24,28 @@ import {
   modelServiceCandidateProtocols,
   modelServiceDisplayName,
   modelServiceEffectiveDefaultTarget,
+  modelServiceLogicalId,
   modelServiceProviderModels,
   modelServiceModelSlug,
   modelServiceProtocols,
   modelServiceQualifiedId,
   modelServiceReadableId,
   modelServiceReasoningDescriptor,
+  modelServiceRouteCandidates,
   modelServiceRuntimeId,
   modelServiceSplitPlan,
   modelServiceTargets,
   modelServiceUpstreamProtocol,
   multiSourceModelServiceBinding,
   normalizeModelServiceSelection,
+  resolveModelServiceSelectionTarget,
   resolveModelServiceTarget,
 } from "./modelServices.ts";
 
 const id = ModelServiceId.make("shared");
 const other = ModelServiceId.make("other");
 const decodeModelServiceConfig = Schema.decodeSync(ModelServiceConfig);
+const decodeBinding = Schema.decodeSync(ModelServiceBinding);
 const service = decodeModelServiceConfig({
   name: "Shared",
   baseUrl: "https://api.test",
@@ -51,6 +58,123 @@ const service = decodeModelServiceConfig({
 });
 
 describe("central model settings", () => {
+  it("groups explicit aliases, intersecting advertised capabilities only with common policy", () => {
+    const variant = (id: string, size: number, levels: string[], images: boolean) =>
+      decodeModelServiceConfig({
+        ...service,
+        models: [
+          {
+            id,
+            maxOutputTokens: size,
+            capabilities: {
+              contextWindow: size * 4,
+              supportsImages: images,
+              optionDescriptors: [
+                {
+                  type: "select",
+                  label: "Thinking",
+                  id: "reasoningEffort",
+                  currentValue: levels[0],
+                  options: levels.map((id) => ({ id, label: id })),
+                },
+              ],
+            },
+          },
+        ],
+      });
+    const services = {
+      [id]: variant("first", 8192, ["high", "medium"], true),
+      [other]: variant("second", 4096, ["medium", "low"], false),
+    };
+    const ref = { serviceId: other, modelId: "second" };
+    const binding = decodeBinding({
+      routingMode: "model",
+      failoverEnabled: true,
+      allowPaidFallback: false,
+      capabilityPolicy: "common",
+      defaultModelRef: ref,
+      sources: [{ serviceId: id }, { serviceId: other, modelAliases: { second: "first" } }],
+    });
+    expect(modelServiceLogicalId(binding, ref)).toBe("first");
+    expect(modelServiceRuntimeId(binding, ref)).toBe("first");
+    expect(modelServiceTargets(services, binding)).toMatchObject([
+      {
+        id: "first",
+        model: {
+          maxOutputTokens: 4096,
+          capabilities: {
+            contextWindow: 16384,
+            supportsImages: false,
+            optionDescriptors: [{ options: [{ id: "medium" }] }],
+          },
+        },
+      },
+    ]);
+    const candidates = modelServiceRouteCandidates(services, binding, "first");
+    expect(candidates.map((entry) => entry.model.id)).toEqual(["first", "second"]);
+    expect(candidates[0]?.model.maxOutputTokens).toBe(8192);
+    expect(modelServiceRouteCandidates(services, binding, "second")).toEqual([]);
+    expect(
+      modelServiceTargets(services, { ...binding, capabilityPolicy: "primary" })[0]?.model,
+    ).toEqual(candidates[0]?.model);
+    expect(
+      modelServiceRouteCandidates(services, binding, modelServiceReadableId(other, "second"))[0]
+        ?.ref,
+    ).toEqual(ref);
+  });
+
+  it("groups exact ids without changing physical order or normalizing historical pins", () => {
+    const raw = "Vendor/Exact";
+    const services = {
+      [id]: { ...service, enabled: false },
+      [other]: {
+        ...service,
+        models: [service.models[0]!, { id: raw.toLowerCase(), capabilities: null }],
+      },
+    };
+    const binding: ModelServiceBinding = {
+      routingMode: "model",
+      failoverEnabled: false,
+      modelIds: [],
+      sources: [
+        { serviceId: id, modelIds: [raw] },
+        { serviceId: other, modelIds: [] },
+      ],
+      defaultModelRef: { serviceId: id, modelId: raw },
+    };
+    const catalog = modelServiceTargets(services, binding);
+    expect(catalog.map((target) => target.id)).toEqual([raw, raw.toLowerCase()]);
+    expect(catalog[0]?.ref.serviceId).toBe(other);
+    expect(modelServiceEffectiveDefaultTarget(services, binding)?.ref.serviceId).toBe(other);
+    expect(
+      modelServiceRouteCandidates(services, binding, raw).map((target) => target.ref.serviceId),
+    ).toEqual([id, other]);
+    expect(
+      modelServiceRouteCandidates(services, binding, modelServiceReadableId(id, "embed")),
+    ).toEqual([]);
+    const legacy = { ...binding, routingMode: "legacy" as const };
+    const [first] = modelServiceTargets(services, legacy);
+    expect(modelServiceRouteCandidates(services, legacy, raw)).toEqual([]);
+    const instanceId = ProviderInstanceId.make("omp-test");
+    const driver = ProviderDriverKind.make("omp");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      modelServices: services,
+      providerInstances: { [instanceId]: { driver, modelService: binding } },
+    };
+    for (const pin of [first!.id, ...first!.legacyIds]) {
+      const selection = { instanceId, model: `cox/${pin}:high` };
+      expect(modelServiceRouteCandidates(services, binding, pin)).toMatchObject([
+        { id: pin, ref: first!.ref },
+      ]);
+      expect(resolveModelServiceSelectionTarget(settings, selection)?.ref).toEqual(first!.ref);
+      expect(normalizeModelServiceSelection(settings, selection)).toBe(selection);
+      expect(textGenerationModelSelectionForInstance(settings, instanceId, driver, selection)).toBe(
+        selection,
+      );
+    }
+  });
+
   it("uses exact upstream slugs and Pi thinking capabilities for OMO", () => {
     expect(modelServiceModelSlug("omo", "Vendor/Exact/ID")).toBe("cox/Vendor/Exact/ID");
     const capabilities = {

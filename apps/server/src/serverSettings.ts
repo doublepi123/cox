@@ -95,6 +95,7 @@ import {
   migrateSingleModelServices,
   splitModelService,
 } from "./modelServices/migration.ts";
+import { pinLegacyThreadModels } from "./orchestration-v2/legacyModelServicePins.ts";
 
 export {
   resolveReviewGuideModelSelection,
@@ -1913,7 +1914,18 @@ const make = Effect.gen(function* () {
               return yield* Effect.failCause(materializedExit.cause);
             }
             const writeExit = yield* Effect.exit(
-              writeSettingsAtomically(next, skippedProviderInstances),
+              pinLegacyThreadModels(
+                sql,
+                current,
+                next,
+                writeSettingsAtomically(next, skippedProviderInstances),
+              ).pipe(
+                Effect.mapError((cause) =>
+                  cause._tag === "ServerSettingsError"
+                    ? cause
+                    : new ServerSettingsError({ settingsPath, operation: "normalize", cause }),
+                ),
+              ),
             );
             if (Exit.isFailure(writeExit)) {
               yield* rollbackSecretChanges;

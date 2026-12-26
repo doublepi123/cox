@@ -50,6 +50,7 @@ import type {
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
+import { readModelChannels } from "./modelChannels.ts";
 import {
   createModelServiceUsagePricing,
   isQualifiedModelServiceIdentity,
@@ -2775,7 +2776,15 @@ export const make = Effect.gen(function* () {
         return created;
       }),
     );
-    const summary = yield* Deferred.await(deferred);
+    const cached = yield* Deferred.await(deferred);
+    const modelChannels = yield* readModelChannels(
+      fileSystem,
+      path.join(config.baseDir, "model-services", "usage"),
+      input,
+      settings,
+      rates,
+    );
+    const summary = modelChannels.length === 0 ? cached : { ...cached, modelChannels };
     if (
       ifRevision !== undefined &&
       summary.revision !== undefined &&

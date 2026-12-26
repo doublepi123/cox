@@ -129,6 +129,50 @@ describe("model removal binding updates", () => {
   const all = new Set(service.models.map((model) => model.id));
   const remove = new Set(["remove"]);
 
+  it("prunes only removed aliases and preserves a logical default and role through another source", () => {
+    const other = ModelServiceId.make("other");
+    const primary = { serviceId, modelIds: [], modelAliases: { remove: "shared", keep: "stable" } };
+    const backup = { serviceId: other, modelIds: [], modelAliases: { keep: "shared" } };
+    const retained = { id: "saved", model: { serviceId, modelId: "keep" } };
+    const alternate = { id: "backup", model: { serviceId: other, modelId: "keep" } };
+    const config = { agentModels: { explore: "cox/shared" } };
+    const instances = {
+      [instanceId]: {
+        driver: ProviderDriverKind.make("omo"),
+        config,
+        modelService: {
+          routingMode: "model" as const,
+          modelIds: [],
+          sources: [primary, backup] as const,
+          defaultModelRef: { serviceId, modelId: "remove" },
+          legacyAliases: [
+            { id: "gone", model: { serviceId, modelId: "remove" } },
+            retained,
+            alternate,
+          ],
+        },
+      },
+    };
+    const services = { [serviceId]: service, [other]: service };
+    const changes = modelRemovalChanges(serviceId, service, remove, instances, services);
+    expect(changes.providerInstances?.[instanceId]?.config).toEqual(config);
+    expect(changes.providerInstances?.[instanceId]?.modelService).toEqual({
+      routingMode: "model",
+      modelIds: [],
+      sources: [{ ...primary, modelAliases: { keep: "stable" } }, backup],
+      defaultModelRef: alternate.model,
+      legacyAliases: [retained, alternate],
+    });
+    const cleared = modelRemovalChanges(serviceId, service, all, instances, services);
+    expect(cleared.providerInstances?.[instanceId]?.modelService).toEqual({
+      routingMode: "model",
+      modelIds: [],
+      sources: [backup],
+      defaultModelRef: alternate.model,
+      legacyAliases: [alternate],
+    });
+  });
+
   it("clears an unbound service without touching agents or the caller's catalog", () => {
     const original = structuredClone(service);
     expect(modelRemovalChanges(serviceId, service, all, {})).toEqual({

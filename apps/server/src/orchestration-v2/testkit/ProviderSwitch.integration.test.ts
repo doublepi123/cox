@@ -6602,6 +6602,103 @@ describe("orchestration v2 provider switching", () => {
       );
     }),
   );
+  it.effect("keeps a legacy pin on echoed sends until the user selects the logical model", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("legacy-pin");
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const serviceId = ModelServiceId.make("original");
+      const backup = ModelServiceId.make("backup");
+      const instanceId = CODEX_MODEL_SELECTION.instanceId;
+      const logical = { instanceId, model: "gpt-5" };
+      const pinned = { instanceId, model: modelServiceReadableId(serviceId, logical.model) };
+      const service = {
+        name: "Test",
+        revision: 0,
+        baseUrl: "https://test.invalid",
+        headers: {},
+        protocols: ["openai-chat"],
+        models: [{ id: logical.model, capabilities: null }],
+        enabled: true,
+      } as const;
+      const registry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection: logical,
+          responseByRunOrdinal: { 1: "Pinned.", 2: "Automatic." },
+          capturedTurns,
+        }),
+      ]);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("thread:legacy-pin");
+        const send = (id: string) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(id),
+            threadId,
+            messageId: MessageId.make(id),
+            text: id,
+            attachments: [],
+            modelSelection: logical,
+            dispatchMode: { type: "start_immediately" },
+          });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("legacy-pin:create"),
+          threadId,
+          projectId,
+          title: "Legacy pin",
+          modelSelection: pinned,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+        });
+        yield* send("legacy-pin:echo");
+        assert.deepEqual((yield* waitForIdle(threadId)).thread.modelSelection, pinned);
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make("legacy-pin:opt-in"),
+          threadId,
+          modelSelection: logical,
+        });
+        yield* send("legacy-pin:auto");
+        assert.deepEqual((yield* waitForIdle(threadId)).thread.modelSelection, logical);
+        assert.deepEqual(
+          (yield* Ref.get(capturedTurns)).map((turn) => turn.modelSelection),
+          [pinned, logical],
+        );
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry({ name: "legacy-pin" }, registry, {
+            settings: {
+              modelServices: { [serviceId]: service, [backup]: service },
+              providerInstances: {
+                [instanceId]: {
+                  driver: CODEX_DRIVER,
+                  enabled: true,
+                  modelService: {
+                    routingMode: "model",
+                    modelIds: [],
+                    sources: [
+                      { serviceId: backup, modelIds: [] },
+                      { serviceId, modelIds: [] },
+                    ],
+                  },
+                },
+              },
+            },
+          }),
+        ),
+      );
+    }),
+  );
   it.effect("normalizes legacy selections on thread creation and a stale queued turn", () =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("legacy-selection-normalization");

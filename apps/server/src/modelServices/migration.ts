@@ -14,6 +14,7 @@ import {
   isModelServiceCollisionFallbackId,
   isModelServiceTargetAvailable,
   modelServiceDefaultRef,
+  modelServicePhysicalTargets,
   modelServiceProtocols,
   modelServiceSources,
   modelServiceSplitPlan,
@@ -78,8 +79,8 @@ export function migrateIgnoredModelServiceModels(
     const instance = providerInstances[id];
     const binding = instance?.modelService;
     if (!instance || !binding) continue;
-    const removedTargets = modelServiceTargets(settings.modelServices, binding).filter(({ ref }) =>
-      removed.get(ref.serviceId)?.has(ref.modelId),
+    const removedTargets = modelServicePhysicalTargets(settings.modelServices, binding).filter(
+      ({ ref }) => removed.get(ref.serviceId)?.has(ref.modelId),
     );
     if (!removedTargets.length) continue;
     const normalized = multiSourceModelServiceBinding(binding, settings.modelServices);
@@ -88,12 +89,31 @@ export function migrateIgnoredModelServiceModels(
       if (!removedIds) return [source];
       const modelIds = source.modelIds.filter((modelId) => !removedIds.has(modelId));
       if (source.modelIds.length && !modelIds.length) return [];
-      return [{ ...source, modelIds }];
+      return [
+        {
+          ...source,
+          modelIds,
+          ...(source.modelAliases
+            ? {
+                modelAliases: Object.fromEntries(
+                  Object.entries(source.modelAliases).filter(([key]) => !removedIds.has(key)),
+                ),
+              }
+            : {}),
+        },
+      ];
     });
     const { modelService: _binding, ...unbound } = instance;
     const { defaultModelRef, ...remainingBinding } = normalized;
     const nextBinding = first && {
       ...remainingBinding,
+      ...(normalized.legacyAliases
+        ? {
+            legacyAliases: normalized.legacyAliases.filter(
+              ({ model }) => !removed.get(model.serviceId)?.has(model.modelId),
+            ),
+          }
+        : {}),
       sources: [first, ...rest] as const,
       ...(defaultModelRef && !removed.get(defaultModelRef.serviceId)?.has(defaultModelRef.modelId)
         ? { defaultModelRef }
@@ -106,7 +126,16 @@ export function migrateIgnoredModelServiceModels(
       typeof config === "object" &&
       !Array.isArray(config)
     ) {
-      const retiredSlugs = new Set(removedTargets.map(({ id }) => "cox/" + id));
+      const retiredSlugs = new Set(
+        removedTargets.flatMap(({ id, legacyIds }) =>
+          [id, ...legacyIds].map((slug) => "cox/" + slug),
+        ),
+      );
+      if (nextBinding) {
+        for (const target of modelServicePhysicalTargets(modelServices, nextBinding)) {
+          retiredSlugs.delete("cox/" + target.id);
+        }
+      }
       const nextConfig: Record<string, unknown> = { ...config };
       for (const field of ["agentModels", "categoryModels"]) {
         const roles = nextConfig[field];
@@ -552,7 +581,7 @@ function migrateCollisionFallbackPins(settings: ServerSettings): ServerSettings 
   const providerInstances = { ...settings.providerInstances };
   for (const [rawId, instance] of Object.entries(settings.providerInstances)) {
     const binding = instance.modelService;
-    if (!binding?.sources) continue;
+    if (!binding?.sources || binding.routingMode === "model") continue;
     const aliases = [...(binding.legacyAliases ?? [])];
     let pinned = false;
     for (const target of modelServiceTargets(settings.modelServices, binding)) {
@@ -668,13 +697,20 @@ export const splitModelService = Effect.fn("splitModelService")(function* (
     const sources = modelServiceSources(binding);
     const source = sources.find((entry) => entry.serviceId === serviceId);
     if (!source) continue;
-    const targets = modelServiceTargets(settings.modelServices, binding).filter(
+    const targets = modelServicePhysicalTargets(settings.modelServices, binding).filter(
       (target) => target.ref.serviceId === serviceId,
     );
     const replacementTargets = [...targets.filter(isModelServiceTargetAvailable), ...targets];
     const partIds = new Set(replacementTargets.map((target) => routes.get(target.ref.modelId)!));
     const replaced: ReadonlyArray<ModelServiceSource> = [...partIds].map((partId) => ({
       serviceId: partId,
+      ...(source.modelAliases
+        ? {
+            modelAliases: Object.fromEntries(
+              Object.entries(source.modelAliases).filter(([key]) => routes.get(key) === partId),
+            ),
+          }
+        : {}),
       modelIds: source.modelIds.length
         ? targets
             .filter((target) => routes.get(target.ref.modelId) === partId)
@@ -693,13 +729,18 @@ export const splitModelService = Effect.fn("splitModelService")(function* (
     const defaultModel = modelServiceDefaultRef(binding);
     const splitRefKeys = new Set(targets.map((target) => JSON.stringify(target.ref)));
     const persistedAliases = (binding.legacyAliases ?? [])
-      .filter((alias) => !splitRefKeys.has(JSON.stringify(alias.model)))
+      .filter(
+        (alias) =>
+          binding.routingMode === "model" || !splitRefKeys.has(JSON.stringify(alias.model)),
+      )
       .map((alias) => ({ ...alias, model: remap(alias.model) }));
     const splitAliases = targets.flatMap((target) =>
-      [target.id, ...target.legacyIds].map((aliasId) => ({
-        id: aliasId,
-        model: remap(target.ref),
-      })),
+      (binding.routingMode === "model" ? target.legacyIds : [target.id, ...target.legacyIds]).map(
+        (aliasId) => ({
+          id: aliasId,
+          model: remap(target.ref),
+        }),
+      ),
     );
     const legacyAliases = new Map<
       string,
@@ -711,6 +752,7 @@ export const splitModelService = Effect.fn("splitModelService")(function* (
     providerInstances[id] = {
       ...instance,
       modelService: {
+        ...multiSourceModelServiceBinding(binding, settings.modelServices),
         modelIds: [],
         sources: [first, ...rest],
         ...(defaultModel ? { defaultModelRef: remap(defaultModel) } : {}),

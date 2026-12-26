@@ -2298,14 +2298,15 @@ function ModelServiceEditor({
                     await update({
                       environmentId,
                       input: {
-                        patch: {
-                          modelServices: {
-                            [id]: {
-                              ...service,
-                              models: models.filter((model) => !removedIds.has(model.id)),
-                            },
-                          },
-                        },
+                        patch: removalPatch(
+                          modelRemovalChanges(
+                            id,
+                            service,
+                            removedIds,
+                            settings.providerInstances,
+                            settings.modelServices,
+                          ),
+                        ),
                       },
                     }),
                   );

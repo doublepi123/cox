@@ -37,6 +37,7 @@ export class ModelServiceRequestCancelled extends Data.TaggedError("ModelService
 }> {}
 
 export interface RecoveryProgress {
+  readonly channel?: { readonly from: string; readonly to: string; readonly status: number };
   readonly phase:
     | "waiting"
     | "retrying"
@@ -137,6 +138,7 @@ export const recoverModelServiceRequest = Effect.fn("recoverModelServiceRequest"
   readonly attempt: (attempt: number) => Effect.Effect<A, ModelServiceRequestFailure, Scope.Scope>;
   readonly repair?: (error: ModelServiceRequestFailure) => Effect.Effect<boolean>;
   readonly fallbackProtocol?: (error: ModelServiceRequestFailure) => Effect.Effect<boolean>;
+  readonly nextChannel?: (error: ModelServiceRequestFailure) => boolean;
   readonly progress: (progress: RecoveryProgress) => Effect.Effect<void>;
   readonly diagnostic?: (event: RecoveryDiagnostic) => Effect.Effect<void>;
 }) {
@@ -258,7 +260,22 @@ export const recoverModelServiceRequest = Effect.fn("recoverModelServiceRequest"
       terminationReason = "service_disabled";
       break;
     }
-    if (now >= deadline) break;
+    if (now >= deadline) {
+      if (!repaired && active.size > 0 && options.nextChannel) {
+        const timeout = new ModelServiceRequestFailure({
+          detail: "The channel did not produce usable output before its deadline.",
+          source: "gateway",
+          code: "upstream_response_headers_timeout",
+          status: 504,
+          retryable: true,
+        });
+        if (options.nextChannel(timeout)) {
+          terminationReason = "channel_failed";
+          lastFailure = timeout;
+        }
+      }
+      break;
+    }
     if (
       respectRetryAfter &&
       active.size === 0 &&
@@ -428,6 +445,10 @@ export const recoverModelServiceRequest = Effect.fn("recoverModelServiceRequest"
       }
       continue;
     }
+    if (options.nextChannel?.(lastFailure)) {
+      terminationReason = "channel_failed";
+      break;
+    }
     const forceRetry =
       lastFailure.status === 429
         ? policy.retryOn429
@@ -462,7 +483,7 @@ export const recoverModelServiceRequest = Effect.fn("recoverModelServiceRequest"
   for (const id of active.keys()) yield* close(id);
   settled = true;
   yield* diagnostic({ event: "terminal", reason: terminationReason });
-  yield* report("failed", 0, terminationReason);
+  if (terminationReason !== "channel_failed") yield* report("failed", 0, terminationReason);
   const budgetExhausted = terminationReason === "recovery_budget_exhausted";
   return yield* new ModelServiceRequestFailure({
     detail: budgetExhausted
@@ -471,7 +492,7 @@ export const recoverModelServiceRequest = Effect.fn("recoverModelServiceRequest"
         }`
       : lastFailure.detail,
     status: budgetExhausted ? 504 : lastFailure.status,
-    retryable: false,
+    retryable: terminationReason === "channel_failed" && lastFailure.retryable,
     code:
       budgetExhausted || terminationReason === "recovery_attempts_exhausted"
         ? terminationReason
@@ -481,7 +502,8 @@ export const recoverModelServiceRequest = Effect.fn("recoverModelServiceRequest"
         ? "gateway"
         : lastFailure.source,
     requestId: lastFailure.requestId,
-    ...(terminationReason === "retry_after_exceeds_budget"
+    ...(lastFailure.retryAfterMs !== undefined &&
+    (terminationReason === "retry_after_exceeds_budget" || terminationReason === "channel_failed")
       ? { retryAfterMs: lastFailure.retryAfterMs }
       : {}),
     terminationReason,

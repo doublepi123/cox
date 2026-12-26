@@ -10,6 +10,10 @@ import {
 import {
   isModelServiceTargetAvailable,
   modelServiceDefaultRuntimeId,
+  modelServiceLogicalId,
+  modelServiceSources,
+  modelServiceTargets,
+  resolveModelServiceTarget,
   modelServiceSourceLabels,
   modelServiceTargetName,
   type ModelServiceTarget,
@@ -22,6 +26,7 @@ import {
   type OmoRoleFallbackEntry,
 } from "@t3tools/provider-omo/settings";
 import { omoModelReasoningLevels } from "@t3tools/shared/omoRecommendations";
+import { stableStringify } from "@t3tools/shared/stableStringify";
 import {
   canonicalOmoCategoryRoleSettings,
   omoLegacyAgentNames,
@@ -120,7 +125,7 @@ function configurationKey(
     readonly taskWorktreeIsolation: boolean;
   },
 ) {
-  return JSON.stringify([
+  return stableStringify([
     instance.modelService ?? null,
     Object.entries(configuration.agents).sort(),
     Object.entries(configuration.categories).sort(),
@@ -349,6 +354,7 @@ function RoleGroup({
 
 export function OmoSettingsSection({
   instance,
+  services,
   environmentId,
   instanceId,
   savedInstance = instance,
@@ -362,6 +368,7 @@ export function OmoSettingsSection({
   onUpdate,
 }: {
   readonly instance: ProviderInstanceConfig;
+  readonly services?: ServerSettings["modelServices"];
   readonly environmentId?: EnvironmentId;
   readonly instanceId?: ProviderInstanceId;
   readonly savedInstance?: ProviderInstanceConfig;
@@ -390,6 +397,62 @@ export function OmoSettingsSection({
   );
   const [categoryReasoning, setCategoryReasoning] = useState(() => initialCategoryRoles.reasoning);
   const managed = instance.modelService !== undefined;
+  const [previousBinding, setPreviousBinding] = useState(instance.modelService);
+  const binding = instance.modelService;
+  if (previousBinding !== binding) {
+    setPreviousBinding(binding);
+    if (
+      services &&
+      previousBinding &&
+      binding?.routingMode === "model" &&
+      binding !== savedInstance.modelService
+    ) {
+      const previous = modelServiceTargets(services, previousBinding);
+      const migrate = (slug: string) => {
+        if (!slug.startsWith("cox/") || models.some((model) => model.slug === slug)) return slug;
+        const target = resolveModelServiceTarget(previous, slug.slice(4));
+        if (
+          !target ||
+          !modelServiceSources(binding).some(
+            (source) =>
+              source.serviceId === target.ref.serviceId &&
+              (!source.modelIds.length || source.modelIds.includes(target.ref.modelId)),
+          )
+        )
+          return slug;
+        return `cox/${modelServiceLogicalId(binding, target.ref)}`;
+      };
+      const migrateRoles = (
+        assignments: Record<string, string>,
+        fallbacks: Record<string, OmoRoleFallbackEntry[]>,
+      ) => {
+        const roles = Object.fromEntries(
+          Object.entries(assignments).map(([role, slug]) => [role, migrate(slug)]),
+        );
+        const chains = Object.fromEntries(
+          Object.entries(fallbacks).map(([role, entries]) => {
+            const seen = new Set([roles[role]]);
+            return [
+              role,
+              entries.flatMap((entry) => {
+                const model = migrate(omoFallbackModelSlug(entry));
+                if (seen.has(model)) return [];
+                seen.add(model);
+                return [typeof entry === "string" ? model : { ...entry, model }];
+              }),
+            ];
+          }),
+        );
+        return { roles, chains };
+      };
+      const agents = migrateRoles(agentModels, agentFallbacks);
+      const categories = migrateRoles(categoryModelState, categoryFallbackState);
+      setAgentModels(agents.roles);
+      setAgentFallbacks(agents.chains);
+      setCategoryModels(categories.roles);
+      setCategoryFallbacks(categories.chains);
+    }
+  }
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "failed">("idle");
   const [conflict, setConflict] = useState(false);
@@ -929,6 +992,7 @@ export function OmoSettingsSection({
 export function omoBoundRoleModels(
   targets: readonly ModelServiceTarget[],
   services: ServerSettings["modelServices"],
+  logical = false,
 ) {
   const showSource = new Set(targets.map((target) => target.ref.serviceId)).size > 1;
   const sourceLabels = modelServiceSourceLabels(services);
@@ -937,7 +1001,7 @@ export function omoBoundRoleModels(
     const source = sourceLabels.get(target.ref.serviceId);
     return {
       slug: `cox/${target.id}`,
-      name: showSource && source ? `${source} · ${name}` : name,
+      name: logical ? target.id : showSource && source ? `${source} · ${name}` : name,
       modelId: target.ref.modelId,
       reasoningLevels: omoModelReasoningLevels(target.model),
     };

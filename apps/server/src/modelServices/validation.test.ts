@@ -2,6 +2,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ModelServiceConfig,
   ModelServiceId,
+  type ModelServiceBinding,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerSettings,
@@ -45,6 +46,58 @@ function settings(config: unknown = {}): ServerSettings {
 }
 
 describe("OMO model service validation", () => {
+  it("validates logical aliases, duplicate source routes, and physical defaults and roles", () => {
+    const other = ModelServiceId.make("secondary");
+    const raw = "Vendor/Exact";
+    const pin = modelServiceReadableId(other, "other");
+    const current = settings({
+      agentModels: { oracle: `cox/${pin}` },
+      categoryFallbacks: { quick: [`cox/${raw}`] },
+    });
+    const validate = (overrides: Partial<ModelServiceBinding>) =>
+      validateModelServiceBindings({
+        ...current,
+        modelServices: { [serviceId]: service, [other]: service },
+        providerInstances: {
+          [instanceId]: {
+            ...current.providerInstances[instanceId]!,
+            modelService: {
+              routingMode: "model",
+              modelIds: [],
+              sources: [
+                { serviceId, modelIds: [raw] },
+                { serviceId: other, modelIds: ["other"], modelAliases: { other: raw } },
+              ],
+              defaultModelRef: { serviceId: other, modelId: "other" },
+              legacyAliases: [{ id: raw, model: { serviceId, modelId: raw } }],
+              ...overrides,
+            },
+          },
+        },
+      });
+    expect(validate({})).toBeNull();
+    expect(validate({ defaultModelRef: { serviceId, modelId: "other" } })).toContain(
+      "default model",
+    );
+    expect(
+      validate({ sources: [{ serviceId, modelIds: [], modelAliases: { other: raw } }] }),
+    ).toContain("unique");
+    expect(
+      validate({ sources: [{ serviceId, modelIds: [raw], modelAliases: { other: raw } }] }),
+    ).toContain("included");
+    expect(
+      validate({ legacyAliases: [{ id: raw, model: { serviceId, modelId: "other" } }] }),
+    ).toContain("included");
+    expect(
+      validate({
+        sources: [
+          { serviceId, modelIds: [raw], modelAliases: { [raw]: "renamed" } },
+          { serviceId: other, modelIds: ["other"], modelAliases: { other: raw } },
+        ],
+      }),
+    ).toContain("conflicting");
+  });
+
   it("rejects a binding to an absent source whose ID matches an inherited property", () => {
     const current = settings();
     const instance = current.providerInstances[instanceId]!;

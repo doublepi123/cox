@@ -2147,6 +2147,64 @@ describe("model services settings", () => {
 });
 
 describe("agent model service binding", () => {
+  it("prunes only deselected model and removed source aliases in the editor", async () => {
+    const other = ModelServiceId.make("other");
+    setup({
+      [id]: { ...configured, models: [...configured.models, { id: "remove", capabilities: null }] },
+      [other]: { ...configured, name: "Backup" },
+    });
+    const backup = { serviceId: other, modelIds: [], modelAliases: { "Vendor/Exact": "shared" } };
+    const keep = { id: "first", model: { serviceId: id, modelId: "Vendor/Exact" } };
+    const alternate = { id: "second", model: { serviceId: other, modelId: "Vendor/Exact" } };
+    const update = vi.fn();
+    await using screen = await render(
+      <ModelServiceBindingSection
+        environmentId={environmentId}
+        instance={{
+          driver: ProviderDriverKind.make("codex"),
+          modelService: {
+            routingMode: "model",
+            modelIds: [],
+            sources: [
+              {
+                serviceId: id,
+                modelIds: ["Vendor/Exact", "remove"],
+                modelAliases: { "Vendor/Exact": "shared", remove: "gone" },
+              },
+              backup,
+            ],
+            legacyAliases: [
+              keep,
+              alternate,
+              { id: "old", model: { serviceId: id, modelId: "remove" } },
+            ],
+          },
+        }}
+        readOnly={false}
+        onUpdate={update}
+      />,
+    );
+    await screen.getByRole("checkbox", { name: /remove/i }).click();
+    const apply = screen.getByRole("button", { name: "Apply model service" });
+    await apply.click();
+    expect(update.mock.calls[0]![0].modelService).toEqual({
+      routingMode: "model",
+      modelIds: [],
+      sources: [
+        { serviceId: id, modelIds: ["Vendor/Exact"], modelAliases: { "Vendor/Exact": "shared" } },
+        backup,
+      ],
+      legacyAliases: [keep, alternate],
+    });
+    await screen.getByRole("button", { name: "Remove model source Shared API" }).click();
+    await apply.click();
+    expect(update.mock.calls[1]![0].modelService).toEqual({
+      routingMode: "model",
+      modelIds: [],
+      sources: [backup],
+      legacyAliases: [alternate],
+    });
+  });
   it("explains why the only configured connection cannot be added again on mobile", async () => {
     setup({ [id]: configured });
     const { innerWidth, innerHeight } = window;
@@ -2248,7 +2306,125 @@ describe("agent model service binding", () => {
       .toBeEnabled();
   });
 
-  it("saves two model sources and a source-qualified default for matching upstream IDs", async () => {
+  it("groups new routes, persists priority and policies and keeps a surviving default", async () => {
+    const second = ModelServiceId.make("second");
+    setup({
+      [id]: configured,
+      [second]: {
+        ...configured,
+        name: "Backup",
+        models: [{ ...configured.models[0]!, id: "other" }],
+      },
+    });
+    const update = vi.fn();
+    await using screen = await render(
+      <ModelServiceBindingSection
+        environmentId={environmentId}
+        instance={{ driver: ProviderDriverKind.make("codex") }}
+        readOnly={false}
+        onUpdate={update}
+      />,
+    );
+    await screen.getByRole("combobox", { name: "Connection", exact: true }).selectOptions(id);
+    await screen.getByRole("combobox", { name: "Add model source" }).selectOptions(second);
+    await screen.getByText("Model aliases", { exact: true }).nth(1).click();
+    await screen.getByRole("textbox", { name: "Logical ID for other" }).fill("Vendor/Exact");
+    await expect.element(screen.getByText("Sources: 2")).toBeVisible();
+    await expect.element(screen.getByText("Shared API → Backup (other)")).toBeVisible();
+    const model = screen.getByRole("combobox", { name: "Default model" });
+    await model.selectOptions("Vendor/Exact");
+    await screen.getByRole("button", { name: "Move Backup up" }).click();
+    await expect.element(screen.getByText("Backup (other) → Shared API")).toBeVisible();
+    await expect.element(model).toHaveValue("Vendor/Exact");
+    const retry = screen.getByRole("checkbox", { name: "Retry on the next source" });
+    const paid = screen.getByRole("checkbox", {
+      name: "Allow switching after quota exhaustion (may incur charges)",
+    });
+    await expect.element(retry).toBeChecked();
+    await expect.element(paid).not.toBeChecked();
+    await retry.click();
+    await expect.element(paid).toBeDisabled();
+    await retry.click();
+    await paid.click();
+    const policy = screen.getByRole("combobox", { name: "Model capabilities" });
+    await expect.element(policy).toHaveValue("primary");
+    await policy.selectOptions("common");
+    await screen.getByRole("button", { name: "Apply model service" }).click();
+    expect(update.mock.calls[0]![0].modelService).toEqual({
+      modelIds: [],
+      routingMode: "model",
+      failoverEnabled: true,
+      allowPaidFallback: true,
+      capabilityPolicy: "common",
+      sources: [
+        { serviceId: second, modelIds: [], modelAliases: { other: "Vendor/Exact" } },
+        { serviceId: id, modelIds: [] },
+      ],
+      defaultModelRef: { serviceId: second, modelId: "other" },
+    });
+    await screen.getByRole("button", { name: "Remove model source Backup" }).click();
+    await expect.element(model).toHaveValue("Vendor/Exact");
+    await screen.getByRole("button", { name: "Apply model service" }).click();
+    expect(update.mock.calls[1]![0].modelService.defaultModelRef).toEqual({
+      serviceId: id,
+      modelId: "Vendor/Exact",
+    });
+  });
+
+  it("migrates the default and OMO roles and collapses duplicate fallbacks only after consent", async () => {
+    const second = ModelServiceId.make("second");
+    setup({ [id]: configured, [second]: { ...configured, name: "Backup" } });
+    const binding = {
+      modelIds: [],
+      sources: [
+        { serviceId: id, modelIds: [] },
+        { serviceId: second, modelIds: [] },
+      ] as const,
+      defaultModelRef: { serviceId: second, modelId: "Vendor/Exact" },
+    };
+    const firstSlug = `cox/${modelServiceRuntimeId(binding, { serviceId: id, modelId: "Vendor/Exact" })}`;
+    const secondSlug = `cox/${modelServiceRuntimeId(binding, binding.defaultModelRef)}`;
+    const update = vi.fn();
+    await using screen = await render(
+      <ModelServiceBindingSection
+        environmentId={environmentId}
+        instance={{
+          driver: ProviderDriverKind.make("omo"),
+          modelService: binding,
+          config: {
+            agentModels: { explore: secondSlug },
+            categoryModels: { deep: firstSlug },
+            agentFallbacks: { explore: [firstSlug] },
+            categoryFallbacks: { quick: [firstSlug, secondSlug] },
+          },
+        }}
+        readOnly={false}
+        onUpdate={update}
+      />,
+    );
+    await expect.element(screen.getByText("Model routes")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Model aliases")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Group models by ID" }).click();
+    await expect
+      .element(screen.getByRole("combobox", { name: "Default model" }))
+      .toHaveValue("Vendor/Exact");
+    expect(update).not.toHaveBeenCalled();
+    await screen.getByRole("button", { name: "Apply OMO models" }).click();
+    expect(update.mock.calls[0]![0]).toMatchObject({
+      modelService: {
+        routingMode: "model",
+        defaultModelRef: { serviceId: id, modelId: "Vendor/Exact" },
+      },
+      config: {
+        agentModels: { explore: "cox/Vendor/Exact" },
+        categoryModels: { deep: "cox/Vendor/Exact" },
+        agentFallbacks: { explore: [] },
+        categoryFallbacks: { quick: ["cox/Vendor/Exact"] },
+      },
+    });
+  });
+
+  it("saves two legacy model sources and a source-qualified default for matching upstream IDs", async () => {
     const secondId = ModelServiceId.make("other");
     setup({
       [id]: configured,
@@ -2262,12 +2438,14 @@ describe("agent model service binding", () => {
     await using screen = await render(
       <ModelServiceBindingSection
         environmentId={environmentId}
-        instance={{ driver: ProviderDriverKind.make("codex") }}
+        instance={{
+          driver: ProviderDriverKind.make("codex"),
+          modelService: { modelIds: [], sources: [{ serviceId: id, modelIds: [] }] },
+        }}
         readOnly={false}
         onUpdate={update}
       />,
     );
-    await screen.getByRole("combobox", { name: "Connection", exact: true }).selectOptions(id);
     await screen
       .getByRole("combobox", { name: "Add model source", exact: true })
       .selectOptions(secondId);
@@ -2377,6 +2555,7 @@ describe("agent model service binding", () => {
       await screen.getByRole("button", { name: "Apply model service", exact: true }).click();
       const bound = update.mock.calls[0]![0] as ProviderInstanceConfig;
       expect(bound.modelService).toEqual({
+        routingMode: "model",
         modelIds: [],
         sources: [{ serviceId: id, modelIds: ["Vendor/Exact"] }],
       });

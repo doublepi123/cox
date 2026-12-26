@@ -28,6 +28,7 @@ import {
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -45,6 +46,8 @@ import * as Statement from "effect/sql/Statement";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
+import { makeRouteUsage } from "../modelServices/routeUsage.ts";
+import { createModelServiceUsagePricing } from "./modelServicePricing.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as CodexUsageHistory from "./CodexUsageHistory.ts";
@@ -1517,6 +1520,179 @@ describe("UsageService", () => {
         summary.sources.find((source) => source.fingerprint.provider === "pi")?.fingerprint
           .resolvedHomePath,
         NodePath.join(agentDir, "sessions"),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("persists actual model channels separately from logical transcript totals", () =>
+    Effect.gen(function* () {
+      const { home, settings, transcript } = yield* setup;
+      const primary = ModelServiceId.make("primary");
+      const backup = ModelServiceId.make("backup");
+      const model = (rate: number) => ({
+        id: "same-id",
+        capabilities: null,
+        price: { inputCostPerMillionTokens: rate, outputCostPerMillionTokens: rate * 2 },
+      });
+      const service = (rate: number) => ({
+        name: `Channel ${rate}`,
+        baseUrl: "https://models.test",
+        protocols: ["openai-chat" as const],
+        models: [model(rate)],
+      });
+      const now = yield* DateTime.now;
+      const day = UsageDay.make(DateTime.formatIsoDateUtc(now));
+      const window = { sinceDay: day, untilDay: day, timeZone: "UTC" };
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          transcript,
+          claudeLine(1, 5, "same-id").replace("2026-08-01T10:00:00Z", DateTime.formatIso(now)),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const current = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+        const pricing = createModelServiceUsagePricing(current, () => "claudeAgent");
+        assert.isUndefined(pricing("cox/same-id", "runtime"));
+        assert.strictEqual(
+          pricing(modelServiceQualifiedId({ serviceId: backup, modelId: "same-id" }))?.pricing?.rate
+            .inputCostPerToken,
+          2,
+        );
+        const usage = yield* UsageService.make;
+        const initial = yield* usage.readSummary(window);
+        assert.strictEqual(totalOutputTokens(initial), 5);
+        const start = yield* makeRouteUsage(config.baseDir);
+        const common = {
+          requestId: "request",
+          attempt: 1,
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          serviceId: primary,
+          serviceName: "Primary",
+          model: model(1_000_000),
+          protocol: "openai-chat" as const,
+          failover: false,
+        };
+        const first = start(common);
+        yield* first.finish(false);
+        yield* first.finish(true);
+        const second = start({
+          ...common,
+          serviceId: backup,
+          serviceName: "Backup",
+          protocol: "anthropic-messages",
+          model: model(2_000_000),
+          failover: true,
+        });
+        second.observeFrame(
+          'data: {"message":{"usage":{"input_tokens":7,"cache_read_input_tokens":2,"cache_creation_input_tokens":1,"output_tokens":1}}}',
+        );
+        second.observeFrame('data: {"usage":{"output_tokens":5}}');
+        second.ready();
+        yield* second.finish(true);
+        const result = yield* usage.readSummary({ ...window, ifRevision: initial.revision });
+        assert.isTrue(result.notModified);
+        assert.strictEqual(result.modelChannels?.length, 2);
+        assert.deepInclude(result.modelChannels?.[0], {
+          serviceId: primary,
+          attempts: 1,
+          successes: 0,
+          failovers: 0,
+          reportedAttempts: 0,
+          pricedAttempts: 0,
+        });
+        assert.deepInclude(result.modelChannels?.[1], {
+          serviceId: backup,
+          attempts: 1,
+          successes: 1,
+          failovers: 1,
+          successfulFailovers: 1,
+          outputs: 1,
+          reportedAttempts: 1,
+          pricedAttempts: 1,
+          totalTokens: 15,
+          costUsd: 40,
+        });
+        const restarted = yield* UsageService.make;
+        const fresh = yield* restarted.readSummary(window);
+        assert.deepStrictEqual(fresh.modelChannels, result.modelChannels);
+        assert.deepStrictEqual(fresh.buckets, initial.buckets);
+        const excluded = yield* restarted.readSummary({
+          ...window,
+          modelFilter: { exclude: [{ model: "same-id", provider: "claude" }] },
+        });
+        assert.isUndefined(excluded.modelChannels);
+        const alias = {
+          ...common,
+          logicalModelId: "alias",
+          requestId: "alias-request",
+          failover: true,
+        };
+        const chat = start(alias);
+        chat.observe({
+          usage: {
+            prompt_tokens: 9,
+            prompt_tokens_details: { cached_tokens: 2 },
+            completion_tokens: 3,
+            completion_tokens_details: { reasoning_tokens: 2 },
+          },
+        });
+        yield* chat.finish(false);
+        const response = start({ ...alias, attempt: 2, protocol: "openai-responses" });
+        response.observeFrame('data: {"response":{"usage":{"input_tokens":2,"output_tokens":1}}}');
+        yield* response.finish(false);
+        const gemini = start({ ...alias, attempt: 3, protocol: "gemini" });
+        gemini.observe({
+          usageMetadata: {
+            promptTokenCount: 10,
+            cachedContentTokenCount: 5,
+            candidatesTokenCount: 2,
+            thoughtsTokenCount: 3,
+          },
+        });
+        yield* gemini.finish(true);
+        const filtered = yield* restarted.readSummary({
+          ...window,
+          modelFilter: { include: [{ model: "alias" }] },
+        });
+        assert.strictEqual(filtered.modelChannels?.length, 1);
+        assert.deepInclude(filtered.modelChannels?.[0], {
+          logicalModelId: "alias",
+          model: "same-id",
+          attempts: 3,
+          successes: 1,
+          failovers: 1,
+          successfulFailovers: 1,
+          totalTokens: 30,
+          pricedAttempts: 3,
+          costUsd: 39,
+        });
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-channels",
+            home,
+            settings: {
+              ...settings,
+              modelServices: { [primary]: service(1_000_000), [backup]: service(2_000_000) },
+              providerInstances: {
+                ...settings.providerInstances,
+                [ProviderInstanceId.make("claudeAgent")]: {
+                  ...settings.providerInstances[ProviderInstanceId.make("claudeAgent")]!,
+                  modelService: {
+                    routingMode: "model",
+                    modelIds: [],
+                    sources: [
+                      { serviceId: primary, modelIds: [] },
+                      { serviceId: backup, modelIds: [] },
+                    ],
+                  },
+                },
+              },
+            },
+          }),
+        ),
       );
     }).pipe(Effect.scoped),
   );
