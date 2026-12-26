@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.120 — 2026-12-26
+
+- Agents can address a model by its ID across multiple services. Keep sources in failover order or assign equal priorities to balance requests within a group. Existing ordered bindings retain their order.
+- Rotate static keys or plugin accounts without duplicating a model catalog. Choose ordered, round-robin or sticky routing independently for services and channels. Set quota thresholds and track cooldowns, failovers, latency and reported costs by channel. Paid fallback requires permission from both the agent binding and the channel.
+- Manage channels in a compact list with bulk priority changes and per-account switches. Plugin sign-in appears above configuration fields. Plugins can supply labeled choices, refresh dependent options before saving, hide unused connection fields and expose accounts through `channels.discover`.
+- Prune old local update backups after a healthy service update.
+
 ## 0.2.119 — 2026-12-26
 
 - Model service plugins now show verification steps only during sign-in. Device flows no longer ask for a code. Plugins that need a typed authorization code must return `requiresCode: true`.
