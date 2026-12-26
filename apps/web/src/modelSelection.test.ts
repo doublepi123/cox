@@ -87,6 +87,45 @@ function settingsWithProviderInstances(): UnifiedSettings {
 }
 
 describe("instance-scoped model selection", () => {
+  it("keeps logical models in picker order without source labels, including missing selections", () => {
+    const instanceId = ProviderInstanceId.make("codex-logical");
+    const first = ModelServiceId.make("first");
+    const second = ModelServiceId.make("second");
+    const service = (name: string, ids: string[]) =>
+      decodeModelService({
+        name,
+        baseUrl: `https://${name}.test/v1`,
+        protocol: "openai-responses",
+        models: ids.map((id) => ({ id, name: id })),
+      });
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      modelServices: {
+        [first]: service("one", ["shared", "absent"]),
+        [second]: service("two", ["shared", "other"]),
+      },
+      providerInstances: {
+        [instanceId]: {
+          driver: ProviderDriverKind.make("codex"),
+          modelService: {
+            routingMode: "model",
+            modelIds: [],
+            sources: [
+              { serviceId: first, modelIds: [] },
+              { serviceId: second, modelIds: [] },
+            ],
+          },
+        },
+      },
+    };
+    const snapshot = provider({ instanceId, models: ["other", "shared"] });
+    const entry = deriveProviderInstanceEntries([snapshot])[0]!;
+    const options = getAppModelOptionsForInstance(settings, entry, "absent");
+    expect(options.map((option) => option.slug)).toEqual(["other", "shared", "absent"]);
+    expect(options.every((option) => option.subProvider === undefined)).toBe(true);
+    expect(options.at(-1)?.isUnavailable).toBe(true);
+  });
+
   it("distinguishes identical model and connection names while retaining the exact selected route", () => {
     const instanceId = ProviderInstanceId.make("codex-service");
     const primary = ModelServiceId.make("primary");

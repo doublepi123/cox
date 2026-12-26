@@ -239,8 +239,9 @@ export function getAppModelOptionsForInstance(
 ): AppModelOption[] {
   const binding = settings.providerInstances?.[entry.instanceId]?.modelService;
   const bound = entry.snapshot.modelCatalogSource === "model-service" || binding !== undefined;
-  const mixed = binding && modelServiceSources(binding).length > 1;
-  const sourceLabels = mixed ? modelServiceSourceLabels(settings.modelServices) : undefined;
+  const groupBySource =
+    binding && binding.routingMode !== "model" && modelServiceSources(binding).length > 1;
+  const sourceLabels = groupBySource ? modelServiceSourceLabels(settings.modelServices) : undefined;
   const targets = binding
     ? new Map(
         modelServiceTargets(settings.modelServices, binding).flatMap((target) =>
@@ -362,7 +363,7 @@ export function getAppModelOptionsForInstance(
     );
     if (selectedHiddenModel) ordered.push(toAppModelOption(selectedHiddenModel, entry.driverKind));
   }
-  if (mixed) {
+  if (groupBySource) {
     const sourceOrder = new Map<string, number>(
       modelServiceSources(binding).map((source, index) => [source.serviceId, index] as const),
     );
