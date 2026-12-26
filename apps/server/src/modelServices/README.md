@@ -26,6 +26,75 @@ overflow errors as protocol failures. Empty protocol intersections and explicit
 empty protocol lists return 422 without contacting upstream, unbound models
 return 403, and cross-protocol token counting remains unsupported (501).
 
+## Channels and scheduling
+
+A channel is one upstream account or key within a service. Agents still bind
+to models, not keys. The gateway selects a service first, then a compatible
+channel within it. Adding keys doesn't give a service more turns. Usage
+attempts can include `channelId` and `channelName`, so keep both nonsecret.
+Use stable IDs unique within the service, matching `/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/`.
+
+### Static keys
+
+Keep `apiKey` for a single key. To rotate keys on the same endpoint and model
+catalog, add a nonempty `staticChannels` list to a service without `driver`.
+For example, this service rotates two keys and reserves a third for
+failover. Replace the URL, protocol and key placeholders in Settings.
+
+```json
+{
+  "name": "Example",
+  "baseUrl": "https://example.com/v1",
+  "protocols": ["openai-responses"],
+  "schedulingPolicy": "round-robin",
+  "staticChannels": [
+    { "id": "a", "name": "Alpha", "apiKey": "<key A>" },
+    { "id": "b", "name": "Beta", "apiKey": "<key B>" },
+    { "id": "c", "name": "Backup", "apiKey": "<key C>", "group": "Reserve" }
+  ],
+  "channelOverrides": {
+    "a": { "priority": 10 },
+    "b": { "priority": 10 },
+    "c": { "priority": 20 }
+  }
+}
+```
+
+These keys replace the service `apiKey`, even if all channels are disabled.
+HTTP catalog discovery and connection tests use the first enabled key in list
+order, not the scheduler. Settings masks keys by service and channel ID, so
+renaming or reordering rows preserves them. Re-enter keys for new IDs, a
+changed service URL or `modelsPath`, or a new model destination. To return to
+one key, remove `staticChannels` and verify the service `apiKey`.
+
+### Priority and session affinity
+
+For `routingMode: "model"`, set `sources[].priority` on the agent binding.
+Within each service, `channelOverrides[id].priority` overrides the plugin's
+`defaultPriority`. Both levels use integers from 0 to 9999, lower first,
+default 100. Set `channelOverrides[id].enabled` to override `defaultEnabled`
+(normally `true`). A `group` is a display label, not a priority or quota pool.
+
+Set `schedulingPolicy` independently on the binding for services and on the
+service for channels. Policies break ties within a priority level:
+
+- `ordered` (default) keeps source and channel list order. Existing bindings
+  without priorities or a policy keep their original order.
+- `round-robin` rotates per agent instance and model across sessions.
+- `sticky` spreads new sessions across peers, then prefers the last successful
+  route for that instance, session and model, including a successful backup.
+  Pins live in memory and depend on the service revision. `stickyTtlMs` is
+  measured from success and defaults to `1800000` (30 minutes). Channels use
+  the service TTL, then the binding TTL, then the default.
+
+Disabled, incompatible or exhausted routes can't be selected for ordinary
+traffic. The gateway skips cooling routes and respects `failoverEnabled` and
+replay limits. A linked Responses request must stay on its original route.
+
+See the [binding schema](../../../../packages/contracts/src/modelServiceBinding.ts),
+[service and plugin schemas](../../../../packages/contracts/src/modelService.ts)
+and [scheduler tests](./channelScheduler.test.ts).
+
 ## Model service reasoning replay compatibility
 
 Model services preserve encrypted reasoning replay by default. A repair after an
@@ -246,12 +315,19 @@ inherited unless listed in `permissions.allowedEnv`.
 `allowedHosts` contains exact URL hosts, including any non-default port, without
 scheme, path or wildcard; matching is case-insensitive. Plugin URLs must use
 HTTPS, or loopback HTTP for `localhost`, `127.0.0.0/8` or `[::1]`, and cannot
-contain credentials. This covers prepared routes and discovered model `baseUrl` values.
+contain credentials. This covers prepared routes and discovered channel and
+model `baseUrl` values.
 
 `capabilities` lists permitted method names, excluding implicit
 `plugin.initialize`; duplicates are invalid. A driver plugin must declare
-`request.prepare`, and must declare `models.discover` to provide the catalog.
-Other methods are optional; absent capabilities fail calls.
+`request.prepare`. For catalog discovery, declare `models.discover` or
+[`channels.discover`](#upgrading-a-plugin-to-channels).
+
+Optional manifest `connectionFields` controls the Settings editor. Each of
+`baseUrl`, `modelsPath`, `protocols` and `headers` can be `"hidden"`, `"optional"`
+or `"required"`. Omit the hints to keep the existing controls. Settings hides
+`modelsPath` when the plugin supplies discovery. Hiding a field neither clears
+saved values nor changes host permissions.
 
 `configSchema` is optional. Properties have type `string`, `boolean`, `integer`,
 `number` or `array`; `required` names only declared properties and is enforced.
@@ -290,14 +366,39 @@ default widget; `ordered-list` stores checked items in priority order.
 }
 ```
 
+### Labeled and dependent choices
+
+Nonsecret strings and arrays support static `enumOptions` or live choices.
+Each option needs a unique `value` and a `label`, with optional `description`,
+`badge` and `disabled`. Disabled static values aren't valid selections or
+defaults. If you keep `enum` alongside `enumOptions`, list the same values.
+
 For live choices, declare `config.options` in the manifest and initialization
-response. Instead of `enum`, set `optionsSource: "dynamic"` on a non-secret
-string or array. Required dynamic fields need a default so the service can
-be saved before the first lookup. Opening the editor or refreshing a field
-queries the enabled, saved service. The plugin receives `{ "field": "exclude" }`
-and returns an array, e.g. `[{"value":"team","label":"Team","description":"Shared","badge":"Pro","disabled":false}]`.
-Values must be unique. Only `value` and `label` are required. Refreshing does
-not erase saved selections that are no longer offered.
+response. Use `optionsSource: "dynamic"` instead of either static list.
+Required dynamic fields need a default for the first save. For example, in
+`configSchema.properties`:
+
+```json
+{
+  "site": {
+    "type": "string",
+    "enumOptions": [
+      { "value": "east", "label": "East site", "badge": "Primary" },
+      { "value": "west", "label": "West site" }
+    ]
+  },
+  "app": { "type": "string", "optionsSource": "dynamic", "dependsOn": ["site"] }
+}
+```
+
+On a saved, enabled service, changing `site` refreshes `app` without saving.
+The plugin receives `{"field":"app","dependencies":{"site":"east"}}` and
+returns a plain array such as `[{"value":"chat","label":"Chat"}]`. Without
+`dependsOn`, the editor sends only `field`. Dependencies must name distinct,
+declared nonsecret fields and can't form cycles. The host checks draft values
+(strings, numbers, booleans or string arrays) against their field types.
+They apply only to this lookup, not `plugin.initialize`. Refreshing preserves
+selections that are no longer offered.
 
 Recovery defaults to sequential retries for upstream tools and retries for
 upstream non-transient errors before output starts. Previously saved `false`
@@ -411,29 +512,64 @@ seconds and timeout, malformed output, an oversized stdout line or process exit
 stops the session. A JSON-RPC error fails only that call with a generic message.
 Output lines are limited to 1 MiB.
 
-| Method               | Params                                                            | Result                                                                  |
-| -------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `plugin.initialize`  | `{ hostVersion, serviceId, config, secrets }`                     | `{ capabilities: string[], healthy: boolean }`                          |
-| `request.prepare`    | `{ modelId, protocol, attempt, previousError?: { status: 401 } }` | `{ baseUrl?, headers?, overrideAuthHeaders?, expiresAt?, cacheScope? }` |
-| `models.discover`    | `{}`                                                              | `{ models: ModelServiceModel[] }`                                       |
-| `config.options`     | `{ field: string }`                                               | `ModelServicePluginOption[]`                                            |
-| `auth.status`        | `{}`                                                              | `ModelServicePluginAuth`                                                |
-| `auth.loginBegin`    | `{}`                                                              | `ModelServicePluginAuth`                                                |
-| `auth.loginComplete` | `{ code?: string }`                                               | `ModelServicePluginAuth`                                                |
-| `usage.snapshot`     | `{}`                                                              | `HttpQuotaResponse`                                                     |
+| Method               | Params                                                       | Result                                                                  |
+| -------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| `plugin.initialize`  | `{ hostVersion, serviceId, config, secrets }`                | `{ capabilities: string[], healthy: boolean }`                          |
+| `request.prepare`    | `{ modelId, protocol, attempt, channelId?, previousError? }` | `{ baseUrl?, headers?, overrideAuthHeaders?, expiresAt?, cacheScope? }` |
+| `models.discover`    | `{}`                                                         | `{ models: ModelServiceModel[] }`                                       |
+| `channels.discover`  | `{}`                                                         | `{ channels: ModelServicePluginChannel[] }`                             |
+| `config.options`     | `{ field: string, dependencies? }`                           | `ModelServicePluginOption[]`                                            |
+| `auth.status`        | `{}`                                                         | `ModelServicePluginAuth`                                                |
+| `auth.loginBegin`    | `{}`                                                         | `ModelServicePluginAuth`                                                |
+| `auth.loginComplete` | `{ code?: string }`                                          | `ModelServicePluginAuth`                                                |
+| `usage.snapshot`     | `{}`                                                         | `HttpQuotaResponse` with optional channel readings                      |
 
 `plugin.initialize` is implicit and runs once when a service session starts. Its
 returned `capabilities` must be a manifest subset, include `request.prepare` and
 every served method, and have `healthy: true`.
 
-For a driver service, catalog discovery calls `models.discover`; it does not
-call `request.prepare`. Model ids must be unique, any model `baseUrl` must pass
-the allowlist, and omitted `baseUrl` falls back to the configured model or
-service URL. Static services discover through the HTTP model-list request.
+### Upgrading a plugin to channels
 
-For driver services, `request.prepare` handles model requests. Its `baseUrl`
-overrides a discovered model `baseUrl`, which overrides the service `baseUrl`,
-and must pass the allowlist. Returned headers are validated and merged over
+Plugins without `channels.discover` keep their existing `models.discover`
+catalog (unique model IDs) and receive no `channelId` in `request.prepare`.
+To let Cox choose accounts instead of choosing inside the plugin:
+
+1. Implement `channels.discover` and advertise it in both the manifest and
+   `plugin.initialize`. Return metadata only, for example:
+
+   ```json
+   {
+     "channels": [
+       {
+         "id": "team-a",
+         "name": "Team A",
+         "group": "Engineering",
+         "models": [{ "id": "acme-reasoner", "protocols": ["openai-responses"] }],
+         "defaultPriority": 10,
+         "quota": { "poolId": "team", "usedPercent": 42 }
+       }
+     ]
+   }
+   ```
+
+2. Resolve `request.prepare` credentials for the selected `channelId` only,
+   including on a `401` refresh. Reject unknown IDs. Never put tokens or keys
+   in discovery, URLs, labels, options, auth summaries or quota details.
+3. Refresh the service catalog and check channel overrides. Keep the same
+   service and model IDs to preserve bindings.
+
+Each channel needs `id`, a nonblank `name` and `models` with unique IDs within
+that channel. Catalog refresh uses the union by model ID across channels,
+even if `models.discover` is also declared. Discovery never calls
+`request.prepare`. The host caches channel metadata for 60 seconds; a failed
+discovery or empty list gives the service no routes, not a legacy fallback.
+
+### Request preparation
+
+For requests, `baseUrl` precedence is prepared route, channel model, channel,
+configured model, then service. The URL must pass the allowlist. Even with
+`cacheScope: "service"`, prepared routes and in-flight lookups never cross
+channels. Returned headers are validated and merged over
 static protocol and service headers; `overrideAuthHeaders: true` first strips
 `Authorization`, `x-api-key` and `x-goog-api-key`. Invalid header names/values
 and framing/hop-by-hop headers are rejected.
@@ -457,9 +593,14 @@ and routing never prompts it interactively.
 Plugin management is RPC only, through
 `WS_METHODS.modelServicePlugin` (`"modelService.plugin"`, exposed as
 `serverEnvironment.modelServicePlugin`) for callers with the
-`providers:manage` scope. Input is `list`, `config.options` (with `serviceId`
-and `field`, returning `{ options: ModelServicePluginOption[] }`) or a login action; `list` returns
-`{ "plugins": ModelServicePluginInfo[] }` without `command`/`args`.
+`providers:manage` scope. Use `action: "list"` for `{ plugins }` without
+`command`/`args`. Other actions require `serviceId`:
+
+- `config.options` takes `field` and optional `dependencies`, returning
+  `{ options }` rather than the raw plugin array.
+- `channels.discover` forces a refresh or lists static channels without keys.
+  Cox returns `{ channels }` with active gateway cooldowns as `cooldownUntil`
+  (Unix milliseconds). Plugin-supplied cooldowns are ignored.
 
 Login actions accept `serviceId`; `auth.loginComplete` also accepts optional
 `code`:
@@ -489,7 +630,13 @@ enabled `driver` service with the matching capability. They return
 Set `requiresCode: true` to ask the user for a separate authorization code
 and receive it as `{ code }`. `verificationUrl` must be HTTPS
 without credentials. The plugin owns the login exchange; `auth.loginBegin` and
-`auth.loginComplete` invalidate cached prepared routes.
+`auth.loginComplete` invalidate cached routes and channel metadata.
+
+Any auth result can include `summary`, exposed as `auth.summary` in management
+responses, not a separate method. For example:
+`{"account":"Team A","site":"east","availableChannels":2,"totalChannels":3}`.
+All fields are optional. Counts must be nonnegative safe integers, with
+available channels no greater than the total.
 
 `usage.snapshot` is optional. Cox returns `null` when it is not declared, or
 when the service is disabled or not a driver service, without starting a
@@ -533,6 +680,24 @@ For plugin accounts without `providerInstanceId`, thread details show the
 windows for every provider instance bound to that model service. Set
 `providerInstanceId` to limit an account to one instance. Cox derives the
 service identity from the plugin configuration, not from the account label.
+
+### Channel quota and paid fallback
+
+Channel plugins can report `quota` during discovery and add
+`"channels":[{"id":"team-a","quota":{"usedPercent":95,"poolId":"team"}}]`
+alongside `version` and `accounts` in `usage.snapshot`. Use ISO `updatedAt`
+and `resetsAt` timestamps. The host ignores readings after reset or five
+minutes from `updatedAt` (receipt if omitted). Channels with the same `poolId`
+within a service share the latest fresh reading, not permission to spend.
+
+`exhausted: true` or `usedPercent` at or above the service's `quotaThreshold`
+(integer from 1 to 100, default 100) removes the channel from normal routing.
+Only when no eligible unspent route remains can Cox use overage, and only
+with both `quota.overageAllowed: true` on that channel and
+`allowPaidFallback: true` on the binding.
+
+See [channel discovery and quota merging](./pluginChannels.ts),
+[host tests](./plugins.test.ts) and [route preparation tests](./pluginRouting.test.ts).
 
 ### Static API authentication
 
