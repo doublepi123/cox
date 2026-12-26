@@ -394,6 +394,55 @@ export async function activateLocalServiceUpdate(plan: LocalServiceUpdatePlan): 
       );
       throw recoveryError;
     }
+    return;
+  }
+  await pruneUpdateBackups(plan).catch((error: unknown) => {
+    process.emitWarning(`Cox update backup cleanup failed: ${String(error)}`);
+  });
+}
+
+const operationName = /^\d+-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
+const retainedGenerations = 2;
+
+async function pruneUpdateBackups(plan: LocalServiceUpdatePlan): Promise<void> {
+  const update = join(plan.baseDir, "local-service-update");
+  const root = join(update, "operations");
+  if (dirname(plan.operation) !== root) return;
+  if (!(await lstat(update)).isDirectory() || !(await lstat(root)).isDirectory()) return;
+
+  const generations = [];
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !operationName.test(entry.name)) continue;
+    const operation = join(root, entry.name);
+    const directory = join(operation, "backup");
+    const path = join(operation, "receipt.json");
+    try {
+      if (!(await lstat(directory)).isDirectory()) continue;
+      const info = await lstat(path);
+      if (!info.isFile()) continue;
+      const receipt = await readLocalServiceReceipt(path);
+      if (receipt?.status !== "healthy" || receipt.backupDirectory !== directory) continue;
+      const database = receipt.databaseBackup;
+      if (database !== null) {
+        if (database !== join(directory, "statev2.sqlite")) continue;
+        const snapshot = await lstat(database);
+        if (!snapshot.isFile() || !snapshot.size) continue;
+      }
+      generations.push({ operation, directory, database, completed: info.mtimeMs });
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
+      process.emitWarning(`Skipping Cox backup ${operation}: ${String(error)}`);
+    }
+  }
+
+  const current = generations.find((item) => item.operation === plan.operation);
+  if (!current) return;
+  generations.sort((a, b) => b.completed - a.completed);
+  let databases = 0;
+  for (const [index, item] of generations.entries()) {
+    if (item.database !== null && ++databases <= retainedGenerations) continue;
+    if (index < retainedGenerations || item.completed >= current.completed) continue;
+    await rm(item.directory, { recursive: true });
   }
 }
 
