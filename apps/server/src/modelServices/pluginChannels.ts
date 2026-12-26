@@ -89,7 +89,16 @@ function withQuotas(
     const { latest, poolId } = readings[index]!;
     const reading = poolId ? pools.get(poolId) : latest;
     if (!reading) return channel;
-    return { ...channel, quota: { ...reading.quota, ...(poolId ? { poolId } : {}) } };
+    const { overageAllowed: _sharedPermission, ...shared } = reading.quota;
+    const overageAllowed = latest?.quota.overageAllowed;
+    return {
+      ...channel,
+      quota: {
+        ...shared,
+        ...(poolId ? { poolId } : {}),
+        ...(overageAllowed !== undefined ? { overageAllowed } : {}),
+      },
+    };
   });
 }
 

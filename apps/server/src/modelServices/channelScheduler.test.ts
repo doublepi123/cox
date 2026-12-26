@@ -287,6 +287,13 @@ it("shares quota exhaustion and overage demotion across a pool", () => {
       ),
     ),
   ).toEqual(["a:p3"]);
+  expect(
+    ids(
+      scheduler.order(
+        input(pooled.slice(0, 2), sourceBinding([{ serviceId: "a" }], { allowPaidFallback: true })),
+      ),
+    ),
+  ).toEqual(["a:p1"]);
 });
 
 it("rotates equal-tier channels per model with sessions continuing the rotation", () => {

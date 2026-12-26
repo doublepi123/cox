@@ -66,8 +66,6 @@ const isoTime = (value: string | undefined): number | undefined => {
   return Number.isNaN(parsed) ? undefined : parsed;
 };
 
-const gradeRank = (grade: QuotaGrade): number => (grade === "ok" ? 0 : grade === "overage" ? 1 : 2);
-
 function quotaGrade(
   channel: ModelServicePluginChannel,
   service: ModelServiceTarget["service"],
@@ -95,14 +93,18 @@ function channelGrade(
 ): QuotaGrade {
   const channel = target.channel;
   if (channel === undefined) return "ok";
-  let grade = quotaGrade(channel, target.service, binding, now);
+  const grade = quotaGrade(channel, target.service, binding, now);
+  if (grade !== "ok") return grade;
   const poolId = channel.quota?.poolId;
   if (poolId !== undefined)
     for (const peer of peers) {
       if (peer === target || peer.channel === undefined) continue;
       if (peer.channel.quota?.poolId !== poolId) continue;
       const peerGrade = quotaGrade(peer.channel, peer.service, binding, now);
-      if (gradeRank(peerGrade) > gradeRank(grade)) grade = peerGrade;
+      if (peerGrade !== "ok")
+        return channel.quota?.overageAllowed === true && binding.allowPaidFallback === true
+          ? "overage"
+          : "spent";
     }
   return grade;
 }

@@ -470,7 +470,7 @@ describe("model service plugin host", () => {
                   apiKey: "never-return",
                 },
               ],
-              readings: [{ id: "b", quota: { usedPercent: 85 } }],
+              readings: [{ id: "b", quota: { usedPercent: 85, overageAllowed: true } }],
               summary,
             },
             secrets: {},
@@ -504,7 +504,7 @@ describe("model service plugin host", () => {
             yield* host.usage(id, service);
             expect((yield* list)?.map((channel) => channel.quota)).toEqual([
               { poolId: "shared", usedPercent: 85 },
-              { poolId: "shared", usedPercent: 85 },
+              { poolId: "shared", usedPercent: 85, overageAllowed: true },
             ]);
             for (const channelId of ["a", "b", "missing"]) {
               const input = prepareInput(id, service, { channelId });
