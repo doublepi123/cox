@@ -427,6 +427,7 @@ it("renders tool starts and finishes in the timeline without rendering ChatView"
   };
   await command(2, "running");
   await command(2, "completed");
+  await vi.waitFor(() => expect(composerSyncStatus()).toBeNull());
   expect(renders.screen).toHaveBeenCalled();
   expect(renders.composer).toHaveBeenCalled();
   renders.screen.mockClear();
