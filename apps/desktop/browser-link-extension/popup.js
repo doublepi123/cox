@@ -747,7 +747,6 @@ function pairLocally(automatic) {
     if (approvalWindow || request || !isAvailable("localPair")) return;
     try {
       const result = await sendMessage({ action: "localPair" });
-      await chrome.storage.local.set({ trustLocalCox: true });
       localTrusted = true;
       pairingOpen = false;
       showError("");
@@ -760,16 +759,23 @@ function pairLocally(automatic) {
 
 get("localPair").addEventListener("click", async (event) => {
   if (!event.isTrusted || approvalWindow || !isAvailable("localPair")) return;
+  // Record only the click time. Request the permission in the same user gesture.
+  const pending = chrome.storage.session.set({ localPairRequestedAt: Date.now() });
   const granted = await chrome.permissions
     .request({ permissions: ["nativeMessaging"] })
     .catch(() => false);
+  await pending;
   if (granted) pairLocally(false);
-  else showError(t("deniedLocal"));
+  else {
+    await chrome.storage.session.remove("localPairRequestedAt");
+    showError(t("deniedLocal"));
+  }
 });
 
 get("forgetLocal").addEventListener("click", (event) => {
   if (!event.isTrusted || !isAvailable("forgetLocal")) return;
   enqueueAction("forgetLocal", async () => {
+    await chrome.storage.session.remove("localPairRequestedAt");
     await chrome.storage.local.remove("trustLocalCox");
     localTrusted = false;
     get("forgetLocal").hidden = true;
@@ -949,13 +955,13 @@ void pollStatus()
   .then(async () => {
     if (approvalWindow || (await chrome.runtime.getPlatformInfo()).os !== "mac") return;
     get("localPair").hidden = false;
-    localTrusted =
-      (await chrome.storage.local.get("trustLocalCox")).trustLocalCox === true &&
-      (await chrome.permissions.contains({ permissions: ["nativeMessaging"] }));
-    if (localTrusted) {
-      get("forgetLocal").hidden = Boolean(request);
-      if (!lastResult.paired && !warningKey) pairLocally(true);
-    }
+    if (!(await chrome.permissions.contains({ permissions: ["nativeMessaging"] }))) return;
+    localTrusted = (await chrome.storage.local.get("trustLocalCox")).trustLocalCox === true;
+    const { localPairRequestedAt } = await chrome.storage.session.get("localPairRequestedAt");
+    const age = Date.now() - localPairRequestedAt;
+    const retry = Number.isSafeInteger(localPairRequestedAt) && age >= 0 && age < 300000;
+    if (localTrusted) get("forgetLocal").hidden = Boolean(request);
+    if ((localTrusted || retry) && !lastResult.paired && !warningKey) pairLocally(true);
   })
   .catch(() => {});
 setInterval(() => void pollStatus(), 750);

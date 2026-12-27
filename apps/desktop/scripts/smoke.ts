@@ -70,7 +70,15 @@ assert.deepEqual(browserLinkManifest.optional_host_permissions?.toSorted(), [
   "https://*/*",
 ]);
 assert.deepEqual(browserLinkManifest.content_scripts ?? [], []);
-for (const file of ["popup.css", "popup.html", "popup.js", "worker.js", "operate.js"])
+for (const file of [
+  "popup.css",
+  "popup.html",
+  "popup.js",
+  "worker.js",
+  "operate.js",
+  "native.html",
+  "native.js",
+])
   assert.ok(existsSync(join(resources, "browser-link-extension", file)));
 const node = join(
   resources,

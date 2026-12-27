@@ -1412,7 +1412,124 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 chrome.tabs.onReplaced.addListener((_, tabId) => {
   for (const { link, record } of findSharedTab(tabId)) void dropSharedTab(link, record, true);
 });
+async function exchangePair(address, code) {
+  const url = endpointUrl(address);
+  if (url === null || typeof code !== "string" || !/^[A-Za-z0-9_-]{32}$/.test(code))
+    throw new Error("Enter the endpoint and code displayed by Cox.");
+  const endpoint = url.href;
+  const response = await post({ endpoint }, "pair", { code });
+  if (
+    typeof response.token !== "string" ||
+    response.token.length < 16 ||
+    response.token.length > 512 ||
+    !/^[A-Za-z0-9_-]+$/.test(response.token)
+  )
+    throw new Error("Cox sent an unreadable response.");
+  const existing = pairings.find((pair) => pair.endpoint === endpoint) ?? null;
+  const label =
+    typeof response.label === "string" && response.label.trim() && response.label !== response.token
+      ? textOf(response.label, 80)
+      : existing?.label || endpointLabel(endpoint);
+  let pair;
+  if (existing) {
+    const oldLink = links.get(existing.tokenId);
+    if (oldLink) await stop(oldLink, false);
+    pendingRevocations.delete(existing.tokenId);
+    pair = { ...existing, token: response.token, label };
+    pairings = pairings.map((entry) => (entry.tokenId === existing.tokenId ? pair : entry));
+  } else {
+    pair = { tokenId: crypto.randomUUID(), endpoint, token: response.token, label };
+    pairings = [...pairings, pair];
+  }
+  selectedPair = pair.tokenId;
+  pairFailures.delete(pair.tokenId);
+  await savePairings();
+}
+
+let nativeReply;
+async function readLocalOffer() {
+  if (typeof chrome.runtime.sendNativeMessage === "function")
+    return chrome.runtime.sendNativeMessage("dev.cox.linked_browser", { action: "pair" });
+  if (!(await chrome.permissions.contains({ permissions: ["nativeMessaging"] }))) return null;
+  // Optional API bindings are frozen when the service worker starts. Use an
+  // inactive, extension-only page until the worker next starts with the grant.
+  const nonce = crypto.randomUUID();
+  const url = chrome.runtime.getURL("native.html#" + nonce);
+  let timeout;
+  try {
+    return await new Promise((resolve) => {
+      nativeReply = { nonce, url, resolve };
+      timeout = setTimeout(() => resolve(null), 5000);
+      void chrome.tabs.create({ url, active: false }).catch(() => resolve(null));
+    });
+  } finally {
+    clearTimeout(timeout);
+    nativeReply = undefined;
+  }
+}
+
+let pairingLocal;
+function ensureNoSharing() {
+  if (pickup || links.size || pendingRevocations.size)
+    throw new Error("Stop sharing before switching threads.");
+}
+
+function pairLocally() {
+  if (pairingLocal) return pairingLocal;
+  pairingLocal = (async () => {
+    await pairingReady;
+    ensureNoSharing();
+    let offer;
+    try {
+      offer = await readLocalOffer();
+    } catch {
+      throw new Error("Start local pairing in Cox first.");
+    }
+    ensureNoSharing();
+    if (!offer?.pairingCode) throw new Error("Start local pairing in Cox first.");
+    await exchangePair(offer.endpoint, offer.pairingCode);
+    await chrome.storage.local.set({ trustLocalCox: true });
+    await chrome.storage.session.remove("localPairRequestedAt");
+  })().finally(() => {
+    pairingLocal = undefined;
+  });
+  return pairingLocal;
+}
+
+// Chrome can dismiss the action popup before permissions.request resolves.
+// Only finish a recent request made by the user in this browser session.
+chrome.permissions.onAdded.addListener(({ permissions }) => {
+  if (!permissions?.includes("nativeMessaging")) return;
+  void (async () => {
+    const { localPairRequestedAt } = await chrome.storage.session.get("localPairRequestedAt");
+    const age = Date.now() - localPairRequestedAt;
+    if (!Number.isSafeInteger(localPairRequestedAt) || age < 0 || age >= 300000) return;
+    await pairLocally();
+  })().catch(() => {
+    /* The popup retries discovery on the next open. */
+  });
+});
+chrome.permissions.onRemoved.addListener(({ permissions }) => {
+  if (!permissions?.includes("nativeMessaging")) return;
+  void chrome.storage.session.remove("localPairRequestedAt");
+  void chrome.storage.local.remove("trustLocalCox");
+});
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (
+    nativeReply &&
+    sender.id === chrome.runtime.id &&
+    sender.url === nativeReply.url &&
+    sender.frameId === 0 &&
+    message.nonce === nativeReply.nonce
+  ) {
+    if (message.action === "nativeReady") respond(true);
+    if (message.action === "nativeOffer") {
+      nativeReply.resolve(message.offer);
+      respond(true);
+    }
+    return false;
+  }
   const popupUrl = chrome.runtime.getURL("popup.html");
   const senderKind = senderWindow(sender.url);
   const approvalWindow = senderKind === "approval";
@@ -1422,55 +1539,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const action = typeof message.action === "string" ? message.action : message.kind;
     if (action === "pair" || action === "localPair") {
       if (approvalWindow) throw new Error("Open the extension popup to pair.");
-      let offer = message;
-      if (action === "localPair") {
-        if (pickup || links.size || pendingRevocations.size)
-          throw new Error("Stop sharing before switching threads.");
-        try {
-          offer = await chrome.runtime.sendNativeMessage("dev.cox.linked_browser", {
-            action: "pair",
-          });
-        } catch {
-          throw new Error("Start local pairing in Cox first.");
-        }
-        if (pickup || links.size || pendingRevocations.size)
-          throw new Error("Stop sharing before switching threads.");
-        if (!offer?.pairingCode) throw new Error("Start local pairing in Cox first.");
-      }
-      const code = action === "localPair" ? offer.pairingCode : offer.code;
-      const url = endpointUrl(offer.endpoint);
-      if (url === null || typeof code !== "string" || !/^[A-Za-z0-9_-]{32}$/.test(code))
-        throw new Error("Enter the endpoint and code displayed by Cox.");
-      const endpoint = url.href;
-      const response = await post({ endpoint }, "pair", { code });
-      if (
-        typeof response.token !== "string" ||
-        response.token.length < 16 ||
-        response.token.length > 512 ||
-        !/^[A-Za-z0-9_-]+$/.test(response.token)
-      )
-        throw new Error("Cox sent an unreadable response.");
-      const existing = pairings.find((pair) => pair.endpoint === endpoint) ?? null;
-      const label =
-        typeof response.label === "string" &&
-        response.label.trim() &&
-        response.label !== response.token
-          ? textOf(response.label, 80)
-          : existing?.label || endpointLabel(endpoint);
-      let pair;
-      if (existing) {
-        const oldLink = links.get(existing.tokenId);
-        if (oldLink) await stop(oldLink, false);
-        pendingRevocations.delete(existing.tokenId);
-        pair = { ...existing, token: response.token, label };
-        pairings = pairings.map((entry) => (entry.tokenId === existing.tokenId ? pair : entry));
-      } else {
-        pair = { tokenId: crypto.randomUUID(), endpoint, token: response.token, label };
-        pairings = [...pairings, pair];
-      }
-      selectedPair = pair.tokenId;
-      pairFailures.delete(pair.tokenId);
-      await savePairings();
+      if (action === "localPair") await pairLocally();
+      else await exchangePair(message.endpoint, message.code);
     } else if (action === "share") {
       if (approvalWindow) throw new Error("Open the extension popup to share.");
       await share(Boolean(message.sameOrigin));
@@ -1519,6 +1589,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       pairFailures.clear();
       await savePairings();
       await clearOriginPermissions();
+      await chrome.storage.session.remove("localPairRequestedAt");
       await chrome.storage.local.remove("trustLocalCox");
       await chrome.permissions.remove({ permissions: ["nativeMessaging"] }).catch(() => {});
     } else if (action === "selectPair") {
