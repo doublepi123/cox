@@ -1473,6 +1473,7 @@ export class ComputerExecutor {
           activeForm = true;
           const action = request.action;
           const result = await fillComputerForm(action, {
+            wait: (ms) => this.waitMs(request.threadId, ms),
             guard: () => {
               checkLive();
               if (!this.options.state().ready)

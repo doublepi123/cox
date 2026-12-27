@@ -35,6 +35,7 @@ function fixture(formFields: ReadonlyArray<{ title: string; value: string }> = f
     throw new Error("Unexpected call");
   });
   const options: Parameters<typeof fillComputerForm>[1] = {
+    wait: vi.fn(async () => {}),
     guard: () => {
       if (state.active) throw { code: "user-intervened", message: "User active" };
     },
@@ -149,6 +150,39 @@ describe("computer fill form", () => {
     });
     expect(elevenFixture.rpc).not.toHaveBeenCalled();
   });
+
+  it.each(["success", "takeover", "window", "focus", "field", "conflict", "blank"])(
+    "only rereads an initially blank field once without replaying writes (%s)",
+    async (mode) => {
+      const { rpc, options, state } = fixture();
+      let reads = 0;
+      options.rpc = async (method, params) => {
+        const node = await rpc(method, params);
+        if (method !== "ax.node") return node;
+        reads++;
+        if (reads === 1 || mode === "blank")
+          return { ...node, value: mode === "conflict" ? "changed" : null };
+        return mode === "field" ? { ...node, ref: "replaced" } : node;
+      };
+      options.wait = vi.fn(async () => {
+        if (mode === "takeover") state.active = true;
+        if (mode === "window") state.windows = [{ ...window, pid: 42 }];
+        if (mode === "focus") state.windows = [{ ...window, focused: true }];
+      });
+      const result = await fillComputerForm(action, options);
+      expect(options.wait).toHaveBeenCalledTimes(mode === "conflict" ? 0 : 1);
+      const writes = rpc.mock.calls.filter(([method]) => method === "ax.setValue");
+      expect(writes.map(([, params]) => (params as { ref: string }).ref)).toEqual(
+        mode === "success" ? ["e1", "e2"] : ["e1"],
+      );
+      if (mode === "success") {
+        expect(result).toMatchObject({ status: "completed", completed: 2 });
+      } else {
+        expect(result).toMatchObject({ status: "blocked", completed: 0, mayHaveChanged: true });
+        expect(rpc.mock.calls.some(([method]) => method === "capture")).toBe(false);
+      }
+    },
+  );
 
   it("marks an unconfirmed write and does not apply the next one or capture", async () => {
     const { rpc, options } = fixture();

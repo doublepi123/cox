@@ -95,6 +95,7 @@ export async function fillComputerForm(
   action: FormAction,
   options: {
     guard(): void;
+    wait(ms: number): Promise<void>;
     rpc(method: string, params: unknown): Promise<unknown>;
     failure(error: unknown): Failure;
     progress(completed: number, total: number): void;
@@ -107,7 +108,7 @@ export async function fillComputerForm(
     options.guard();
     return options.rpc(method, params);
   };
-  const verifyWindow = async () => {
+  const verifyWindow = async (requireSameFocus = false) => {
     const current = readWindow(await step("windows", {}), action.windowId);
     const previous = window;
     window = current;
@@ -115,7 +116,8 @@ export async function fillComputerForm(
     if (
       previous &&
       current &&
-      (previous.pid !== current.pid ||
+      ((requireSameFocus && previous.focused !== current.focused) ||
+        previous.pid !== current.pid ||
         previous.app !== current.app ||
         normalizeComputerTitle(previous.title) !== normalizeComputerTitle(current.title) ||
         previous.processStart !== current.processStart)
@@ -169,7 +171,24 @@ export async function fillComputerForm(
       if (current.value !== field.value) {
         mayHaveChanged = true;
         await step("ax.setValue", { ref: current.ref, value: field.value });
-        const verified = readField(await step("ax.node", { ref: current.ref }), field);
+        const readBack = async () => {
+          const node = readField(await step("ax.node", { ref: current.ref }), field);
+          if (
+            node.ref !== current.ref ||
+            node.role !== current.role ||
+            node.nativeRole !== current.nativeRole
+          )
+            stop("stale-ref", "The form field changed during verification.");
+          return node;
+        };
+        let verified = await readBack();
+        // Chrome can expose the original blank value briefly after a successful AX write.
+        if (current.value === "" && field.value !== "" && verified.value === "") {
+          options.guard();
+          await options.wait(200);
+          await verifyWindow(true);
+          verified = await readBack();
+        }
         if (verified.value !== field.value)
           stop(
             "ax-action-failed",
