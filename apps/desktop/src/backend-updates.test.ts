@@ -31,7 +31,10 @@ const phaseProgress = (phase: DesktopUpdateProgress["phase"]): DesktopUpdateProg
   remainingSeconds: null,
 });
 
-async function fixture(bundledVersion: string | null = "0.1.1") {
+async function fixture(
+  bundledVersion: string | null = "0.1.1",
+  listVersions?: ConstructorParameters<typeof BackendUpdates>[0]["listVersions"],
+) {
   const home = await mkdtemp(join(tmpdir(), "cox-updates-"));
   cleanups.push(() => rm(home, { recursive: true, force: true }));
   const bundle = join(home, "bundle");
@@ -63,6 +66,7 @@ async function fixture(bundledVersion: string | null = "0.1.1") {
   const validate = vi.fn(async () => {});
   const onState = vi.fn<(state: DesktopBackendUpdateState) => void>();
   const options = {
+    listVersions,
     home,
     desktopVersion: "0.2.0",
     bundledVersion,
@@ -529,6 +533,31 @@ describe("managed desktop Cox backend", () => {
     expect(next.getState().currentVersion).toBe("0.1.2");
   });
 
+  it("keeps an update staged while the preceding cleanup is listing versions", async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const test = await fixture("0.1.1", async (path) => {
+      entered.resolve();
+      await release.promise;
+      return readdir(path, { withFileTypes: true });
+    });
+    try {
+      await test.manager.launch(test.start, test.stop);
+      await entered.promise;
+      await test.manager.check();
+      expect((await test.manager.stage()).status).toBe("ready");
+    } finally {
+      release.resolve();
+      await test.manager.close();
+    }
+    const pending = (await test.disk()).pending;
+    expect(pending?.version).toBe("0.1.2");
+    expect(await readdir(join(test.home, "backend-updates", "versions"))).toContain(pending?.id);
+    const next = test.make();
+    await next.launch(test.start, test.stop);
+    expect((await test.disk()).active?.version).toBe("0.1.2");
+  });
+
   it("finishes removing stale backups before close resolves", async () => {
     const test = await fixture();
     await mkdir(test.data);
@@ -619,17 +648,18 @@ describe("managed desktop Cox backend", () => {
     await test.manager.check();
     await test.manager.stage();
     const crashed = test.make();
+    const migrate = vi.fn(async () => {
+      expect((await test.disk()).transition).not.toBeNull();
+      await writeFile(join(test.data, "database"), "migration-in-progress");
+      throw new Error("crash");
+    });
     await expect(
-      crashed.launch(
-        async () => {
-          await writeFile(join(test.data, "database"), "migration-in-progress");
-          throw new Error("crash");
-        },
-        async () => {
-          throw new Error("stop failed");
-        },
-      ),
+      crashed.launch(migrate, async () => {
+        throw new Error("stop failed");
+      }),
     ).rejects.toThrow("stop failed");
+    expect(migrate).toHaveBeenCalledOnce();
+    expect(await readFile(join(test.data, "database"), "utf8")).toBe("migration-in-progress");
     expect((await test.disk()).transition).not.toBeNull();
     const recovered = test.make();
     await recovered.launch(async (directory) => {

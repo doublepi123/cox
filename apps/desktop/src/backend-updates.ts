@@ -127,7 +127,12 @@ function progress(phase: DesktopUpdateProgress["phase"]): DesktopUpdateProgress 
   };
 }
 
+function listVersions(path: string) {
+  return readdir(path, { withFileTypes: true });
+}
+
 interface BackendUpdatesOptions {
+  readonly listVersions?: typeof listVersions | undefined;
   readonly development?: boolean;
   readonly home: string;
   readonly desktopVersion: string;
@@ -598,12 +603,18 @@ export class BackendUpdates {
   }
 
   private async cleanup() {
-    const retained = new Set([this.disk.active?.id, this.disk.previous?.id, this.disk.pending?.id]);
-    for (const entry of await readdir(join(this.directory, "versions"), { withFileTypes: true })) {
+    const list = this.options.listVersions ?? listVersions;
+    for (const entry of await list(join(this.directory, "versions"))) {
       if (this.operation) return;
+      // A download can finish while readdir or the previous removal is in flight.
+      const { active, previous, pending, transition } = this.disk;
       if (
         entry.isDirectory() &&
-        !retained.has(entry.name) &&
+        entry.name !== active?.id &&
+        entry.name !== previous?.id &&
+        entry.name !== pending?.id &&
+        entry.name !== transition?.from?.id &&
+        entry.name !== transition?.to.id &&
         /^[0-9]+[.][0-9]+[.][0-9]+-[0-9a-f-]{36}$/.test(entry.name)
       )
         await rm(join(this.directory, "versions", entry.name), { recursive: true });
