@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.126 — 2026-12-27
+
+- Open Channels in Usage to compare upstream attempts, tokens, costs, success rates and first output times. Cost and Tokens now link to the monitor instead of repeating the channel table.
+- Compare the five highest-volume channels by tokens and the remaining channels together, or choose up to five channels yourself. Inspect hourly or daily values and collapse the chart on small screens.
+- Filter by source, service, model or success below 95%. Group by channel or model and expand a group to inspect individual routes without losing the filtered totals.
+
 ## 0.2.125 — 2026-12-27
 
 - Compare model channels by usage, cost, success rate and latency. Filter by source, search across models and channels, and page through large results without changing the filtered totals.
