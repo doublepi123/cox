@@ -772,7 +772,7 @@ function WorkflowProjectPanelContent({
                         </p>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 max-sm:[&_button]:px-1.5">
                       <Button
                         size="sm"
                         variant="outline"
