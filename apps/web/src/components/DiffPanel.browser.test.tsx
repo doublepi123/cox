@@ -915,6 +915,21 @@ it("loads deferred patches visible near the viewport and clears the footer", asy
   await using _viewport = await viewportScope(1280, 800);
   const paths = Array.from({ length: 9 }, (_, index) => `file-${index + 1}.txt`);
   using context = setupFiles(paths, "near-viewport-thread");
+  // The browser may deliver the first intersection before render() resolves.
+  // Snapshot the initial batch before the real callback can request more.
+  let initialBatch: string[] | undefined;
+  using _observer = stubGlobal(
+    "IntersectionObserver",
+    class extends IntersectionObserver {
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        super((entries, observer) => {
+          if (options?.rootMargin === "600px" && entries.some((entry) => entry.isIntersecting))
+            initialBatch ??= [...state.requestedPaths];
+          callback(entries, observer);
+        }, options);
+      }
+    },
+  );
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
@@ -922,7 +937,7 @@ it("loads deferred patches visible near the viewport and clears the footer", asy
       </div>
     </RegistryContext.Provider>,
   );
-  expect([...state.requestedPaths]).toEqual(paths.slice(0, 4));
+  await vi.waitFor(() => expect(initialBatch).toEqual(paths.slice(0, 4)));
   await vi.waitFor(() => expect([...state.requestedPaths].toSorted()).toEqual(paths.toSorted()));
   for (const path of paths) await context.load(path, 80);
   await expect
