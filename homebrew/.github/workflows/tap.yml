@@ -64,19 +64,11 @@ jobs:
       - name: Stage the candidate without trusting the tap
         id: marker
         run: |
-          export XDG_CONFIG_HOME="$RUNNER_TEMP/cox-clean"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
           brew --version
-          brew tap doublepi123/tap
-          target=$(brew --repository doublepi123/tap)
-          cp Formula/cox.rb "$target/Formula/cox.rb"
-          cp Casks/cox-desktop.rb "$target/Casks/cox-desktop.rb"
-          if brew command trust >/dev/null 2>&1; then
-            if brew info --formula doublepi123/tap/cox >"$RUNNER_TEMP/info.log" 2>&1; then
-              echo "Expected an untrusted first load to fail" >&2
-              exit 1
-            fi
-            grep -i 'untrusted tap' "$RUNNER_TEMP/info.log"
-          fi
+          target="$(brew --repository)/Library/Taps/doublepi123/homebrew-tap"
+          mkdir -p "$(dirname "$target")"
+          ln -s "$GITHUB_WORKSPACE" "$target"
           mkdir -p "$HOME/.cox"
           touch "$HOME/.cox/homebrew-test"
       - name: Check client signature and Gatekeeper
@@ -87,11 +79,11 @@ jobs:
             macos-15-intel) test "$(uname -m)" = x86_64 ;;
             *) exit 1 ;;
           esac
-          export XDG_CONFIG_HOME="$RUNNER_TEMP/cox-cask"
-          if brew command trust >/dev/null 2>&1; then
-            brew trust --cask doublepi123/tap/cox-desktop
-          fi
+          export XDG_CONFIG_HOME="$(mktemp -d)"
           brew install --cask doublepi123/tap/cox-desktop
+          if brew command trust >/dev/null 2>&1; then
+            brew trust --json=v1 | jq -e '. == {taps: [], formulae: [], casks: ["doublepi123/tap/cox-desktop"], commands: []}'
+          fi
           codesign --verify --deep --strict /Applications/Cox.app
           spctl --assess --type execute --verbose /Applications/Cox.app
           brew uninstall --cask doublepi123/tap/cox-desktop
@@ -100,11 +92,11 @@ jobs:
       - name: Install and test CLI
         if: ${{ !cancelled() && steps.marker.outcome == 'success' }}
         run: |
-          export XDG_CONFIG_HOME="$RUNNER_TEMP/cox-formula"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          brew install doublepi123/tap/cox
           if brew command trust >/dev/null 2>&1; then
-            brew trust --formula doublepi123/tap/cox
+            brew trust --json=v1 | jq -e '. == {taps: [], formulae: ["doublepi123/tap/cox"], casks: [], commands: []}'
           fi
-          brew install --formula doublepi123/tap/cox
           brew test doublepi123/tap/cox
           brew uninstall --formula doublepi123/tap/cox
           test -f "$HOME/.cox/homebrew-test"

@@ -1704,14 +1704,12 @@
             <div class="desktop-brew">
               <p class="desktop-platforms" data-i18n="desktop.brew">macOS · Homebrew（仅客户端）</p>
               <div class="command">
-                <code class="brew-steps"
-                  >brew tap doublepi123/tap<br />brew trust --cask doublepi123/tap/cox-desktop<br />brew
-                  install --cask doublepi123/tap/cox-desktop</code
-                >
+                <span class="command-prompt" aria-hidden="true">$</span>
+                <code>brew install --cask doublepi123/tap/cox-desktop</code>
                 <button
                   class="copy-button"
                   type="button"
-                  data-copy="brew tap doublepi123/tap&#10;brew trust --cask doublepi123/tap/cox-desktop&#10;brew install --cask doublepi123/tap/cox-desktop"
+                  data-copy="brew install --cask doublepi123/tap/cox-desktop"
                   aria-label="复制 Homebrew 桌面版安装命令"
                   data-i18n-aria="copy.brewDesktop"
                 >
@@ -1719,9 +1717,16 @@
                   <svg class="icon icon-check" aria-hidden="true"><use href="#i-check" /></svg>
                 </button>
               </div>
-              <p class="desktop-note" data-i18n="brew.firstUse">
-                Homebrew 7+ 首次安装只需信任所选包。旧版若不支持 brew trust，请跳过这条命令。
-              </p>
+              <details class="brew-help">
+                <summary data-i18n="brew.help">遇到 untrusted tap？</summary>
+                <p data-i18n="brew.trust">
+                  Homebrew 从 6.0
+                  起默认要求信任。用完整包名安装会自动信任该包。仅在使用短名、安装前运行 brew info
+                  或加载被拒时，才需要以下命令。旧版若没有 brew trust，直接使用上方安装命令。
+                </p>
+                <code>brew tap doublepi123/tap</code>
+                <code>brew trust --cask doublepi123/tap/cox-desktop</code>
+              </details>
             </div>
             <div class="cocode-card">
               <span class="cocode-icon"
@@ -1931,14 +1936,14 @@
               <div class="terminal-body">
                 <p class="t-comment" data-i18n="start.brew"># Homebrew 安装（macOS / Linux）</p>
                 <div class="t-command">
-                  <code class="brew-steps"
-                    >brew tap doublepi123/tap<br />brew trust --formula doublepi123/tap/cox<br />brew
-                    install doublepi123/tap/cox</code
+                  <code
+                    ><span class="t-prompt" aria-hidden="true">$ </span>brew install
+                    doublepi123/tap/cox</code
                   >
                   <button
                     class="copy-button"
                     type="button"
-                    data-copy="brew tap doublepi123/tap&#10;brew trust --formula doublepi123/tap/cox&#10;brew install doublepi123/tap/cox"
+                    data-copy="brew install doublepi123/tap/cox"
                     aria-label="复制 Homebrew 命令行版安装命令"
                     data-i18n-aria="copy.brewCli"
                   >
@@ -1946,9 +1951,16 @@
                     <svg class="icon icon-check" aria-hidden="true"><use href="#i-check" /></svg>
                   </button>
                 </div>
-                <p class="disclaimer" data-i18n="brew.firstUse">
-                  Homebrew 7+ 首次安装只需信任所选包。旧版若不支持 brew trust，请跳过这条命令。
-                </p>
+                <details class="brew-help">
+                  <summary data-i18n="brew.help">遇到 untrusted tap？</summary>
+                  <p data-i18n="brew.trust">
+                    Homebrew 从 6.0
+                    起默认要求信任。用完整包名安装会自动信任该包。仅在使用短名、安装前运行 brew info
+                    或加载被拒时，才需要以下命令。旧版若没有 brew trust，直接使用上方安装命令。
+                  </p>
+                  <code>brew tap doublepi123/tap</code>
+                  <code>brew trust --formula doublepi123/tap/cox</code>
+                </details>
                 <p class="t-comment" data-i18n="start.comment"># npx 直接运行（Node.js 26.15.1）</p>
                 <div class="t-command">
                   <code

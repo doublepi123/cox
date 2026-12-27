@@ -2899,13 +2899,23 @@ h3 {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
 }
-.brew-steps {
-  padding-block: var(--space-2);
-  line-height: 1.7;
-  user-select: text;
-}
-.terminal-body .disclaimer {
+.brew-help {
+  min-width: 0;
+  color: var(--text-secondary);
   font-family: var(--font-sans);
+  font-size: var(--type-caption);
+  line-height: 1.6;
+}
+.brew-help summary {
+  padding-block: var(--space-3);
+  color: var(--accent);
+  cursor: pointer;
+}
+.brew-help code {
+  display: block;
+  margin-top: var(--space-2);
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 .desktop-note {
   max-width: var(--measure-body);

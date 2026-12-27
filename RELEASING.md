@@ -30,11 +30,10 @@ check the `darwin-x64` archive against the upstream `SHASUMS256.txt`. Verify
 the tap on Linux, Apple Silicon and Intel. Both Macs must pass Gatekeeper
 without a bypass. Use disposable data for first launch and upgrade checks.
 
-Exercise first use with an empty `XDG_CONFIG_HOME`. `brew tap doublepi123/tap`
-alone must not grant trust. With `brew trust` available, check that the
-untrusted formula is rejected, then use separate clean configurations for
-`brew trust --formula doublepi123/tap/cox` and
-`brew trust --cask doublepi123/tap/cox-desktop`. Do not trust the entire tap.
+Exercise each fully qualified install as the first brew command in a separate
+empty `XDG_CONFIG_HOME`. Do not preload with `brew info` or `brew trust`.
+When trust is supported, inspect `brew trust --json=v1` after installation:
+only the selected formula or cask should be trusted, never the whole tap.
 The CI runner uses its preinstalled brew because the setup action implicitly
 trusts the tap under test. Keep the cask's default URL verification and both
 architecture checksums when refreshing versions.

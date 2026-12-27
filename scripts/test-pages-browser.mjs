@@ -189,19 +189,34 @@ test("website works under a project subpath on desktop and phones without contac
     const installs = [
       [
         "复制 Homebrew 桌面版安装命令",
-        "brew tap doublepi123/tap\nbrew trust --cask doublepi123/tap/cox-desktop\nbrew install --cask doublepi123/tap/cox-desktop",
+        "brew install --cask doublepi123/tap/cox-desktop",
+        "#desktop",
+        "brew trust --cask doublepi123/tap/cox-desktop",
       ],
       [
         "复制 Homebrew 命令行版安装命令",
-        "brew tap doublepi123/tap\nbrew trust --formula doublepi123/tap/cox\nbrew install doublepi123/tap/cox",
+        "brew install doublepi123/tap/cox",
+        "#start",
+        "brew trust --formula doublepi123/tap/cox",
       ],
     ];
-    for (const [name, command] of installs) {
+    for (const [name, command, section, fallback] of installs) {
       const copy = page.getByRole("button", { name, exact: true });
       assert.equal(
-        await copy.evaluate((button) => button.previousElementSibling.innerText),
+        await copy.evaluate((button) =>
+          button.previousElementSibling.innerText.replace(/^\$ /, ""),
+        ),
         command,
       );
+      const help = page.locator(`${section} .brew-help`);
+      assert.equal(await help.locator("p").isVisible(), false);
+      await help.locator("summary").press("Enter");
+      assert.equal(await help.locator("p").isVisible(), true);
+      assert.deepEqual(await help.locator("code").allTextContents(), [
+        "brew tap doublepi123/tap",
+        fallback,
+      ]);
+      await help.locator("summary").press("Enter");
       await copy.press("Enter");
       assert.equal(await page.evaluate(() => window.copiedCommand), command);
       assert.match(await copy.getAttribute("class"), /is-copied/);
@@ -477,7 +492,11 @@ test("website works under a project subpath on desktop and phones without contac
       if (response.status() >= 400) reducedErrors.push(`${response.status()} ${response.url()}`);
     });
     await reducedPage.goto(`${origin}/cox/`);
-    for (const [name, command] of installs) {
+    for (const [name, command, section] of installs) {
+      await reducedPage.locator(`${section} .brew-help summary`).click();
+      assert.ok(
+        await reducedPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      );
       const button = reducedPage.getByRole("button", { name, exact: true });
       const box = await button.boundingBox();
       assert.ok(box && box.width >= 44 && box.height >= 44 && box.x + box.width <= 390);

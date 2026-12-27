@@ -2,17 +2,13 @@
 
 [中文](#中文) · [Cox](https://doublepi.dev/) · [Releases](https://github.com/doublepi123/cox/releases)
 
-On first install with Homebrew 7+, add the tap and trust **only the package
-you want** before `brew info` or `brew install`. Adding a tap alone does not
-grant trust. On older versions that support `brew trust`, use the same steps.
-If `brew command trust` reports an unknown command, omit only the trust line.
-See [Homebrew's tap trust guide](https://docs.brew.sh/Tap-Trust).
+Use the full name below. Homebrew requires [tap trust](https://docs.brew.sh/Tap-Trust)
+by default since 6.0. A fully qualified install trusts only the named package.
+No separate `brew tap` or `brew trust` is needed for a normal install.
 
 ## Desktop (macOS)
 
 ```sh
-brew tap doublepi123/tap
-brew trust --cask doublepi123/tap/cox-desktop
 brew install --cask doublepi123/tap/cox-desktop
 ```
 
@@ -36,8 +32,6 @@ If `command -v cox` already finds a global npm install, stop that server and run
 Do not force-link over an existing executable.
 
 ```sh
-brew tap doublepi123/tap
-brew trust --formula doublepi123/tap/cox
 brew install doublepi123/tap/cox
 cox --version
 cox
@@ -48,6 +42,17 @@ copy of the official Node runtime because Homebrew no longer ships Intel Mac
 Node bottles. Other platforms use Homebrew's Node. Stop the running CLI, then run
 `brew update` and `brew upgrade doublepi123/tap/cox`. Restart `cox` afterwards.
 This does not change the desktop client's separate backend.
+
+## If Homebrew refuses to load a package
+
+For `brew info` before installation, short names, or an “untrusted tap”
+error, run `brew tap doublepi123/tap` and choose **only one** command:
+
+- Desktop: `brew trust --cask doublepi123/tap/cox-desktop`
+- CLI: `brew trust --formula doublepi123/tap/cox`
+
+Retry the original command. On older versions without `brew trust`, use the
+fully qualified install directly. Do not disable trust or trust the whole tap.
 
 ## Uninstall
 
@@ -61,23 +66,26 @@ brew uninstall --formula doublepi123/tap/cox
 
 ## 中文
 
-Homebrew 7+ 首次使用时，添加仓库并只信任要安装的包，再运行 `brew info` 或 `brew install`。仅添加仓库不等于信任。支持 `brew trust` 的旧版也按此操作；如果 `brew command trust` 提示命令不存在，只跳过 `brew trust` 那一行。
+Homebrew 从 6.0 起默认要求信任。直接用下方完整包名安装时，只会信任指定的包，无需事先执行 `brew tap` 或 `brew trust`。
 
 Mac 桌面版：
 
 ```sh
-brew tap doublepi123/tap
-brew trust --cask doublepi123/tap/cox-desktop
 brew install --cask doublepi123/tap/cox-desktop
 ```
 
 命令行版（macOS 或 Linux）：
 
 ```sh
-brew tap doublepi123/tap
-brew trust --formula doublepi123/tap/cox
 brew install doublepi123/tap/cox
 ```
+
+如果安装前要运行 `brew info`、使用短名或遇到 `untrusted tap`，先执行 `brew tap doublepi123/tap`，再按需选择一条命令并重试：
+
+- 桌面版：`brew trust --cask doublepi123/tap/cox-desktop`
+- 命令行版：`brew trust --formula doublepi123/tap/cox`
+
+旧版没有 `brew trust` 时直接用完整包名安装。无需关闭信任检查或信任整个仓库。
 
 - **Mac 桌面版**：如已手动安装，请先退出并移走旧的 `Cox.app`。打开「应用程序」中的 Cox，第一次使用本地模式需要联网下载后端。只连接远程服务器则无需下载。无需另装 CLI。
 - **命令行版**：安装后运行 `cox`。如果已有 npm 全局安装，先停止服务，用原来的 npm 执行 `npm uninstall --global @doublepi123/cox`，不要强制覆盖。
