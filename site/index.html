@@ -1704,12 +1704,14 @@
             <div class="desktop-brew">
               <p class="desktop-platforms" data-i18n="desktop.brew">macOS · Homebrew（仅客户端）</p>
               <div class="command">
-                <span class="command-prompt" aria-hidden="true">$</span>
-                <code>brew install --cask doublepi123/tap/cox-desktop</code>
+                <code class="brew-steps"
+                  >brew tap doublepi123/tap<br />brew trust --cask doublepi123/tap/cox-desktop<br />brew
+                  install --cask doublepi123/tap/cox-desktop</code
+                >
                 <button
                   class="copy-button"
                   type="button"
-                  data-copy="brew install --cask doublepi123/tap/cox-desktop"
+                  data-copy="brew tap doublepi123/tap&#10;brew trust --cask doublepi123/tap/cox-desktop&#10;brew install --cask doublepi123/tap/cox-desktop"
                   aria-label="复制 Homebrew 桌面版安装命令"
                   data-i18n-aria="copy.brewDesktop"
                 >
@@ -1717,6 +1719,9 @@
                   <svg class="icon icon-check" aria-hidden="true"><use href="#i-check" /></svg>
                 </button>
               </div>
+              <p class="desktop-note" data-i18n="brew.firstUse">
+                Homebrew 7+ 首次安装只需信任所选包。旧版若不支持 brew trust，请跳过这条命令。
+              </p>
             </div>
             <div class="cocode-card">
               <span class="cocode-icon"
@@ -1926,14 +1931,14 @@
               <div class="terminal-body">
                 <p class="t-comment" data-i18n="start.brew"># Homebrew 安装（macOS / Linux）</p>
                 <div class="t-command">
-                  <code
-                    ><span class="t-prompt" aria-hidden="true">$ </span>brew install
-                    doublepi123/tap/cox</code
+                  <code class="brew-steps"
+                    >brew tap doublepi123/tap<br />brew trust --formula doublepi123/tap/cox<br />brew
+                    install doublepi123/tap/cox</code
                   >
                   <button
                     class="copy-button"
                     type="button"
-                    data-copy="brew install doublepi123/tap/cox"
+                    data-copy="brew tap doublepi123/tap&#10;brew trust --formula doublepi123/tap/cox&#10;brew install doublepi123/tap/cox"
                     aria-label="复制 Homebrew 命令行版安装命令"
                     data-i18n-aria="copy.brewCli"
                   >
@@ -1941,6 +1946,9 @@
                     <svg class="icon icon-check" aria-hidden="true"><use href="#i-check" /></svg>
                   </button>
                 </div>
+                <p class="disclaimer" data-i18n="brew.firstUse">
+                  Homebrew 7+ 首次安装只需信任所选包。旧版若不支持 brew trust，请跳过这条命令。
+                </p>
                 <p class="t-comment" data-i18n="start.comment"># npx 直接运行（Node.js 26.15.1）</p>
                 <div class="t-command">
                   <code

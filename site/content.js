@@ -36,6 +36,8 @@ export const messages = {
     "copy.install": "复制安装命令",
     "copy.brewDesktop": "复制 Homebrew 桌面版安装命令",
     "copy.brewCli": "复制 Homebrew 命令行版安装命令",
+    "brew.firstUse":
+      "Homebrew 7+ 首次安装只需信任所选包。旧版若不支持 brew trust，请跳过这条命令。",
     "copy.success": "命令已复制",
     "copy.failure": "复制不可用，请选中并手动复制命令。",
     "demo.switch": "切换示例智能体",
@@ -356,6 +358,8 @@ export const messages = {
     "copy.install": "Copy the install command",
     "copy.brewDesktop": "Copy the Homebrew desktop install command",
     "copy.brewCli": "Copy the Homebrew CLI install command",
+    "brew.firstUse":
+      "On Homebrew 7+, trust only the selected package on first install. Skip the brew trust command if your older version lacks it.",
     "copy.success": "Command copied",
     "copy.failure": "Clipboard unavailable. Select and copy the command manually.",
     "demo.switch": "Try another agent",

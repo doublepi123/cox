@@ -186,11 +186,22 @@ test("website works under a project subpath on desktop and phones without contac
       /Cox-Desktop-client-only-mac-arm64\.dmg$/,
     );
     await page.locator('[data-desktop-flavor="bundled"]').click();
-    for (const [name, command] of [
-      ["复制 Homebrew 桌面版安装命令", "brew install --cask doublepi123/tap/cox-desktop"],
-      ["复制 Homebrew 命令行版安装命令", "brew install doublepi123/tap/cox"],
-    ]) {
+    const installs = [
+      [
+        "复制 Homebrew 桌面版安装命令",
+        "brew tap doublepi123/tap\nbrew trust --cask doublepi123/tap/cox-desktop\nbrew install --cask doublepi123/tap/cox-desktop",
+      ],
+      [
+        "复制 Homebrew 命令行版安装命令",
+        "brew tap doublepi123/tap\nbrew trust --formula doublepi123/tap/cox\nbrew install doublepi123/tap/cox",
+      ],
+    ];
+    for (const [name, command] of installs) {
       const copy = page.getByRole("button", { name, exact: true });
+      assert.equal(
+        await copy.evaluate((button) => button.previousElementSibling.innerText),
+        command,
+      );
       await copy.press("Enter");
       assert.equal(await page.evaluate(() => window.copiedCommand), command);
       assert.match(await copy.getAttribute("class"), /is-copied/);
@@ -466,11 +477,8 @@ test("website works under a project subpath on desktop and phones without contac
       if (response.status() >= 400) reducedErrors.push(`${response.status()} ${response.url()}`);
     });
     await reducedPage.goto(`${origin}/cox/`);
-    for (const command of [
-      "brew install --cask doublepi123/tap/cox-desktop",
-      "brew install doublepi123/tap/cox",
-    ]) {
-      const button = reducedPage.locator(`[data-copy="${command}"]`);
+    for (const [name, command] of installs) {
+      const button = reducedPage.getByRole("button", { name, exact: true });
       const box = await button.boundingBox();
       assert.ok(box && box.width >= 44 && box.height >= 44 && box.x + box.width <= 390);
       await button.click();
