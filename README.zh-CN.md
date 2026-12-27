@@ -16,6 +16,10 @@ Cox 是一个面向编码智能体的 Web 界面和桌面客户端，派生自 [
 
 产品主页是 [doublepi.dev](https://doublepi.dev/)，[CoCode 介绍页](https://doublepi.dev/cocode/)（Android，iOS 为实验版）也位于同一个 GitHub Pages 站点。中英双语网站的源码位于 [`site/`](site/README.md)，包含响应式的功能展示、示意性的工作台界面和可复制的安装命令。网站独立于本地 Cox 应用，不托管智能体，也不存放用户数据。运行 `pnpm pages:test` 和 `pnpm pages:build` 可以校验并构建网站。账号主页及可选项目 Pages 的部署方法见[网站部署指南](site/README.md#account-homepage)（英文）。
 
+## Homebrew（预览）
+
+[Cox Tap 安装指南](homebrew/README.md#中文)包含 macOS 桌面版和适用于 macOS、Linux 的独立命令行版。公开仓库完成验证前，请使用现有桌面安装包或下方 npm 安装方式。
+
 ## 通过 npm 快速开始
 
 公开的 npm 包是 [`@doublepi123/cox`](https://www.npmjs.com/package/@doublepi123/cox)。请使用 Node.js `26.15.1`（CI 中测试的版本）和 npm。无需检出源码，也无需 pnpm：这个包已经包含构建好的浏览器界面和本地服务端。

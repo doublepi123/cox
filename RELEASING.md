@@ -16,6 +16,36 @@ On Ubuntu hosts restricting user namespaces, `cox browser setup` can install a C
 AppArmor profile for Cox's separately named browser directory. This is an explicit host
 administration step, never an automatic release-install action; it does not replace T3's profile.
 
+## Homebrew
+
+`homebrew/` is a standalone tap tree. Publish **only its contents**, including
+`.github/workflows/tap.yml`, to `doublepi123/homebrew-tap` on `main`. Include
+the project MIT license. Never push the application tree to the tap. After
+bootstrap the tap owns its release pins: port future template changes on top
+of the current tap, not by replacing it with this snapshot.
+
+Before announcing the tap, verify a clean install from the public repository
+on Linux, Apple Silicon and Intel. Check the macOS Gatekeeper result, open
+the installed app, start a local session, then test upgrades and uninstall
+with disposable data. Only then switch the preview notices and website to
+the verified commands. Do not publish a Gatekeeper bypass.
+
+The tap checks upstream every four hours. **Verify and update Cox** also
+accepts a manual `desktop`, `cli` or `both` run. In a clean tap checkout,
+use `ruby scripts/test-update.rb`, `bash scripts/update.sh desktop` and
+`bash scripts/update.sh cli` to reproduce the candidate with Ruby, curl and jq.
+Review `git diff -- Casks Formula`. Desktop selects the highest stable
+`desktop-v*` in the latest 100 releases and requires both client-only DMGs.
+CLI follows npm `latest`, checks SHA-512 and pins SHA-256. A missing desktop
+release, changed same-version digest or downgrade fails closed. Investigate
+the upstream release rather than overwriting the checksum. If one channel
+is blocked, dispatch the other separately.
+
+Only the final job can write to the tap, after testing the same patch on
+all three runners. It needs permission to push a fast-forward to `main`;
+no token for the Cox application repository is required. If the branch
+advances while tests run, start a fresh run instead of force-pushing.
+
 ## Android consumers
 
 CoCode installs the standard `@doublepi123/cox` npm package inside its Alpine/PRoot runtime.

@@ -22,6 +22,12 @@ It is separate from the local Cox application and does not host agents or user d
 Run `pnpm pages:test` and `pnpm pages:build` to validate and build it. See the
 [website deployment guide](site/README.md#account-homepage) for account-homepage and optional project Pages deployment.
 
+## Homebrew (preview)
+
+The [Cox tap](homebrew/README.md) includes a macOS desktop cask and a separate
+CLI formula for macOS and Linux. Until the public tap is verified, use the
+desktop downloads or npm instructions below.
+
 ## Quick start (npm)
 
 ### Desktop client (macOS / Windows)
