@@ -143,7 +143,7 @@
       "repo": "can1357/oh-my-pi",
       "license": "MIT",
       "commitPrefix": "sync(omp)",
-      "lastChecked": "2026-12-23",
+      "lastChecked": "2026-12-27",
       "sources": [
         {
           "type": "npm",
@@ -183,7 +183,7 @@
           "name": "ci-tested",
           "file": ".github/workflows/ci.yml",
           "pattern": "omp-version: \\[\"[^\"]+\", \"([^\"]+)\"\\]",
-          "value": "19.8.12"
+          "value": "19.8.14"
         },
         {
           "name": "ci-bun",
@@ -192,10 +192,10 @@
           "value": "1.4.4"
         }
       ],
-      "reviewedThrough": "19.8.12",
+      "reviewedThrough": "19.8.14",
       "latestSeen": {
-        "npm @oh-my-pi/pi-coding-agent": "19.8.12",
-        "tags can1357/oh-my-pi": "v19.8.12"
+        "npm @oh-my-pi/pi-coding-agent": "19.8.14",
+        "tags can1357/oh-my-pi": "v19.8.14"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omp test",
@@ -205,11 +205,11 @@
       "open": [
         {
           "id": "omp-ask-form-notes-images",
-          "summary": "OMP RPC form responses carry named field data only (unchanged through 19.8.12). Native per-card and option notes and inline answer images cannot be returned; Cox identifies this in the form and can send server file paths in free text. Recheck the response schema and requestRpcFormDialog when upgrading."
+          "summary": "OMP RPC form responses carry named field data only (unchanged through 19.8.14). Native per-card and option notes and inline answer images cannot be returned; Cox identifies this in the form and can send server file paths in free text. Recheck the response schema and requestRpcFormDialog when upgrading."
         },
         {
           "id": "omp-authenticated-turns",
-          "summary": "GitHub Actions run 51486807416 on main 3490bc0d202 passed 12/12 native-omp jobs: OMP 18.20.2 and 19.8.12 on Linux x64, Linux arm64, macOS arm64, Windows x64 and standalone musl x64/arm64. Authenticated model turns, OAuth logins and paid provider requests remain outside the offline fixtures and were not verified in the 2026-12-23 or 2026-12-24 rounds."
+          "summary": "GitHub Actions run 51486807416 on main 3490bc0d202 passed 12/12 native-omp jobs: OMP 18.20.2 and 19.8.12 on Linux x64, Linux arm64, macOS arm64, Windows x64 and standalone musl x64/arm64. The 2026-12-27 local Linux x64 suites passed for 18.20.2 and 19.8.14; macOS, Windows, Linux arm64 and musl standalone binaries were not run in that round. Authenticated model turns, OAuth logins and paid provider requests remain outside the offline fixtures and were not verified in the 2026-12-23, 2026-12-24 or 2026-12-27 rounds."
         }
       ]
     },
@@ -478,14 +478,14 @@
       "repo": "deepseek-ai/deepseek-harness",
       "license": "MIT",
       "commitPrefix": "sync(dsh)",
-      "lastChecked": "2026-12-25",
+      "lastChecked": "2026-12-27",
       "sources": [
         {
           "type": "npm",
           "package": "@deepseek-ai/dsh",
           "basePin": "version",
           "includePrerelease": true,
-          "reviewedThrough": "0.3.0-rc.4"
+          "reviewedThrough": "0.3.0-rc.5"
         },
         {
           "type": "git-head",
@@ -499,7 +499,7 @@
           "name": "version",
           "file": "packages/provider-dsh/src/server/acpSupport.ts",
           "constant": "DSH_VERSION",
-          "value": "0.3.0-rc.4"
+          "value": "0.3.0-rc.5"
         },
         {
           "name": "package",
@@ -528,7 +528,7 @@
       ],
       "reviewedThrough": null,
       "latestSeen": {
-        "npm @deepseek-ai/dsh": "0.3.0-rc.4",
+        "npm @deepseek-ai/dsh": "0.3.0-rc.5",
         "head AndPuQing/dsh-acp-plus": "92bbd0e788f63d15e854df91063cd0648a34115d"
       },
       "checks": [
@@ -576,6 +576,70 @@
       "decision": "adopt",
       "reason": "GitHub tags 与 Go module proxy 当前最新均为 v8.1.38（v8.1.37、v8.1.38 两个稳定版本，位于 review base v8.1.36 之后，无降级）；上一轮 open item cliproxyapi-v8-1-37-ahead 记录的 tag 领先差异已消失，v8.1.37/38 编译包 diff 与 go 源一致，应跟进 v8.1.38 并在记录中关闭该 open item；保持 MIT 许可、PROTOCOL_BRIDGE_NOTICES 与 sourceUrl 归属边界。",
       "evidence": "checks/cliproxyapi/status.log: tags latest v8.1.38, 2 stable releases after v8.1.36, 1 after v8.1.37 seen on 2026-12-23；verify.log: 2 pins, upstreams OK；release-v8.1.37.txt/release-v8.1.38.txt 已读，tag SHA v8.1.36 49290bde/v8.1.37 8dbe34fb/v8.1.38 41c5a700；compiled-diff-v8136-v8138.patch 基于 tag diff；LICENSE 与上游 go.mod/go.sum 在区间内未变；scratch go test 239 PASS；pnpm test:protocol-bridge、pnpm build、src/modelServices 网关测试因只读 baseline 无 node_modules 未在此运行，已列入实现 lane 检查。"
+    },
+    {
+      "id": "dsh-runtime",
+      "source": "npm @deepseek-ai/dsh",
+      "target": "0.3.0-rc.5",
+      "decision": "adopt",
+      "reason": "npm latest 严格来自 `npm view @deepseek-ai/dsh dist-tags.latest --prefer-online` = 0.3.0-rc.5（0.3.0-rc.4 之后 1 个 prerelease，非 next/alpha）；npm target==npmLatest。已提交 packages/provider-dsh/src/server/runtime-lock.json 离线 `node scripts/dsh-runtime-lock.ts --check` 通过（runtimeLockVerified=true）。候选 0.3.0-rc.5 engines.node `^24.22.3 || >=26.13.1` 与 Cox Node 26.15.1 兼容；acp-plus 92bbd0e 的 `@deepseek-ai/dsh-*` peer `^0.3.0-rc.4` 接受 0.3.0-rc.5，隔离 scratch clean strict-peer npm ci 安装 24 个 peer 全部兼容；桥接 compare=identical（0/0，端点完整 SHA 已验证）；node/peer/provider 全部 compatible，dshEligible=true，按 §11.6 应跟进：将 DSH_VERSION 升至 0.3.0-rc.5 并在实现 lane 用未修改的生成器重生成 runtime-lock.json，同时更新 pin 测试与 docs/upstreams.json/audit 记录。",
+      "evidence": "docs/upstream-audit-2026-12-27-dsh/README.md: npm latest 0.3.0-rc.5; lock verified, 379 DSH modules, 24 peers, ACP protocol 1 and read-only permission switch, 100 provider tests and two gateway cases passed."
+    },
+    {
+      "id": "dsh-acp-plus",
+      "source": "head AndPuQing/dsh-acp-plus",
+      "target": "92bbd0e788f63d15e854df91063cd0648a34115d",
+      "decision": "unchanged",
+      "reason": "默认分支 HEAD（git ls-remote --symref 解析到 refs/heads/main）为完整 40-hex 92bbd0e788f63d15e854df91063cd0648a34115d，与 reviewedThrough/pin 完全一致；GitHub commits/<base> 与 commits/<target> 均返回 200 且 SHA 精确匹配，compare=identical（ahead_by=0, behind_by=0），无新桥接提交。桥接 package.json peerDependencies 对 @deepseek-ai/dsh-* 为 ^0.3.0-rc.4，接受 0.3.0-rc.5；固定 commit codeload tarball、sha256/sha512 integrity 与 24 个 peer 均未变。桥接自身无需升级或代码改动，仅随 dsh-runtime 升级在同一次 lock 重生成中保持锁定，决策 unchanged。",
+      "evidence": "docs/upstream-audit-2026-12-27-dsh/README.md: bridge head 92bbd0e788f63d15e854df91063cd0648a34115d identical, tarball integrity and MIT attribution unchanged."
+    },
+    {
+      "id": "dsh-desktop-control",
+      "source": "head AndPuQing/dsh-acp-plus",
+      "target": "92bbd0e788f63d15e854df91063cd0648a34115d",
+      "decision": "not-applicable",
+      "reason": "DSH 桌面电脑控制契约尚不存在且本区间无相关变更：acp-plus 92bbd0e 的 README/源码/ACP 表面没有 computer-use、screen capture、accessibility、input authorization 或 emergency stop 接口；provider-dsh acpSupport/adapter/status 无桌面控制集成；apps/desktop/src/computer/engine.ts 仍绑定 OMO/senpi 引擎（COMPUTER_ENGINE_RELEASE v5.1.81，无 dsh/deepseek 引用）。DSH 0.3.0-rc.5 相对 rc.4 仅有内部 pwsh tool、ui-tool 显示与版本/快照变更，无共享桌面或 DSH 专属桌面契约改动；无需跨 lane 分配桌面变更，也无从 adopt（且 §11.6 兼容性已验证但无桌面候选）。",
+      "evidence": "docs/upstream-audit-2026-12-27-dsh/README.md: no desktop control in ACP; rc.5 changes pwsh and background status display."
+    },
+    {
+      "id": "omp-provider-contract",
+      "source": "npm @oh-my-pi/pi-coding-agent",
+      "target": "19.8.14",
+      "decision": "unchanged",
+      "reason": "19.8.12..19.8.14 的 OMP RPC 命令/帧/RpcSessionState（src/modes/rpc、rpc-types、wire/commands）零差异，无新 CLI flag 或协议破坏；新增实验性设置 spotlight.experiment.find（boolean 默认 true，环境变量 PI_SPOTLIGHT_FIND）与 task.agentSpotlightOverrides（record 默认 {}，protocolDefault rpc/acp）不在 Cox 的 OmpSettingsSection/overlay 暴露面内，按动态能力记 not-applicable；steeringTarget 默认从 aside 回退为 steer，compaction.methodOrder 默认把 handoff 排到 snapcompact 前，但 Cox overlay 不写这两个默认且 RPC prompt 使用 streamingBehavior steer/followUp，apps/server/src/modelServices/ompConfig.ts 只管理 modelRoles/retry，不受影响；Cox provider 契约无需改动。",
+      "evidence": "docs/upstream-audit-2026-12-27-omp/README.md: RPC and provider"
+    },
+    {
+      "id": "omp-bun-runtime",
+      "source": "tags can1357/oh-my-pi",
+      "target": "v19.8.14",
+      "decision": "adopt",
+      "reason": "OMP tags 从 v19.8.12 前进到 v19.8.14（v19.8.13=93dc247fba5eb370a3cc9c4b089cb36c52d3c799，v19.8.14=b5d5c0788df0edc83b960a1765eae2158de9b53e，2 个稳定版本，349 提交）；npm 19.8.14 的 engines.bun 仍为 >=1.4.4、bin 仍为 omp，Cox 的 OMP_MINIMUM_VERSION 18.20.2 与 OMP_BUN_VERSION 1.4.4 保持；v19.8.14 仍发布 omp-linux-musl-x64、omp-linux-musl-arm64 与 SHA256SUMS.txt；需要 actionable 更新：在 provider-omp/native 测试证实 19.8.14 后将 .github/workflows/ci.yml native-omp 的 ci-tested 从 19.8.12 移到 19.8.14，并同步 docs/upstreams.json pin；不绕过 Node/Bun，不在缺少测试证据时宣称原生支持。",
+      "evidence": "docs/upstream-audit-2026-12-27-omp/README.md: Bun and native pins; Checks"
+    },
+    {
+      "id": "omp-role-chains",
+      "source": "tags can1357/oh-my-pi",
+      "target": "v19.8.14",
+      "decision": "unchanged",
+      "reason": "v19.8.12..v19.8.14 的 packages/catalog/src/compat/rules.json behavior.roleDefaults 完全一致，packages/coding-agent/src/config/model-resolver.ts 与 packages/catalog/src/identity/priority.ts 无 diff，roleDefaults/角色别名无变化；ompRoles.ts 数据指纹 65633b222d26ed5596460bf012220b7671599a0ea0a278411599df3567edaad7 仍与 upstreamRef 19.8.12 匹配，verify 输出 omp-role-chains: data fingerprint 与 upstreams OK；无需数据刷新或版本门控，也不产生 role-chains 动态能力。",
+      "evidence": "docs/upstream-audit-2026-12-27-omp/README.md: Upstream data, role defaults and aliases"
+    },
+    {
+      "id": "omp-discovery-providers",
+      "source": "tags can1357/oh-my-pi",
+      "target": "v19.8.14",
+      "decision": "unchanged",
+      "reason": "v19.8.12..v19.8.14 的 rules.json provider key 集合与每个 provider 的 envVars 完全一致，models.json providers key 集合一致，model-registry.ts 无 diff（implicit/special providers 未变）；仅 rules.json defaultModel 变化（baseten→moonshotai/Kimi-K3、novita→moonshotai/kimi-k3.1-pro、openai/openai-codex→gpt-6.1-sol），不属于 OMP_DISCOVERY_PROVIDERS 的 provider/env 映射；discoveryProviders.ts 数据指纹 aed8edd529136b80b9cc2d54e285713424030f35d3fd66142e79e3419d82196a 仍匹配 verify；未运行任何凭据/付费检查，provider/env 边界不变。",
+      "evidence": "docs/upstream-audit-2026-12-27-omp/README.md: Upstream data, discovery provider keys and environment mappings"
+    },
+    {
+      "id": "omp-desktop-control",
+      "source": "tags can1357/oh-my-pi",
+      "target": "v19.8.14",
+      "decision": "unchanged",
+      "reason": "Cox 在 overlay.ts 保持默认关闭的 overlay.computer = { enabled: false, takeover: \"refuse\" }，configuration.test.ts/overlay.test.ts 多处以该断言锁定；apps/desktop/src/computer/engine.ts 的 COMPUTER_ENGINE_RELEASE v5.1.81 / MAC_COMPUTER_ENGINE_BUILD v5.1.81-cox.3 契约与 apps/desktop/README.md 电脑控制章节在本区间无上游变更；v19.8.12..v19.8.14 的 computer 相关 diff 仅是 OMP 自身工具/原生实现修复（Wayland DMA-BUF 截图、启动时关闭、字体栈），未触及 apps/desktop 或 Cox overlay 契约；无共享 desktop 改动需跨 lane 分配，无原生支持宣称。",
+      "evidence": "docs/upstream-audit-2026-12-27-omp/README.md: Desktop control"
     }
   ]
 }
