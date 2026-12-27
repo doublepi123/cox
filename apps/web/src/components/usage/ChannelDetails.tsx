@@ -3,7 +3,7 @@ import { formatCount, formatPercent } from "@t3tools/shared/usageFormat";
 import { useState } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useFormattingLocale, useTranslation } from "../../i18n";
-import { firstOutput, meanLatency } from "./usageChannels";
+import { firstOutput, meanLatency } from "./usageChannelMetrics";
 
 export function ChannelDetails({ channel: c }: { readonly channel: UsageModelChannel }) {
   const { t } = useTranslation();

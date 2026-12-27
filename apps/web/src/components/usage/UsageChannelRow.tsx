@@ -3,7 +3,7 @@ import { ChevronDownIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useFormattingLocale, useTranslation } from "../../i18n";
 import { cn } from "../../lib/utils";
-import { channelName, firstOutput, meanLatency, type ChannelRow } from "./usageChannels";
+import { channelName, firstOutput, meanLatency, type ChannelRow } from "./usageChannelMetrics";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { ChannelDetails } from "./ChannelDetails";
 

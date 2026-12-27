@@ -12,7 +12,7 @@ import {
   type ChannelRow,
   type ChannelSort,
   type ChannelColumn,
-} from "./usageChannels";
+} from "./usageChannelMetrics";
 import { UsageChannelRow } from "./UsageChannelRow";
 
 const pageSize = 12;

@@ -2,7 +2,7 @@ import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { UsageChannels } from "./UsageChannels";
-import type { ChannelRow } from "./usageChannels";
+import type { ChannelRow } from "./usageChannelMetrics";
 import "../../index.css";
 
 function channel(index: number): ChannelRow {
