@@ -66,7 +66,7 @@ index 6998e23..3400234 100644
  }
 
 diff --git a/crates/senpi-desktop-backend-macos/src/ax/point_owner.rs b/crates/senpi-desktop-backend-macos/src/ax/point_owner.rs
-index 6973cdf..4c28681 100644
+index 6973cdf..5d29dac 100644
 --- a/crates/senpi-desktop-backend-macos/src/ax/point_owner.rs
 +++ b/crates/senpi-desktop-backend-macos/src/ax/point_owner.rs
 @@ -56,7 +56,7 @@ pub(crate) fn event_points(event: &PointerEvent) -> Vec<(f64, f64)> {
@@ -118,6 +118,16 @@ index 6973cdf..4c28681 100644
              if found != Coverage::Target {
                  return Ok(Some(((x, y), found)));
              }
+@@ -98,6 +112,9 @@ pub(crate) fn ensure_points_owned(
+     let Some(mut problem) = first_problem()? else {
+         return Ok(());
+     };
++    if matches!(event, PointerEvent::Scroll { .. }) {
++        return Err(DesktopError::input_failed("Scroll point no longer belongs to the target window"));
++    }
+     if let Ok(root) = tree::window_root(window) {
+         let _ = actions::perform(&root, "AXRaise");
+     }
 diff --git a/crates/senpi-desktop-backend-macos/src/ax/tests.rs b/crates/senpi-desktop-backend-macos/src/ax/tests.rs
 index c2bcda1..563f9ba 100644
 --- a/crates/senpi-desktop-backend-macos/src/ax/tests.rs
@@ -621,3 +631,122 @@ index 7d37d19..c20fdd7 100644
  #[test]
  fn chooses_first_visible_normal_window_of_frontmost_process() {
      // Given: the window server lists overlays and another process ahead of two document windows.
+diff --git a/crates/senpi-desktop-backend-macos/src/input/global.rs b/crates/senpi-desktop-backend-macos/src/input/global.rs
+index 0a643af..7808e25 100644
+--- a/crates/senpi-desktop-backend-macos/src/input/global.rs
++++ b/crates/senpi-desktop-backend-macos/src/input/global.rs
+@@ -23,6 +23,7 @@ pub(super) fn pointer(
+     held: &mut Held,
+     event: PointerEvent,
+     overlay: &crate::overlay::Overlay,
++    verify_scroll: impl Fn() -> CoreResult<()>,
+ ) -> CoreResult<()> {
+     let start = match &event {
+         PointerEvent::Click { x, y, .. } | PointerEvent::Move { x, y }
+@@ -130,7 +131,10 @@ pub(super) fn pointer(
+             result
+         }
+         PointerEvent::Scroll { x, y, dx, dy } => {
+-            post_global_mouse(
++            let (wheel_y, wheel_x) = quartz_wheel(dx, dy)?;
++            let event = scroll_event(source, wheel_y, wheel_x)?;
++            event.set_location(point(x, y)?);
++            guarded_scroll(verify_scroll, || post_global_mouse(
+                 source,
+                 CGEventType::MouseMoved,
+                 CGMouseButton::Left,
+@@ -139,15 +143,39 @@ pub(super) fn pointer(
+                 0,
+                 0,
+                 CGEventFlags::CGEventFlagNull,
+-            )?;
+-            let (wheel_y, wheel_x) = quartz_wheel(dx, dy)?;
+-            let event = scroll_event(source, wheel_y, wheel_x)?;
+-            event.set_location(point(x, y)?);
+-            post_global(&event)
++            ), || post_global(&event))
+         }
+     }
+ }
+
++fn guarded_scroll(
++    verify: impl Fn() -> CoreResult<()>,
++    hover: impl FnOnce() -> CoreResult<()>,
++    wheel: impl FnOnce() -> CoreResult<()>,
++) -> CoreResult<()> {
++    verify()?;
++    hover()?;
++    verify()?;
++    wheel()
++}
++
++#[test]
++fn cox_sheet_scroll_stops_on_focus_change_before_hover_or_wheel() {
++    use std::cell::Cell;
++    for reject in [0, 1, 2] {
++        let sent = Cell::new(0);
++        let post = || { sent.set(sent.get() + 1); Ok(()) };
++        let result = guarded_scroll(
++            || if sent.get() == reject {
++                Err(DesktopError::user_intervened("target changed"))
++            } else { Ok(()) },
++            post, post,
++        );
++        assert_eq!(sent.get(), reject);
++        assert_eq!(result.is_ok(), reject == 2);
++    }
++}
++
+ #[expect(
+     clippy::too_many_arguments,
+     reason = "the parameters are the native CGEvent fields posted together"
+diff --git a/crates/senpi-desktop-backend-macos/src/input/mod.rs b/crates/senpi-desktop-backend-macos/src/input/mod.rs
+index 1a2ea2e..a94a9be 100644
+--- a/crates/senpi-desktop-backend-macos/src/input/mod.rs
++++ b/crates/senpi-desktop-backend-macos/src/input/mod.rs
+@@ -145,7 +145,7 @@ impl MacInput {
+     ) -> CoreResult<()> {
+         let _request = self.held.request();
+         match target {
+-            Target::Desktop | Target::Display(_) => global::pointer(&self.source, &mut self.held, event, &self.overlay),
++            Target::Desktop | Target::Display(_) => global::pointer(&self.source, &mut self.held, event, &self.overlay, senpi_desktop_core::intervention::check_press),
+             Target::Window(id) => {
+                 let window = resolve_window(capture, id)?;
+                 let (pid, wid) = window_identity(&window)?;
+@@ -176,10 +176,18 @@ impl MacInput {
+                         }
+                         delivered
+                     }),
++                    DeliveryMode::Foreground if matches!(event, PointerEvent::Scroll { .. }) => {
++                        let verify = || {
++                            crate::ax::ensure_points_owned(&window, pid, wid, &event)?;
++                            crate::focus::require_key_window(pid as u32, wid)?;
++                            senpi_desktop_core::intervention::check_press()
++                        };
++                        global::pointer(&self.source, &mut self.held, event.clone(), &self.overlay, verify)
++                    }
+                     DeliveryMode::Foreground => skylight::with_foreground(pid, || {
+                         crate::ax::prepare_foreground_input(&window)?;
+                         crate::ax::ensure_points_owned(&window, pid, wid, &event)?;
+-                        global::pointer(&self.source, &mut self.held, event, &self.overlay)
++                        global::pointer(&self.source, &mut self.held, event, &self.overlay, senpi_desktop_core::intervention::check_press)
+                     }),
+                 }
+             }
+diff --git a/crates/senpi-desktop-session/src/restore.rs b/crates/senpi-desktop-session/src/restore.rs
+index e709939..f89fdcb 100644
+--- a/crates/senpi-desktop-session/src/restore.rs
++++ b/crates/senpi-desktop-session/src/restore.rs
+@@ -80,7 +80,11 @@ impl Guard {
+         let guard = match (Self::kind(action), delivery) {
+             (GuardKind::Untouched, _) | (GuardKind::Delivery, DeliveryMode::Background) => Self::Untouched,
+             (GuardKind::Delivery | GuardKind::Keys, DeliveryMode::Foreground) => Self::Foreground {
+-                front: guarded(|| worker.backend()?.front_window()).map_err(captured)?,
++                front: if cfg!(target_os = "macos") && matches!(action, MutatingAction::Scroll) {
++                    None
++                } else {
++                    guarded(|| worker.backend()?.front_window()).map_err(captured)?
++                },
+                 cursor: guarded(|| worker.backend()?.cursor_position()).map_err(captured)?,
+             },
+             (GuardKind::Keys, DeliveryMode::Background) => Self::KeyFocus {

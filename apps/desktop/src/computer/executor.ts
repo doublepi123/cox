@@ -122,7 +122,12 @@ function nativeWindowId(command: DesktopNativeCommand): string | undefined {
 
 export type ComputerKeyWindow = { app: string; pid: number | null; windowId: string } | null;
 
-type ExecutionSpan = { name: string; offsetMs: number; ms: number };
+type ExecutionSpan = {
+  name: string;
+  offsetMs: number;
+  ms: number;
+  nativeUs?: Record<string, number>;
+};
 
 export type ComputerTraceEntry = {
   executionStartEpochMs?: number;
@@ -922,10 +927,22 @@ export class ComputerExecutor {
   private now() {
     return this.options.now?.() ?? performance.now();
   }
-  private recordSpan(context: ActiveExecution, name: string, start: number) {
+  private recordSpan(context: ActiveExecution, name: string, start: number, reply?: unknown) {
     if (!this.options.trace || context.spans.length >= 256) return;
+    const response = asComputerRecord(reply);
+    const stages = asComputerRecord(
+      response?.timings ?? asComputerRecord(response?.report)?.timings,
+    );
+    const nativeUs: Record<string, number> = {};
+    if (stages) {
+      for (const key of ["capture", "axResolve", "prime", "dispatch", "verify", "restore"]) {
+        const us = stages[key];
+        if (typeof us === "number" && Number.isSafeInteger(us) && us >= 0) nativeUs[key] = us;
+      }
+    }
     context.spans.push({
       name,
+      ...(Object.keys(nativeUs).length ? { nativeUs } : {}),
       offsetMs: Math.round(start - context.startedAt),
       ms: Math.round(performance.now() - start),
     });
@@ -1002,13 +1019,13 @@ export class ComputerExecutor {
     const rpcStart = performance.now();
     const rpc = this.client.request<T>(method, params, limit, threadId, cancelOnTimeout);
     if (this.options.trace) {
-      const record = () => {
+      const record = (reply?: unknown) => {
         const stat = (context.rpcTimings[method] ??= { count: 0, ms: 0 });
         stat.count++;
         stat.ms += Math.round(performance.now() - rpcStart);
-        this.recordSpan(context, method, rpcStart);
+        this.recordSpan(context, method, rpcStart, reply);
       };
-      void rpc.then(record, record);
+      void rpc.then(record, () => record());
     }
     const signal = context.controller.signal;
     return new Promise<T>((resolve, reject) => {

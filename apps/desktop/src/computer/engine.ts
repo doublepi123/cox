@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 
 export const COMPUTER_ENGINE_RELEASE = "v5.1.81";
-export const MAC_COMPUTER_ENGINE_BUILD = `${COMPUTER_ENGINE_RELEASE}-cox.5`;
+export const MAC_COMPUTER_ENGINE_BUILD = `${COMPUTER_ENGINE_RELEASE}-cox.6`;
 const repository = "https://github.com/code-yeongyu/oh-my-openagent/releases/download";
 const engineName = "senpi-desktop-engine";
 
@@ -317,7 +317,7 @@ export async function openEngine(
     const opened = await client.request<{
       resumeToken: string;
       capabilities: Record<string, unknown>;
-    }>("session.open", { showCursor: false, reportMode: "object" });
+    }>("session.open", { showCursor: false, reportMode: "object", trace: true });
     return { client, ...opened };
   } catch (error) {
     await client.close();

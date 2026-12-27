@@ -826,7 +826,7 @@ describe("desktop computer host", () => {
       `const rl=require('node:readline').createInterface({input:process.stdin});rl.on('line',line=>{const m=JSON.parse(line);const result=m.method==='engine.hello'?{abi:'senpi-desktop/1',protocolVersion:'1'}:{resumeToken:'token',capabilities:m.params};process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n')});`,
     );
     const opened = await openEngine(process.execPath, [source]);
-    expect(opened.capabilities).toEqual({ showCursor: false, reportMode: "object" });
+    expect(opened.capabilities).toEqual({ showCursor: false, reportMode: "object", trace: true });
     expect(opened.resumeToken).toBe("token");
     await opened.client.close();
   });
@@ -900,7 +900,7 @@ describe("desktop computer host", () => {
   });
   it("traces element action, role, delivery and key window without typed text", async () => {
     const client = await fakeEngine(
-      `const rl=require('node:readline').createInterface({input:process.stdin});let switched=false;rl.on('line',line=>{const m=JSON.parse(line);if(m.id===undefined)return;let result=null;const node={ref:'e7',role:'AXTextField'};if(m.method==='windows'){result=[{id:'1',app:switched?'Google Chrome':'Safari',title:'Secret page',pid:switched?20:10,focused:true,identity:{windowNumber:'1',pid:switched?20:10,processStart:switched?6:5}},{id:'2',app:'Other',title:'x',pid:30,focused:false,identity:{windowNumber:'2',pid:30,processStart:7}}]}if(m.method==='ax.query')result=[node];if(m.method==='ax.node')result=node;if(m.method==='ax.typeText'){switched=true;result={method:m.method,params:m.params}}process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n')});`,
+      `const rl=require('node:readline').createInterface({input:process.stdin});let switched=false;rl.on('line',line=>{const m=JSON.parse(line);if(m.id===undefined)return;let result=null;const node={ref:'e7',role:'AXTextField'};if(m.method==='windows'){result=[{id:'1',app:switched?'Google Chrome':'Safari',title:'Secret page',pid:switched?20:10,focused:true,identity:{windowNumber:'1',pid:switched?20:10,processStart:switched?6:5}},{id:'2',app:'Other',title:'x',pid:30,focused:false,identity:{windowNumber:'2',pid:30,processStart:7}}]}if(m.method==='ax.query')result=[node];if(m.method==='ax.node')result=node;if(m.method==='ax.typeText'){switched=true;result={method:m.method,params:m.params,timings:{dispatch:320,verify:'private words',text:42}}}process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n')});`,
     );
     const entries: unknown[] = [];
     const executor = new ComputerExecutor(client, "resume", {
@@ -926,6 +926,9 @@ describe("desktop computer host", () => {
       ]),
     });
     expect(entries[1]).toMatchObject({
+      spans: expect.arrayContaining([
+        expect.objectContaining({ name: "ax.typeText", nativeUs: { dispatch: 320 } }),
+      ]),
       threadId: "t",
       agent: "Codex",
       kind: "element",
