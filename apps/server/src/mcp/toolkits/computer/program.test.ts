@@ -388,6 +388,70 @@ it.effect("checks a fresh frame and verifies a delayed scroll locally without re
   }),
 );
 
+it.effect("can run another program after a scroll and a reset to a null AX field", () =>
+  Effect.gen(function* () {
+    const fake = makeFake();
+    let city: string | null = null;
+    let atBottom = false;
+    const deps: ProgramDeps = {
+      ...fake.deps,
+      action: (action) => {
+        if (action.kind === "uiTree") {
+          fake.actions.push(action);
+          const nodes = [
+            nodeRecord({ ref: "city", title: "City", role: "AXTextField", value: city }),
+            nodeRecord({ ref: "reset", title: "Reset" }),
+            ...(atBottom ? [nodeRecord({ title: "Bottom" })] : []),
+          ];
+          // The native value filter only considers string-valued nodes.
+          const result = nodes.filter(
+            (node) => action.value === undefined || node.value === action.value,
+          );
+          return Effect.succeed({ result });
+        }
+        if (action.kind === "scroll") atBottom = true;
+        if (action.kind === "element" && action.ref === "city") city = action.value ?? null;
+        if (action.kind === "element" && action.ref === "reset") {
+          city = null;
+          atBottom = false;
+        }
+        return fake.deps.action(action);
+      },
+    };
+    const field = { window: scrollWindow, title: "City" };
+    const hasCity = (value: string) => ({ kind: "control_exists", control: { ...field, value } });
+    const [win, shot, scroll] = scrollSteps;
+    const program = decode({
+      program: [
+        win,
+        { op: "assert", condition: hasCity("") },
+        {
+          op: "element",
+          action: "setValue",
+          control: field,
+          value: "Paris",
+          expect: hasCity("Paris"),
+        },
+        shot,
+        scroll,
+        {
+          op: "element",
+          action: "press",
+          control: { window: scrollWindow, title: "Reset" },
+          expect: hasCity(""),
+        },
+      ],
+    });
+    for (let round = 0; round < 3; round++) {
+      const out = yield* executeProgram(program, deps);
+      expect(out.status).toBe("verified");
+      expect(out.continuationToken).toBeUndefined();
+    }
+    expect(fake.actions.filter((a) => a.kind === "scroll")).toHaveLength(3);
+    expect(fake.actions.filter((a) => a.kind === "element")).toHaveLength(6);
+  }),
+);
+
 it.effect("refuses a missing, stale or out-of-bounds frame and a satisfied postcondition", () =>
   Effect.gen(function* () {
     const [win, shot, scroll] = scrollSteps;
