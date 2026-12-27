@@ -125,7 +125,7 @@ function visibleActions(
 ): readonly OverlayAction[] {
   if (state === "stopped" || mode === "stopped") return ["resume", "dismiss"];
   if (state === "failed") return ["settings", "stop", "dismiss"];
-  if (state === "completed") return ["stop", "dismiss"];
+  if (state === "completed") return ["dismiss"];
   if (mode === "paused") return ["continue", "takeover", "stop", "dismiss"];
   if (mode === "user") return ["continue", "stop", "dismiss"];
   if (state === "waiting-user" || step === "waiting-answer" || step === "waiting-user")
@@ -165,7 +165,7 @@ function headlineFor(
   steps: Record<string, string>,
 ) {
   if (state === "stopped" || mode === "stopped") return labels.stopped;
-  if (state === "failed") return labels.failed;
+  if (state === "failed") return steps[step] ? `${labels.failed} · ${steps[step]}` : labels.failed;
   if (state === "completed") return labels.completed;
   if (mode === "paused") return short.paused || stateLabelFor(state, step, labels);
   if (mode === "user") return short.inControl;
@@ -254,7 +254,7 @@ export function createComputerOverlayPage(
         paused: "已暂停",
         inControl: "你正在操作",
         waitingAnswer: "等待你的回答",
-        waitingUser: "等待你操作",
+        waitingUser: "请暂停键鼠操作",
         workflow: "流程",
         fillForm: "表单",
       }
@@ -262,7 +262,7 @@ export function createComputerOverlayPage(
         paused: "Paused",
         inControl: "You're in control",
         waitingAnswer: "Waiting for answer",
-        waitingUser: "Waiting for you",
+        waitingUser: "Pause mouse and keyboard",
         workflow: "Workflow",
         fillForm: "Form",
       };

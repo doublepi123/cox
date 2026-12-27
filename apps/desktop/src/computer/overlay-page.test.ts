@@ -383,9 +383,9 @@ describe("computer overlay page", () => {
       ["settings", "stop", ...footer],
     );
     expect(failed.button("pause")?.hidden).toBe(true);
-    const completed = check({ state: "completed" }, ["dismiss"], ["stop", ...footer]);
+    const completed = check({ state: "completed" }, ["dismiss"], footer);
     expect(completed.visibleActions().has("dismiss")).toBe(true);
-    expect(completed.button("stop")?.hidden).toBe(false);
+    expect(completed.button("stop")?.hidden).toBe(true);
   });
 
   it("preserves expansion through updates, navigates the latest thread and recovers after dismissal", () => {
@@ -652,6 +652,10 @@ describe("computer overlay page", () => {
   });
 
   it("localizes states, modes and accessible action labels without a dead Continue", () => {
+    const busy = loadOverlay(createComputerOverlayPage("zh-CN", { ...base, step: "waiting-user" }));
+    expect(busy.element("step").textContent).toBe("请暂停键鼠操作");
+    busy.update({ ...base, state: "failed", step: "click" });
+    expect(busy.element("step").textContent).toBe("失败 · 点击");
     const waiting = loadOverlay(
       createComputerOverlayPage("zh-CN", {
         ...base,

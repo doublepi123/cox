@@ -66,12 +66,17 @@ server.listen(0, '127.0.0.1', async () => {
   const request = (id) => ({ type: 'cox:computer-request', id, threadId: 'thread', threadTitle: 'Title', environmentId: 'env', agent: 'Agent', action: { kind: 'status' } });
   if (mode === 'computer-ipc') setTimeout(() => process.send?.(request('req')), 50);
   if (mode === 'computer-cancel') {
-    setTimeout(() => process.send?.(request('req')), 50);
-    setTimeout(() => process.send?.({ type: 'cox:computer-cancel', id: 'other', threadId: 'thread' }), 75);
-    setTimeout(() => process.send?.({ type: 'cox:computer-cancel', id: 'req', threadId: 'other' }), 100);
-    setTimeout(() => process.send?.(request('probe')), 150);
-    setTimeout(() => process.send?.({ type: 'cox:computer-cancel', id: 'req', threadId: 'thread' }), 200);
-    setTimeout(() => process.send?.(request('after')), 250);
+    const onProbe = (message) => {
+      if (message?.type !== 'cox:computer-reply' || message.id !== 'probe') return;
+      process.off('message', onProbe);
+      process.send?.({ type: 'cox:computer-cancel', id: 'req', threadId: 'thread' });
+      process.send?.(request('after'));
+    };
+    process.on('message', onProbe);
+    process.send?.(request('req'));
+    process.send?.({ type: 'cox:computer-cancel', id: 'other', threadId: 'thread' });
+    process.send?.({ type: 'cox:computer-cancel', id: 'req', threadId: 'other' });
+    process.send?.(request('probe'));
   }
   if (mode === 'computer-pending') setTimeout(() => process.send?.(request('req')), 50);
   if (mode === 'timeout') { console.log('FIXTURE_WAITING'); return; }
