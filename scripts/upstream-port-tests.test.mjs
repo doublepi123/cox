@@ -103,4 +103,20 @@ test("a failed shard is retried without re-executing a verified peer and corrupt
   };
   assert.equal(checkReport(partial, ["a", "b"], root), false);
   assert.equal(checkReport(partial, ["b"], root), false);
+  assert.equal(checkReport({ ...partial, testResults: null }, ["a"], root), false);
+  assert.equal(checkReport({ ...partial, testResults: [null] }, ["a"], root), false);
+  assert.equal(
+    checkReport({ ...partial, testResults: [{ status: "passed" }] }, ["a"], root),
+    false,
+  );
+  const changed = await execute({
+    root,
+    input: "fixed",
+    workers: 1,
+    shard: shards[0],
+    stateDir,
+    run,
+  });
+  assert.equal(changed.exit, 0);
+  assert.ok(!changed.cached);
 });

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { closeSync, mkdtempSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { digest, parallelism, partition } from "./port-test-inputs.mjs";
@@ -16,7 +17,7 @@ function directory(root, suite) {
 }
 
 export function atomicJson(path, value) {
-  const tmp = `${path}.${process.pid}.tmp`;
+  const tmp = `${path}.${randomUUID()}.tmp`;
   writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", { flag: "wx", mode: 0o600 });
   renameSync(tmp, path);
 }
@@ -63,10 +64,12 @@ export async function discover(root, suite, dir, count) {
 
 export function checkReport(report, files, cwd) {
   const expected = new Set(files.map((file) => resolve(cwd, file)));
+  if (!Array.isArray(report?.testResults)) return false;
   if (report.success !== true || report.numFailedTests !== 0 || report.numFailedTestSuites !== 0)
     return false;
   for (const item of report.testResults) {
     if (
+      typeof item?.name !== "string" ||
       !expected.delete(resolve(cwd, item.name)) ||
       !["passed", "pending", "skipped"].includes(item.status)
     )
@@ -91,7 +94,7 @@ export function validReceipt(receipt, key, shard, root) {
 
 export async function execute({ root, stateDir, input, shard, workers, run = vp }) {
   const { suite, files, id, sensitive } = shard;
-  const key = digest(JSON.stringify([input, shard, testEnv.LANG, testEnv.TZ, testEnv.CI]));
+  const key = digest(JSON.stringify([input, shard, workers, testEnv.LANG, testEnv.TZ, testEnv.CI]));
   const receiptPath = join(stateDir, `${id}-${key}.json`);
   let old;
   try {
