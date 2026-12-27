@@ -59,7 +59,7 @@ const shared = {
 const ProgramTool = Tool.make("computer_program", {
   ...shared,
   description:
-    "Run one bounded flat program of native and accessibility operations in this thread. Locate unique windows and controls into variables, then use waits, branches and bounded loops, pointer and key input, element operations, forms, app and window actions, clipboard and file dialogs, and saved screenshots. Writes stay uncertain until a postcondition is asserted, either with expect on the write or a later assert or wait. On interruption, deadline or an unverified write, returns uncertain or blocked with a scoped continuation token: pass the same program and token to resume; already dispatched writes are never replayed, and uncertain ones must be verified first. Never includes arbitrary scripts, shell, direct filesystem or credentials. Internal Cox threads only.",
+    "Prefer one bounded program for a known sequence in an observed window. Resolve a unique window_var. Verify every write locally with expect or wait before the next write. Stop for an unexpected page, takeover or uncertain result. Scroll uses a preceding full screenshot step (save=false), known pixel coordinates, dx/dy and a new control_exists condition on the same window_var. Omitted delivery stays background. Use foreground only when explicitly chosen. Never replay uncertain writes. Resume with the same program and continuation token. No scripts, shell, direct filesystem or credentials. Internal Cox threads only.",
   parameters: ComputerProgramInput,
   success: ProgramOutcome,
 })

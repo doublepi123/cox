@@ -318,6 +318,162 @@ it.effect("stops at the program deadline", () =>
   }),
 );
 
+const scrollWindow = { window_var: "w" };
+const scrollSteps = [
+  { op: "window", var: "w", app: "Fixture" },
+  { op: "screenshot", window: scrollWindow, save: false },
+  {
+    op: "scroll",
+    window: scrollWindow,
+    x: 1,
+    y: 0,
+    dx: 0,
+    dy: 600,
+    expect: { kind: "control_exists", control: { window: scrollWindow, title: "Bottom" } },
+  },
+] as const;
+
+it.effect("checks a fresh frame and verifies a delayed scroll locally without repeating it", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const fake = makeFake({ nodes: () => (++reads >= 3 ? [nodeRecord({ title: "Bottom" })] : []) });
+    const fiber = yield* Effect.forkChild(
+      executeProgram(decode({ program: scrollSteps }), fake.deps),
+    );
+    yield* TestClock.adjust("200 millis");
+    const out = yield* Fiber.join(fiber);
+    expect(out.status).toBe("verified");
+    expect(fake.actions.filter((a) => a.kind === "scroll")).toEqual([
+      { kind: "scroll", windowId: "w1", frameId: "f1", x: 1, y: 0, dx: 0, dy: 600 },
+    ]);
+    expect(fake.saved).toHaveLength(0);
+    expect(reads).toBe(3);
+  }),
+);
+
+it.effect("refuses a missing, stale or out-of-bounds frame and a satisfied postcondition", () =>
+  Effect.gen(function* () {
+    const [win, shot, scroll] = scrollSteps;
+    for (const program of [
+      [win, scroll],
+      [win, shot, { op: "windows" }, scroll],
+      [win, shot, { ...scroll, x: 2 }],
+      scrollSteps,
+    ]) {
+      const fake = makeFake({ nodes: () => [nodeRecord({ title: "Bottom" })] });
+      const out = yield* executeProgram(decode({ program }), fake.deps);
+      expect(out.status).toBe("blocked");
+      expect(fake.actions.some((a) => a.kind === "scroll")).toBe(false);
+    }
+    expect(() =>
+      decode({ program: [win, shot, { ...scroll, window: { window_var: "other" } }] }),
+    ).toThrow();
+  }),
+);
+
+it.effect("binds resumed scroll verification to the original process without replay", () =>
+  Effect.gen(function* () {
+    let atBottom = false;
+    let processStart = 5;
+    const fake = makeFake({
+      nodes: () => (atBottom ? [nodeRecord({ title: "Bottom" })] : []),
+      windows: () => [windowRecord({ processStart })],
+    });
+    const input = decode({ program: scrollSteps });
+    const fiber = yield* Effect.forkChild(executeProgram(input, fake.deps));
+    yield* TestClock.adjust("200 millis");
+    const first = yield* Fiber.join(fiber);
+    expect(first.status).toBe("uncertain");
+    atBottom = true;
+    processStart++;
+    const next = yield* executeProgram(
+      { ...input, resume_token: first.continuationToken },
+      fake.deps,
+    );
+    expect(next.failure?.code).toBe("stale-ref");
+    processStart--;
+    const done = yield* executeProgram(
+      { ...input, resume_token: next.continuationToken },
+      fake.deps,
+    );
+    expect(done.status).toBe("verified");
+    expect(fake.actions.filter((a) => a.kind === "scroll")).toHaveLength(1);
+  }),
+);
+
+it.effect("runs a form, nested dialogs and a verified scroll in one bounded program", () =>
+  Effect.gen(function* () {
+    const w = scrollWindow;
+    const states = ["Pending", "Review", "Details", "Confirm", "Result", "Bottom"];
+    let stage = 0;
+    const fake = makeFake({
+      nodes: () => [nodeRecord({ title: states[stage], ref: "node" + stage })],
+    });
+    const action = fake.deps.action;
+    const expectControl = (title: string) => ({
+      kind: "control_exists",
+      control: { window: w, title },
+    });
+    const program = decode({
+      program: [
+        scrollSteps[0],
+        { op: "assert", condition: expectControl("Pending") },
+        {
+          op: "form",
+          window: w,
+          fields: [
+            { title: "Item", value: "Alpha" },
+            { title: "City", value: "Paris" },
+          ],
+          expect: expectControl("Review"),
+        },
+        ...["Review", "Details", "Confirm"].map((title, i) => ({
+          op: "element",
+          control: { window: w, title },
+          action: "press",
+          delivery: "foreground",
+          expect: expectControl(states[i + 2]!),
+        })),
+        scrollSteps[1],
+        { ...scrollSteps[2], delivery: "foreground" },
+      ],
+    });
+    const result = yield* executeProgram(program, {
+      ...fake.deps,
+      action: (request) => {
+        if (request.kind === "element") expect(request.ref).toBe("node" + stage);
+        if (["fillForm", "element", "scroll"].includes(request.kind)) stage++;
+        return action(request);
+      },
+    });
+    expect(result.status).toBe("verified");
+    expect(result.receipts.map((entry) => entry.op)).toEqual([
+      "form",
+      "element",
+      "element",
+      "element",
+      "scroll",
+    ]);
+    expect(stage).toBe(5);
+    expect(fake.saved).toHaveLength(0);
+  }),
+);
+
+it.effect("refuses a replacement process between the screenshot and scroll", () =>
+  Effect.gen(function* () {
+    let n = 0;
+    const fake = makeFake({
+      nodes: () => [],
+      windows: () => [
+        windowRecord(++n < 4 ? {} : { identity: { windowNumber: "w1", pid: 10, processStart: 6 } }),
+      ],
+    });
+    const out = yield* executeProgram(decode({ program: scrollSteps }), fake.deps);
+    expect(out.failure?.code).toBe("stale-ref");
+    expect(fake.actions.some((a) => a.kind === "scroll")).toBe(false);
+  }),
+);
+
 it.effect("saves screenshots through the artifact callback without retaining image data", () =>
   Effect.gen(function* () {
     const fake = makeFake();

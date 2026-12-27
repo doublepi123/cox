@@ -274,7 +274,7 @@ const WorkflowStatusTool = Tool.make("computer_workflow_status", {
 const UiTreeTool = Tool.make("computer_ui_tree", {
   ...shared,
   description:
-    "Read a window's accessibility tree, or query it by role, title or value. Nodes carry refs for computer_element. Prefer a narrow role, title or value query with a small limit over a full snapshot. Set number_refs true to add a 1-based number beside each node's ref.",
+    "Read a window's accessibility tree. Use one scoped read for related controls and their current values. Nodes carry refs for computer_element. When available, use computer_program with exact selectors and local postconditions for predictable sequences, or computer_fill_form for distinct known text fields. Stop on a mismatch or takeover. Set number_refs true for 1-based numbers beside refs.",
   parameters: Schema.Struct({
     window_id: WindowId,
     role: Schema.optional(Schema.String),

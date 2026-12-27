@@ -181,6 +181,22 @@ export const ProgramStep = Schema.Union([
   Schema.Struct({ op: Schema.Literal("branch"), when: Condition, to: StepIndex }),
   Schema.Struct({ op: Schema.Literal("goto"), to: StepIndex }),
   Schema.Struct({
+    op: Schema.Literal("scroll"),
+    window: Schema.Struct({ window_var: VarName }),
+    x: NumberRef,
+    y: NumberRef,
+    dx: NumberRef,
+    dy: NumberRef,
+    delivery: Schema.optional(Delivery),
+    expect: Schema.Struct({ kind: Schema.Literal("control_exists"), control: ControlQuery }),
+  }).check(
+    Schema.makeFilter(
+      (step) =>
+        "window_var" in step.expect.control.window &&
+        step.expect.control.window.window_var === step.window.window_var,
+    ),
+  ),
+  Schema.Struct({
     op: Schema.Literal("click"),
     window: WindowRef,
     x: NumberRef,
@@ -361,6 +377,7 @@ export interface ProgramDeps<RA = never, RN = never, RS = never> {
 type Runtime<R> = ProgramDeps<R, R, R>;
 
 interface TraceEntry {
+  readonly scrollTarget?: WindowBinding;
   readonly step: number;
   readonly op: string;
   state: "verified" | "uncertain";
@@ -856,6 +873,7 @@ const evaluateCondition = <R>(
   });
 
 const WRITE_OPS = new Set<ProgramStep["op"]>([
+  "scroll",
   "click",
   "type",
   "key",
@@ -875,6 +893,7 @@ type WriteStep = Extract<
   ProgramStep,
   {
     readonly op:
+      | "scroll"
       | "click"
       | "type"
       | "key"
@@ -1056,6 +1075,7 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
     activeThreads.add(deps.threadId);
     return yield* Effect.gen(function* () {
       const vars = new Map<string, unknown>();
+      let frame: { window: WindowBinding; id: string; width: number; height: number } | undefined;
       const trace = initialTrace;
       const replayTotal = trace.length;
       let replayIndex = 0;
@@ -1121,10 +1141,17 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
         effect: Effect.Effect<ProgramStepReply, ProgramFailure, RA | RN | RS>,
       ): Effect.Effect<StepDecision, ProgramFailure, RA | RN | RS> =>
         Effect.gen(function* () {
+          const scrollTarget =
+            step.op === "scroll" ? parseWindowBinding(vars.get(step.window.window_var)) : undefined;
+          const receipt: TraceEntry = {
+            step: stepIndex,
+            op: step.op,
+            state: "uncertain",
+            ...(scrollTarget ? { scrollTarget } : {}),
+          };
           const result = yield* Effect.result(effect);
           if (result._tag === "Failure") {
-            if (uncertainFailure(result.failure.code))
-              trace.push({ step: stepIndex, op: step.op, state: "uncertain" });
+            if (uncertainFailure(result.failure.code)) trace.push(receipt);
             return stopStep(result.failure);
           }
           const reply = result.success;
@@ -1139,8 +1166,7 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
                   : "The form could not be completed.",
                 typeof rawFailure?.recovery === "string" ? rawFailure.recovery : undefined,
               );
-              if (formResult.mayHaveChanged === true)
-                trace.push({ step: stepIndex, op: step.op, state: "uncertain" });
+              if (formResult.mayHaveChanged === true) trace.push(receipt);
               return stopStep(reported);
             }
             if (formResult !== undefined && formResult.status !== "completed")
@@ -1159,7 +1185,7 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
               ),
             );
           if (delivery === "delivery_uncertain" || delivery === "unknown") {
-            trace.push({ step: stepIndex, op: step.op, state: "uncertain" });
+            trace.push(receipt);
             return stopStep(
               failure(
                 "input-failed",
@@ -1168,14 +1194,18 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
               ),
             );
           }
-          const receipt: TraceEntry = {
-            step: stepIndex,
-            op: step.op,
-            state: "uncertain",
-          };
           trace.push(receipt);
           if (step.expect !== undefined) {
-            const verified = yield* evaluateCondition(step.expect, vars, runtime);
+            let verified = yield* evaluateCondition(step.expect, vars, runtime);
+            if (
+              !verified &&
+              step.op === "scroll" &&
+              (yield* Clock.currentTimeMillis) + 150 < deadline
+            ) {
+              yield* Effect.sleep(150);
+              yield* checkLimits;
+              verified = yield* evaluateCondition(step.expect, vars, runtime);
+            }
             if (!verified)
               return yield* Effect.fail(
                 failure(
@@ -1194,6 +1224,8 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
         stepIndex: number,
       ): Effect.Effect<StepDecision, ProgramFailure, RA | RN | RS> =>
         Effect.gen(function* () {
+          const previousFrame = frame;
+          frame = undefined;
           if (isWriteStep(step) && replayIndex < replayTotal) {
             const expected = trace[replayIndex]!;
             replayIndex += 1;
@@ -1205,6 +1237,14 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
                   "Re-read the target and start only with actions that can be verified.",
                 ),
               );
+            if (step.op === "scroll") {
+              const binding = parseWindowBinding(vars.get(step.window.window_var));
+              if (!binding || !expected.scrollTarget || binding.id !== expected.scrollTarget.id)
+                return yield* Effect.fail(
+                  failure("stale-ref", "The original scroll window changed."),
+                );
+              yield* currentWindow(binding.id, expected.scrollTarget, runtime);
+            }
             if (expected.state === "uncertain" && step.expect !== undefined) {
               const verified = yield* evaluateCondition(step.expect, vars, runtime);
               if (!verified)
@@ -1364,6 +1404,52 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
             }
             case "goto": {
               return { kind: "jump", to: step.to };
+            }
+            case "scroll": {
+              const binding = parseWindowBinding(vars.get(step.window.window_var));
+              if (!previousFrame || !binding || binding.id !== previousFrame.window.id)
+                return yield* Effect.fail(
+                  failure(
+                    "stale-frame",
+                    "Scroll requires a full screenshot of this window immediately before it.",
+                  ),
+                );
+              const x = yield* attempt(resolveNumberRef(step.x, vars));
+              const y = yield* attempt(resolveNumberRef(step.y, vars));
+              const dx = yield* attempt(resolveNumberRef(step.dx, vars));
+              const dy = yield* attempt(resolveNumberRef(step.dy, vars));
+              if (
+                x < 0 ||
+                y < 0 ||
+                x >= previousFrame.width ||
+                y >= previousFrame.height ||
+                (!dx && !dy) ||
+                Math.max(Math.abs(dx), Math.abs(dy)) > 10000
+              )
+                return yield* Effect.fail(failure("invalid", "Invalid scroll point or delta."));
+              if (yield* evaluateCondition(step.expect, vars, runtime))
+                return yield* Effect.fail(
+                  failure(
+                    "stale-ref",
+                    "The expected control already matches before scrolling. No scroll was sent.",
+                  ),
+                );
+              const window = yield* currentWindow(binding.id, previousFrame.window, runtime);
+              yield* checkLimits;
+              return yield* dispatchWrite(
+                step,
+                stepIndex,
+                runtime.action({
+                  kind: "scroll",
+                  windowId: window.id,
+                  x,
+                  y,
+                  dx,
+                  dy,
+                  frameId: previousFrame.id,
+                  ...(step.delivery === undefined ? {} : { delivery: step.delivery }),
+                }),
+              );
             }
             case "click": {
               const window = yield* resolveWindowRef(step.window, vars, runtime);
@@ -1626,6 +1712,8 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
                     "Call computer_windows again; the window may be minimized or closed.",
                   ),
                 );
+              if (image.frameId)
+                frame = { window, id: image.frameId, width: image.width, height: image.height };
               if (step.save !== false) {
                 const saved = yield* runtime.saveScreenshot(image);
                 const artifactId = saved.artifactId;
