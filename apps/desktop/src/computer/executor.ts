@@ -127,6 +127,7 @@ type ExecutionSpan = { name: string; offsetMs: number; ms: number };
 export type ComputerTraceEntry = {
   executionStartEpochMs?: number;
   spans?: ExecutionSpan[];
+  scrollDelta?: { dx: number; dy: number };
   atEpochMs: number;
   threadId: string;
   agent: string;
@@ -1994,6 +1995,7 @@ export class ComputerExecutor {
         agent: request.agent,
         kind: action.kind,
         ...(action.kind === "element" ? { elementAction: action.action, role } : {}),
+        ...(action.kind === "scroll" ? { scrollDelta: { dx: action.dx, dy: action.dy } } : {}),
         ...(delivery ? { delivery } : {}),
         keyWindowBefore,
         keyWindowAfter: observe ? null : await this.keyWindow(request.threadId),

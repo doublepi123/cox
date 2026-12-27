@@ -573,7 +573,32 @@ export async function executeComputerWorkflow(
             { value: entry.value },
             entry.kind === "select_option" || options.textWriteMayFocus === true,
           );
-          const result = await requireControl(entry, roles);
+          const readResult = async () => {
+            const result = await requireControl(entry, roles);
+            if (
+              entry.kind === "set_text" &&
+              (result.role !== node.role ||
+                result.nativeRole !== node.nativeRole ||
+                nativeId(result) !== nativeId(node) ||
+                label(result) !== label(node))
+            )
+              stop("stale-ref", "The text field changed during verification.");
+            return result;
+          };
+          let result = await readResult();
+          // Chrome can briefly return the old blank AXValue after accepting a write.
+          // Only re-read a previously empty field. Never replay the mutation.
+          if (
+            entry.kind === "set_text" &&
+            entry.from === "" &&
+            entry.value !== "" &&
+            valueIs(result, "")
+          ) {
+            options.guard();
+            await options.wait(pollMs);
+            options.guard();
+            result = await readResult();
+          }
           if (!valueIs(result, entry.value))
             stop("ax-action-failed", "The app did not reflect the requested value.");
           break;

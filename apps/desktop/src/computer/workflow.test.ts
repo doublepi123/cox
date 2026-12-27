@@ -101,6 +101,34 @@ function fixture() {
 }
 
 describe("bounded computer workflow", () => {
+  it.each(["settled", "takeover", "window", "field"])(
+    "rechecks a blank value once without rewriting or raising the window (%s)",
+    async (mode) => {
+      const { options, state, rpc, nodes } = fixture();
+      state.freeze = true;
+      nodes[0]!.nativeId = "original";
+      const wait = vi.fn(async () => {
+        nodes[0]!.value = "next";
+        if (mode === "takeover") state.active = true;
+        if (mode === "window") state.processStart++;
+        if (mode === "field") nodes[0]!.nativeId = "replacement";
+      });
+      const action = workflow([{ kind: "set_text", title: "Model", from: "", value: "next" }]);
+      const result = await executeComputerWorkflow(action, { ...options, wait });
+      expect(wait).toHaveBeenCalledTimes(1);
+      expect(options.requireForeground).not.toHaveBeenCalled();
+      expect(rpc.mock.calls.filter(([method]) => method === "ax.setValue")).toHaveLength(1);
+      if (mode === "settled") expect(result.completed).toBe(1);
+      else
+        expect(result).toMatchObject({
+          status: "blocked",
+          completed: 0,
+          mayHaveChanged: true,
+          failure: { code: mode === "takeover" ? "user-intervened" : "stale-ref" },
+        });
+    },
+  );
+
   it("verifies text, checkbox, popup, opened menu and async conditions without submit or keys", async () => {
     const { options, rpc, nodes } = fixture();
     const result = await executeComputerWorkflow(
