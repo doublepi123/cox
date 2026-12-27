@@ -22,11 +22,28 @@ It is separate from the local Cox application and does not host agents or user d
 Run `pnpm pages:test` and `pnpm pages:build` to validate and build it. See the
 [website deployment guide](site/README.md#account-homepage) for account-homepage and optional project Pages deployment.
 
-## Homebrew (preview)
+## Quick start (Homebrew)
 
-The [Cox tap](homebrew/README.md) includes a macOS desktop cask and a separate
-CLI formula for macOS and Linux. Until the public tap is verified, use the
-desktop downloads or npm instructions below.
+Choose either installation from the [Cox tap](https://github.com/doublepi123/homebrew-tap).
+
+**Mac desktop (Apple Silicon or Intel)** — open Cox in Applications. The first
+local session downloads the backend from npm. No separate CLI or Node install is needed.
+
+```sh
+brew install --cask doublepi123/tap/cox-desktop
+```
+
+**CLI (macOS or Linux)** — if you already installed Cox globally with npm,
+stop Cox and run `npm uninstall --global @doublepi123/cox` with that npm first.
+
+```sh
+brew install doublepi123/tap/cox
+cox
+```
+
+To upgrade, stop Cox and run `brew update`, then `brew upgrade doublepi123/tap/cox`
+for the CLI or `brew upgrade --cask --greedy doublepi123/tap/cox-desktop` for the
+desktop client. The desktop client can also update in the app.
 
 ## Quick start (npm)
 
@@ -87,7 +104,8 @@ selects a separate data directory, useful for an isolated test installation.
 ### Upgrade
 
 Wait for active agent turns to finish, then stop Cox (`Ctrl+C` when running in a terminal).
-Update the package and start it again:
+For a [Homebrew installation](#quick-start-homebrew), use `brew upgrade` instead.
+For a global npm installation, update the package and start it again:
 
 ```sh
 npm install --global @doublepi123/cox@latest

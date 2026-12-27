@@ -16,9 +16,24 @@ Cox 是一个面向编码智能体的 Web 界面和桌面客户端，派生自 [
 
 产品主页是 [doublepi.dev](https://doublepi.dev/)，[CoCode 介绍页](https://doublepi.dev/cocode/)（Android，iOS 为实验版）也位于同一个 GitHub Pages 站点。中英双语网站的源码位于 [`site/`](site/README.md)，包含响应式的功能展示、示意性的工作台界面和可复制的安装命令。网站独立于本地 Cox 应用，不托管智能体，也不存放用户数据。运行 `pnpm pages:test` 和 `pnpm pages:build` 可以校验并构建网站。账号主页及可选项目 Pages 的部署方法见[网站部署指南](site/README.md#account-homepage)（英文）。
 
-## Homebrew（预览）
+## 通过 Homebrew 快速开始
 
-[Cox Tap 安装指南](homebrew/README.md#中文)包含 macOS 桌面版和适用于 macOS、Linux 的独立命令行版。公开仓库完成验证前，请使用现有桌面安装包或下方 npm 安装方式。
+从 [Cox Tap](https://github.com/doublepi123/homebrew-tap#中文) 选择一种安装方式即可。
+
+**Mac 桌面版（Apple Silicon 或 Intel）**：安装后从「应用程序」打开 Cox。首次使用本地模式时会联网从 npm 下载后端，无需另装命令行版或 Node.js。
+
+```sh
+brew install --cask doublepi123/tap/cox-desktop
+```
+
+**命令行版（macOS 或 Linux）**：如果之前用 npm 全局安装过 Cox，请先停止 Cox，并用原来的 npm 执行 `npm uninstall --global @doublepi123/cox`。
+
+```sh
+brew install doublepi123/tap/cox
+cox
+```
+
+升级前先退出 Cox 并执行 `brew update`。命令行版运行 `brew upgrade doublepi123/tap/cox`，桌面版运行 `brew upgrade --cask --greedy doublepi123/tap/cox-desktop`，也可以在应用内更新桌面版。
 
 ## 通过 npm 快速开始
 
@@ -57,7 +72,7 @@ cox --home-dir "$HOME/.cox-test" --port 3774
 
 ### 升级
 
-先等智能体完成正在进行的轮次，再停止 Cox（在终端中运行时按 `Ctrl+C`）。然后更新软件包并重新启动：
+先等智能体完成正在进行的轮次，再停止 Cox（在终端中运行时按 `Ctrl+C`）。[通过 Homebrew 安装](#通过-homebrew-快速开始)的用户请用 `brew upgrade` 更新。通过 npm 全局安装的用户运行：
 
 ```sh
 npm install --global @doublepi123/cox@latest
