@@ -129,9 +129,11 @@ export function LinkedChromeButton({ threadId, browserToggle }: LinkedChromeButt
 
   const generatePairingCode = (local = false) => {
     void perform(async () => {
-      const next = await (
-        local && bridge?.startLocalBrowserLink ? bridge.startLocalBrowserLink : startBrowserLink
-      )(threadId);
+      const next = bridge?.startLocalBrowserLink
+        ? await (local
+            ? bridge.startLocalBrowserLink(threadId)
+            : startBrowserLink(threadId, "manual"))
+        : await startBrowserLink(threadId);
       if (!next) {
         setSetup(null);
         setCopied(null);

@@ -58,7 +58,7 @@ export interface DesktopShellBridge extends DesktopComputerBridge {
   copyFile?(assetUrl: string): Promise<boolean>;
   flushLocalStorage?(): Promise<void>;
   getSystemLanguage?(): string | undefined;
-  startBrowserLink?(threadId: string): Promise<DesktopBrowserLinkSetup | null>;
+  startBrowserLink?(threadId: string, mode?: "manual"): Promise<DesktopBrowserLinkSetup | null>;
   startLocalBrowserLink?(threadId: string): Promise<DesktopBrowserLinkSetup | null>;
   browserLinkStatus?(threadId: string): Promise<DesktopBrowserLinkStatus>;
   revokeBrowserLink?(threadId: string): Promise<void>;

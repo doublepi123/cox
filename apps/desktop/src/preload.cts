@@ -71,8 +71,12 @@ const bridge: DesktopShellBridge = process.argv.includes("--cox-remote=true")
       ...(process.platform === "darwin" || process.platform === "win32"
         ? {
             copyFile: (assetUrl: string) => ipcRenderer.invoke("cox:copy-file", assetUrl),
-            startBrowserLink: (threadId: string) =>
-              ipcRenderer.invoke("cox:browser-link:start", threadId),
+            startBrowserLink: (threadId: string, mode?: "manual") =>
+              ipcRenderer.invoke(
+                "cox:browser-link:start",
+                threadId,
+                mode === "manual" ? false : undefined,
+              ),
             ...(process.platform === "darwin"
               ? {
                   startLocalBrowserLink: (threadId: string) =>

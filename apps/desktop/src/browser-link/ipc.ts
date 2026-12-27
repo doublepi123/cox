@@ -28,38 +28,44 @@ export function installBrowserLink({
   app.on("will-quit", () => local?.close());
   ipcMain.handle("cox:browser-link:start", async (event, threadId: unknown, auto?: boolean) => {
     trusted(event, threadId);
-    const automatic = auto === true && process.platform === "darwin" && app.isPackaged;
+    // Older local backends have only the Generate pairing code entry point.
+    const canPairLocally = process.platform === "darwin" && app.isPackaged;
+    const legacy = canPairLocally && auto === undefined;
+    const automatic = canPairLocally && auto === true;
     if (!canStart())
       throw new Error("Turn on or resume Computer control in Cox before linking Chrome.");
     const parent = BrowserWindow.fromWebContents(event.sender);
     if (!parent || parent.isDestroyed() || !parent.isFocused())
       throw new Error("Open Linked Chrome from the active Cox thread.");
-    const zh = automatic && app.getLocale().startsWith("zh");
+    const zh = canPairLocally && app.getLocale().startsWith("zh");
+    const buttons = [zh ? "取消" : "Cancel"];
+    if (!automatic) buttons.push(zh ? "生成配对码" : "Generate pairing code");
+    if (automatic || legacy) buttons.push(zh ? "一键配对本机 Chrome" : "Pair locally");
     const { response } = await dialog.showMessageBox(parent, {
       title: zh ? "连接 Chrome" : "Link a Chrome tab",
       message: zh
-        ? "将当前会话与本机 Chrome 配对？"
+        ? "将当前会话与 Chrome 配对？"
         : automatic
           ? "Pair this thread with local Chrome?"
           : "Allow this Cox thread to work in one Chrome tab?",
       detail: zh
-        ? "请在 5 分钟内打开 Cox Linked Browser 插件。配对不会共享网页，需在插件里另选标签页。"
-        : automatic
-          ? "For five minutes, only Cox Linked Browser can collect this pairing offer through Chrome Native Messaging. You choose the tab to share separately."
+        ? "请在 5 分钟内打开 Cox Linked Browser 插件。本机配对时选择「信任本机 Cox 并配对」，无需复制配对码。配对后请另选要共享的标签页。"
+        : automatic || legacy
+          ? "Open Cox Linked Browser within five minutes. For local pairing, choose Trust and pair with local Cox. No copying is needed. Choose a tab separately to share it."
           : "You still choose the tab in the Cox Linked Browser extension. The thread can read visible controls and fill ordinary text fields, but sees no cookies or password fields. Each click and file needs your approval. Navigation ends sharing.",
       type: "question",
-      buttons: zh
-        ? ["取消", "本机配对"]
-        : ["Cancel", automatic ? "Pair locally" : "Generate pairing code"],
+      buttons,
       defaultId: 0,
       cancelId: 0,
     });
-    if (response !== 1 || parent.isDestroyed() || event.sender.isDestroyed()) return null;
+    const localSelected = (automatic && response === 1) || (legacy && response === 2);
+    if ((!localSelected && response !== 1) || parent.isDestroyed() || event.sender.isDestroyed())
+      return null;
     trusted(event, threadId);
     if (!canStart() || !parent.isFocused()) return null;
-    if (automatic || local?.threadId === threadId) local?.close();
+    if (localSelected || local?.threadId === threadId) local?.close();
     const setup = await browserLink.start({ threadId });
-    if (!automatic) return setup;
+    if (!localSelected) return setup;
     try {
       const current = () => {
         try {
