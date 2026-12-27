@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { availableParallelism, freemem, loadavg, release } from "node:os";
 import { join } from "node:path";
 
@@ -76,7 +76,7 @@ export function fingerprint(root) {
     ]),
   );
   for (const key of Object.keys(process.env).sort()) {
-    if (/^(COX_|VITE_|VITEST_|PLAYWRIGHT_|NODE_OPTIONS$|PATH$|HOME$)/.test(key)) {
+    if (/^(COX_|VITE_|VITEST_|PLAYWRIGHT_|NODE_ENV$|NODE_OPTIONS$|PATH$|HOME$)/.test(key)) {
       hash.update(JSON.stringify([key, process.env[key]]));
     }
   }
@@ -93,13 +93,8 @@ export function fingerprint(root) {
       continue;
     const path = join(root, file);
     const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (stat && !stat.isSymbolicLink() && !stat.isFile())
-      throw new Error(`Unsupported input: ${file}`);
-    const data = !stat
-      ? null
-      : stat.isSymbolicLink()
-        ? readlinkSync(path)
-        : digest(readFileSync(path));
+    if (stat && !stat.isFile()) throw new Error(`Unsupported input: ${file}`);
+    const data = stat ? digest(readFileSync(path)) : null;
     hash.update(JSON.stringify([file, stat?.mode, data]));
   }
   return hash.digest("hex");
