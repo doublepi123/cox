@@ -59,7 +59,7 @@ try {
         <button onclick="one.showModal()">Review</button><output id="result">Pending</output>
         <dialog id="one"><button onclick="two.showModal()">Details</button>
         <dialog id="two"><button onclick="two.close();one.close();result.textContent=item.value+' / '+city.value">Confirm</button></dialog></dialog>
-        </main><script>window.wasFocused=document.hasFocus();window.addEventListener("focus",()=>{window.wasFocused=true})</script></html>`,
+        </main></html>`,
       );
     },
   );
@@ -898,6 +898,10 @@ try {
   await popup.bringToFront();
   await popup.locator("#backgroundUrl").fill(secureUrl);
   assert.equal(await popup.locator("#sameOrigin").isChecked(), false);
+  await worker.evaluate(() => {
+    self.activatedTabs = [];
+    chrome.tabs.onActivated.addListener(({ tabId }) => self.activatedTabs.push(tabId));
+  });
   await popup.locator("#background").click();
   await setTimeout(800);
   await run("xdotool", ["windowfocus", "--sync", window], { timeout: 5_000 });
@@ -912,10 +916,17 @@ try {
     return tabs.filter((tab) => tab.url === url).map((tab) => ({ active: tab.active }));
   }, secureUrl);
   assert.deepEqual(secureTabs, [{ active: false }]);
-  const secureInspection = await broker.execute("fixture-two", { operation: "inspect" });
-  assert.ok(secureInspection.elements.some((element) => element.name === "Secure action"));
   const backgroundPage = context.pages().find((page) => page.url() === secureUrl);
   assert(backgroundPage);
+  // Playwright forces document.hasFocus() even for inactive tabs by default.
+  const session = await context.newCDPSession(backgroundPage);
+  await session.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+  await backgroundPage.evaluate(() => {
+    window.wasFocused = document.hasFocus();
+    window.addEventListener("focus", () => {
+      window.wasFocused = true;
+    });
+  });
   const backgroundCall = (action) => broker.execute("fixture-two", action);
   const backgroundRef = async (name) => {
     const { elements } = await backgroundCall({ operation: "inspect" });
@@ -931,11 +942,15 @@ try {
     assert.equal(
       await worker.evaluate(async (url) => {
         const tabs = await chrome.tabs.query({});
-        return tabs.find((tab) => tab.url === url)?.active;
+        const target = tabs.find((tab) => tab.url === url);
+        return !target || target.active || self.activatedTabs.includes(target.id);
       }, secureUrl),
       false,
     );
   };
+  await inactive();
+  const secureInspection = await backgroundCall({ operation: "inspect" });
+  assert.ok(secureInspection.elements.some((element) => element.name === "Secure action"));
   await inactive();
   for (const [name, value] of [
     ["Item", "Alpha"],
