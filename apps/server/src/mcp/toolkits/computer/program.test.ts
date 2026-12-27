@@ -142,6 +142,11 @@ it.effect("keeps writes uncertain until asserted and resumes without replay", ()
     });
     const first = yield* executeProgram(program, fake.deps);
     expect(first.status).toBe("uncertain");
+    expect(fake.actions.filter((action) => action.kind === "windows")).toEqual([
+      { kind: "windows" },
+      { kind: "windows", recheckWindowId: "w1" },
+      { kind: "windows" },
+    ]);
     expect(first.receipts).toHaveLength(1);
     expect(first.receipts[0]).toMatchObject({
       step: 1,
@@ -188,7 +193,39 @@ it.effect("rechecks window identity before reusing a bound window", () =>
     });
     const out = yield* executeProgram(program, fake.deps);
     expect(out).toMatchObject({ status: "blocked", failure: { code: "stale-ref" } });
+    expect(fake.actions.at(-1)).toEqual({ kind: "windows", recheckWindowId: "w1" });
     expect(fake.actions.filter((action) => action.kind === "click")).toHaveLength(0);
+  }),
+);
+
+it.effect("checks blank AX values locally without accepting unknown or nonempty fields", () =>
+  Effect.gen(function* () {
+    const program = decode({
+      program: [
+        { op: "window", var: "w", app: "Fixture" },
+        {
+          op: "assert",
+          condition: {
+            kind: "control_exists",
+            control: { window: { window_var: "w" }, title: "City", value: "" },
+          },
+        },
+      ],
+    });
+    for (const [props, expected] of [
+      [{ value: null }, "verified"],
+      [{ value: "" }, "verified"],
+      [{ value: "Paris" }, "blocked"],
+      [{ value: null, evidence: { value: "unknown" } }, "blocked"],
+      [{ value: null, secure: true }, "blocked"],
+    ] as const) {
+      const fake = makeFake({
+        nodes: () => [nodeRecord({ title: "City", role: "AXTextField", ...props })],
+      });
+      expect((yield* executeProgram(program, fake.deps)).status).toBe(expected);
+      expect(fake.actions.at(-1)).toMatchObject({ kind: "uiTree", title: "City" });
+      expect(fake.actions.at(-1)).not.toHaveProperty("value");
+    }
   }),
 );
 

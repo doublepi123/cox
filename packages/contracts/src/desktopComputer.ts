@@ -187,6 +187,7 @@ export const DesktopComputerAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("workflowStatus") }),
   Schema.Struct({
     kind: Schema.Literal("windows"),
+    recheckWindowId: Schema.optional(WindowId),
     app: Schema.optional(Schema.String),
     title: Schema.optional(Schema.String),
   }),

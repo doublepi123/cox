@@ -374,7 +374,7 @@ export interface ProgramDeps<RA = never, RN = never, RS = never> {
   ) => Effect.Effect<SavedScreenshot, ProgramFailure, RS>;
 }
 
-type Runtime<R> = ProgramDeps<R, R, R>;
+type Runtime<R> = ProgramDeps<R, R, R> & { settleWindows: boolean };
 
 interface TraceEntry {
   readonly scrollTarget?: WindowBinding;
@@ -639,9 +639,17 @@ const matchesWindowFilter = (window: ParsedWindow, app?: string, title?: string)
 
 const fetchWindows = <R>(
   deps: Runtime<R>,
+  boundId?: string,
 ): Effect.Effect<{ readonly parsed: ReadonlyArray<ParsedWindow> }, ProgramFailure, R> =>
   Effect.gen(function* () {
-    const reply = yield* deps.action({ kind: "windows" });
+    // Always enumerate live windows. Only discovery and the first read after a write
+    // need the extra macOS settling delay.
+    const reply = yield* deps.action(
+      boundId !== undefined && !deps.settleWindows
+        ? { kind: "windows", recheckWindowId: boundId }
+        : { kind: "windows" },
+    );
+    deps.settleWindows = false;
     if (!Array.isArray(reply.result))
       return yield* Effect.fail(failure("invalid", "The window list was not available."));
     return {
@@ -657,7 +665,7 @@ const currentWindow = <R>(
   deps: Runtime<R>,
 ): Effect.Effect<WindowBinding, ProgramFailure, R> =>
   Effect.gen(function* () {
-    const { parsed } = yield* fetchWindows(deps);
+    const { parsed } = yield* fetchWindows(deps, expected?.id);
     const matches = parsed.filter((window) => window.id === id);
     if (matches.length !== 1)
       return yield* Effect.fail(
@@ -734,7 +742,9 @@ const findControl = <R>(
       windowId: window.id,
       ...(query.role === undefined ? {} : { role: query.role }),
       ...(query.title === undefined ? {} : { title: query.title }),
-      ...(query.value === undefined ? {} : { value: query.value }),
+      // Native substring filtering drops null AX values even for an empty needle.
+      // Let controlMatches check empty values and reject unknown evidence locally.
+      ...(query.value === undefined || query.value === "" ? {} : { value: query.value }),
       ...(query.nativeId === undefined ? {} : { includeNativeId: true }),
       limit,
     };
@@ -984,7 +994,7 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
   deps: ProgramDeps<RA, RN, RS>,
 ): Effect.Effect<ProgramOutcome, never, RA | RN | RS> =>
   Effect.gen(function* () {
-    const runtime: Runtime<RA | RN | RS> = deps;
+    const runtime: Runtime<RA | RN | RS> = { ...deps, settleWindows: true };
     const timeoutMs = input.timeout_ms ?? PROGRAM_LIMITS.defaultTimeoutMs;
     const digest = digestProgram(deps.threadId, input.program, timeoutMs);
     const scope = scopeOf(digest);
@@ -1149,6 +1159,7 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
             state: "uncertain",
             ...(scrollTarget ? { scrollTarget } : {}),
           };
+          runtime.settleWindows = true;
           const result = yield* Effect.result(effect);
           if (result._tag === "Failure") {
             if (uncertainFailure(result.failure.code)) trace.push(receipt);

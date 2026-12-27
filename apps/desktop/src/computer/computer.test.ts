@@ -1335,6 +1335,15 @@ describe("desktop computer host", () => {
     ]);
     await expect(windows("com.apple.calc")).resolves.toMatchObject([{ id: "2" }]);
     await expect(windows("\u6587\u672c")).resolves.toMatchObject([{ id: "1" }]);
+    const recheck = (recheckWindowId: string) =>
+      executor.execute({
+        threadId: "t",
+        threadTitle: "Thread",
+        agent: "Agent",
+        action: { kind: "windows", recheckWindowId },
+      });
+    await expect(recheck("2")).resolves.toEqual([{ id: "2", app: "计算器", pid: 20, title: "" }]);
+    await expect(recheck("closed")).resolves.toEqual([]);
     expect(waits).toEqual([WINDOW_SETTLE_MS, WINDOW_SETTLE_MS, WINDOW_SETTLE_MS]);
     await client.close();
   });

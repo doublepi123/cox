@@ -2244,10 +2244,15 @@ export class ComputerExecutor {
     }
     return delivery;
   }
-  private async windows(threadId: string) {
-    if ((this.options.platform ?? process.platform) === "darwin")
+  private async windows(threadId: string, recheckWindowId?: string) {
+    if (recheckWindowId === undefined && (this.options.platform ?? process.platform) === "darwin")
       await this.waitMs(threadId, WINDOW_SETTLE_MS);
-    const windows = await this.identifyWindows(await this.rpc(threadId, "windows", {}));
+    const windows = await this.identifyWindows(
+      await this.rpc(threadId, "windows", {}),
+      recheckWindowId,
+    );
+    if (recheckWindowId !== undefined)
+      return windows.filter((window) => asComputerRecord(window)?.id === recheckWindowId);
     const identify = this.options.appIdentity;
     if (!identify) return windows;
     return Promise.all(
@@ -2280,7 +2285,7 @@ export class ComputerExecutor {
     const action = request.action;
     if (action.kind === "status") return { state: this.options.state() };
     if (action.kind === "windows") {
-      const windows = await this.windows(request.threadId);
+      const windows = await this.windows(request.threadId, action.recheckWindowId);
       return windows.filter((window) => {
         if (typeof window !== "object" || window === null) return false;
         const fields = window as {
