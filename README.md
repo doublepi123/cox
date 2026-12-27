@@ -22,6 +22,37 @@ It is separate from the local Cox application and does not host agents or user d
 Run `pnpm pages:test` and `pnpm pages:build` to validate and build it. See the
 [website deployment guide](site/README.md#account-homepage) for account-homepage and optional project Pages deployment.
 
+## Quick start (Homebrew)
+
+Choose either installation from the [Cox tap](https://github.com/doublepi123/homebrew-tap).
+Homebrew [requires trust by default since 6.0](https://docs.brew.sh/Tap-Trust).
+Installing by full name automatically trusts just that package.
+
+**Mac desktop (Apple Silicon or Intel)** — open Cox in Applications. The first
+local session downloads the backend from npm. No separate CLI or Node install is needed.
+
+```sh
+brew install --cask doublepi123/tap/cox-desktop
+```
+
+**CLI (macOS or Linux)** — if you already installed Cox globally with npm,
+stop Cox and run `npm uninstall --global @doublepi123/cox` with that npm first.
+
+```sh
+brew install doublepi123/tap/cox
+cox
+```
+
+For `brew info` before installation, short names or an “untrusted tap” error,
+run `brew tap doublepi123/tap`, then `brew trust --cask doublepi123/tap/cox-desktop`
+for Desktop **or** `brew trust --formula doublepi123/tap/cox` for the CLI.
+Retry the command. Older versions without `brew trust` can use the full install
+commands above.
+
+To upgrade, stop Cox and run `brew update`, then `brew upgrade doublepi123/tap/cox`
+for the CLI or `brew upgrade --cask --greedy doublepi123/tap/cox-desktop` for the
+desktop client. The desktop client can also update in the app.
+
 ## Quick start (npm)
 
 ### Desktop client (macOS / Windows)
@@ -81,7 +112,8 @@ selects a separate data directory, useful for an isolated test installation.
 ### Upgrade
 
 Wait for active agent turns to finish, then stop Cox (`Ctrl+C` when running in a terminal).
-Update the package and start it again:
+For a [Homebrew installation](#quick-start-homebrew), use `brew upgrade` instead.
+For a global npm installation, update the package and start it again:
 
 ```sh
 npm install --global @doublepi123/cox@latest

@@ -16,6 +16,44 @@ On Ubuntu hosts restricting user namespaces, `cox browser setup` can install a C
 AppArmor profile for Cox's separately named browser directory. This is an explicit host
 administration step, never an automatic release-install action; it does not replace T3's profile.
 
+## Homebrew
+
+The public [Cox tap](https://github.com/doublepi123/homebrew-tap) owns its
+release pins and runs its own workflow on `main`. `homebrew/` here is a
+reference snapshot, not a deployment source. Review packaging changes against
+the current tap and mirror verified fixes here. Never replace the live tap
+with this snapshot or push the application tree to the tap.
+
+The CLI uses Homebrew Node except on Intel Macs, where the formula pins an
+official Node archive and its SHA-256. Review that pin when updating Node;
+check the `darwin-x64` archive against the upstream `SHASUMS256.txt`. Verify
+the tap on Linux, Apple Silicon and Intel. Both Macs must pass Gatekeeper
+without a bypass. Use disposable data for first launch and upgrade checks.
+
+Exercise each fully qualified install as the first brew command in a separate
+empty `XDG_CONFIG_HOME`. Do not preload with `brew info` or `brew trust`.
+When trust is supported, inspect `brew trust --json=v1` after installation:
+only the selected formula or cask should be trusted, never the whole tap.
+The CI runner uses its preinstalled brew because the setup action implicitly
+trusts the tap under test. Keep the cask's default URL verification and both
+architecture checksums when refreshing versions.
+
+The tap checks upstream every four hours. **Verify and update Cox** also
+accepts a manual `desktop`, `cli` or `both` run. In a clean tap checkout,
+use `ruby scripts/test-update.rb`, `bash scripts/update.sh desktop` and
+`bash scripts/update.sh cli` to reproduce the candidate with Ruby, curl and jq.
+Review `git diff -- Casks Formula`. Desktop selects the highest stable
+`desktop-v*` in the latest 100 releases and requires both client-only DMGs.
+CLI follows npm `latest`, checks SHA-512 and pins SHA-256. A missing desktop
+release, changed same-version digest or downgrade fails closed. Investigate
+the upstream release rather than overwriting the checksum. If one channel
+is blocked, dispatch the other separately.
+
+Only the final job can write to the tap, after testing the same patch on
+all three runners. It needs permission to push a fast-forward to `main`;
+no token for the Cox application repository is required. If the branch
+advances while tests run, start a fresh run instead of force-pushing.
+
 ## Android consumers
 
 CoCode installs the standard `@doublepi123/cox` npm package inside its Alpine/PRoot runtime.

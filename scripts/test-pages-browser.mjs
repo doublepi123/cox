@@ -51,7 +51,7 @@ test("website works under a project subpath on desktop and phones without contac
     await context.route("**/*", (route) =>
       route.request().url().startsWith(`${origin}/`) ? route.continue() : route.abort(),
     );
-    await context.addInitScript(() => {
+    const captureClipboard = () => {
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
         value: {
@@ -60,7 +60,8 @@ test("website works under a project subpath on desktop and phones without contac
           },
         },
       });
-    });
+    };
+    await context.addInitScript(captureClipboard);
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -185,6 +186,41 @@ test("website works under a project subpath on desktop and phones without contac
       /Cox-Desktop-client-only-mac-arm64\.dmg$/,
     );
     await page.locator('[data-desktop-flavor="bundled"]').click();
+    const installs = [
+      [
+        "复制 Homebrew 桌面版安装命令",
+        "brew install --cask doublepi123/tap/cox-desktop",
+        "#desktop",
+        "brew trust --cask doublepi123/tap/cox-desktop",
+      ],
+      [
+        "复制 Homebrew 命令行版安装命令",
+        "brew install doublepi123/tap/cox",
+        "#start",
+        "brew trust --formula doublepi123/tap/cox",
+      ],
+    ];
+    for (const [name, command, section, fallback] of installs) {
+      const copy = page.getByRole("button", { name, exact: true });
+      assert.equal(
+        await copy.evaluate((button) =>
+          button.previousElementSibling.innerText.replace(/^\$ /, ""),
+        ),
+        command,
+      );
+      const help = page.locator(`${section} .brew-help`);
+      assert.equal(await help.locator("p").isVisible(), false);
+      await help.locator("summary").press("Enter");
+      assert.equal(await help.locator("p").isVisible(), true);
+      assert.deepEqual(await help.locator("code").allTextContents(), [
+        "brew tap doublepi123/tap",
+        fallback,
+      ]);
+      await help.locator("summary").press("Enter");
+      await copy.press("Enter");
+      assert.equal(await page.evaluate(() => window.copiedCommand), command);
+      assert.match(await copy.getAttribute("class"), /is-copied/);
+    }
     await page.locator("[data-copy]").first().click();
     assert.equal(await page.evaluate(() => window.copiedCommand), "npx @doublepi123/cox@latest");
     assert.match(await page.getByRole("status").textContent(), /已复制/);
@@ -235,6 +271,12 @@ test("website works under a project subpath on desktop and phones without contac
     assert.equal(await page.locator("[data-demo]").getAttribute("data-agent"), "claude");
     await page.getByRole("button", { name: "Switch to English" }).click();
     assert.equal(await page.locator("html").getAttribute("lang"), "en");
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Copy the Homebrew desktop install command" })
+        .isVisible(),
+      true,
+    );
     assert.match(await page.locator("h1").textContent(), /Your agents/);
     assert.equal(await gatewayHeading.textContent(), "Choose models across connections");
     assert.match(await page.locator("[data-agent-message]").textContent(), /separate interface/);
@@ -442,6 +484,7 @@ test("website works under a project subpath on desktop and phones without contac
     await reduced.route("**/*", (route) =>
       route.request().url().startsWith(`${origin}/`) ? route.continue() : route.abort(),
     );
+    await reduced.addInitScript(captureClipboard);
     const reducedPage = await reduced.newPage();
     const reducedErrors = [];
     reducedPage.on("pageerror", (error) => reducedErrors.push(error.message));
@@ -449,6 +492,25 @@ test("website works under a project subpath on desktop and phones without contac
       if (response.status() >= 400) reducedErrors.push(`${response.status()} ${response.url()}`);
     });
     await reducedPage.goto(`${origin}/cox/`);
+    for (const [name, command, section] of installs) {
+      await reducedPage.locator(`${section} .brew-help summary`).click();
+      assert.ok(
+        await reducedPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      );
+      const button = reducedPage.getByRole("button", { name, exact: true });
+      const box = await button.boundingBox();
+      assert.ok(box && box.width >= 44 && box.height >= 44 && box.x + box.width <= 390);
+      await button.click();
+      assert.equal(await reducedPage.evaluate(() => window.copiedCommand), command);
+    }
+    await reducedPage.evaluate(() => {
+      navigator.clipboard.writeText = async () => {
+        throw new Error("denied");
+      };
+    });
+    await reducedPage.getByRole("button", { name: "复制 Homebrew 命令行版安装命令" }).click();
+    assert.match(await reducedPage.getByRole("status").textContent(), /手动复制/);
+    assert.equal(await reducedPage.locator("#start .is-copied").count(), 0);
     assert.equal(
       await reducedPage.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches),
       true,

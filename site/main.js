@@ -670,6 +670,8 @@ for (const button of document.querySelectorAll("[data-copy]")) {
     try {
       await navigator.clipboard.writeText(button.dataset.copy);
     } catch {
+      clearTimeout(copiedTimeouts.get(button));
+      button.classList.remove("is-copied");
       showToast(messages[language]["copy.failure"]);
       return;
     }
