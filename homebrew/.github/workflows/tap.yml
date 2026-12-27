@@ -51,16 +51,32 @@ jobs:
       HOMEBREW_NO_ANALYTICS: "1"
       HOMEBREW_NO_AUTOREMOVE: "1"
     steps:
-      - uses: Homebrew/actions/setup-homebrew@8cb84bb24421587dec8b6428eaff69339e71b29c
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          stable: true
+          persist-credentials: false
+      - name: Add the runner's Homebrew to PATH
+        if: runner.os == 'Linux'
+        run: echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
       - if: needs.prepare.outputs.patch != ''
         env:
           PATCH: ${{ needs.prepare.outputs.patch }}
         run: printf '%s' "$PATCH" | base64 -d | git apply --index
-      - name: Prepare data retention check
+      - name: Stage the candidate without trusting the tap
         id: marker
         run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/cox-clean"
+          brew --version
+          brew tap doublepi123/tap
+          target=$(brew --repository doublepi123/tap)
+          cp Formula/cox.rb "$target/Formula/cox.rb"
+          cp Casks/cox-desktop.rb "$target/Casks/cox-desktop.rb"
+          if brew command trust >/dev/null 2>&1; then
+            if brew info --formula doublepi123/tap/cox >"$RUNNER_TEMP/info.log" 2>&1; then
+              echo "Expected an untrusted first load to fail" >&2
+              exit 1
+            fi
+            grep -i 'untrusted tap' "$RUNNER_TEMP/info.log"
+          fi
           mkdir -p "$HOME/.cox"
           touch "$HOME/.cox/homebrew-test"
       - name: Check client signature and Gatekeeper
@@ -71,6 +87,10 @@ jobs:
             macos-15-intel) test "$(uname -m)" = x86_64 ;;
             *) exit 1 ;;
           esac
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/cox-cask"
+          if brew command trust >/dev/null 2>&1; then
+            brew trust --cask doublepi123/tap/cox-desktop
+          fi
           brew install --cask doublepi123/tap/cox-desktop
           codesign --verify --deep --strict /Applications/Cox.app
           spctl --assess --type execute --verbose /Applications/Cox.app
@@ -80,6 +100,10 @@ jobs:
       - name: Install and test CLI
         if: ${{ !cancelled() && steps.marker.outcome == 'success' }}
         run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/cox-formula"
+          if brew command trust >/dev/null 2>&1; then
+            brew trust --formula doublepi123/tap/cox
+          fi
           brew install --formula doublepi123/tap/cox
           brew test doublepi123/tap/cox
           brew uninstall --formula doublepi123/tap/cox

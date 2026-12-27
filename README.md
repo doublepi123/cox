@@ -25,11 +25,16 @@ Run `pnpm pages:test` and `pnpm pages:build` to validate and build it. See the
 ## Quick start (Homebrew)
 
 Choose either installation from the [Cox tap](https://github.com/doublepi123/homebrew-tap).
+On first use with Homebrew 7+, add the tap and trust only the selected package
+before `brew info` or installation. If an older brew reports an unknown command
+for `brew command trust`, skip just the `brew trust` line.
 
 **Mac desktop (Apple Silicon or Intel)** — open Cox in Applications. The first
 local session downloads the backend from npm. No separate CLI or Node install is needed.
 
 ```sh
+brew tap doublepi123/tap
+brew trust --cask doublepi123/tap/cox-desktop
 brew install --cask doublepi123/tap/cox-desktop
 ```
 
@@ -37,6 +42,8 @@ brew install --cask doublepi123/tap/cox-desktop
 stop Cox and run `npm uninstall --global @doublepi123/cox` with that npm first.
 
 ```sh
+brew tap doublepi123/tap
+brew trust --formula doublepi123/tap/cox
 brew install doublepi123/tap/cox
 cox
 ```

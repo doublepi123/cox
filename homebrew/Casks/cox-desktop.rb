@@ -9,8 +9,7 @@ cask "cox-desktop" do
     sha256 "8c0e41ae84bd2ddae46bec24e3d10d8b82561ece66733b0f8611350c319032a5"
   end
 
-  url "https://github.com/doublepi123/cox/releases/download/desktop-v#{version}/cox-desktop-#{version}-client-only-mac-#{arch}.dmg",
-      verified: "github.com/doublepi123/cox/"
+  url "https://github.com/doublepi123/cox/releases/download/desktop-v#{version}/cox-desktop-#{version}-client-only-mac-#{arch}.dmg"
   name "Cox"
   desc "Desktop workspace for coding agents"
   homepage "https://doublepi.dev/"

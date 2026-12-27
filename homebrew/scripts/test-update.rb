@@ -48,7 +48,11 @@ Dir.mktmpdir do |dir|
     run_update("desktop", [release.merge(assets: assets.take(1))], error: "Expected exactly one")
     older = release.merge(tag_name: "desktop-v999.9.0")
     preview = release.merge(tag_name: "desktop-v999.11.0", prerelease: true)
+    original = File.read("Casks/cox-desktop.rb")
     updated = run_update("desktop", [preview, older, release])
+    abort "Unexpected change outside desktop version and checksums" unless
+      updated.lines.reject { |line| line.match?(/^\s+(version|sha256) "/) } ==
+      original.lines.reject { |line| line.match?(/^\s+(version|sha256) "/) }
     hashes = updated.scan(/sha256 "([a-f0-9]+)"/).flatten
     abort "Wrong architecture hashes" unless hashes == %w[arm64 x64].map { |arch| Digest::SHA256.hexdigest(arch) }
     run_update("desktop", [older], error: "Refusing downgrade")

@@ -19,16 +19,21 @@ Cox 是一个面向编码智能体的 Web 界面和桌面客户端，派生自 [
 ## 通过 Homebrew 快速开始
 
 从 [Cox Tap](https://github.com/doublepi123/homebrew-tap#中文) 选择一种安装方式即可。
+Homebrew 7+ 首次使用时，先添加仓库并只信任要安装的包，再执行 `brew info` 或安装命令。旧版若执行 `brew command trust` 提示命令不存在，只跳过 `brew trust` 那一行。
 
 **Mac 桌面版（Apple Silicon 或 Intel）**：安装后从「应用程序」打开 Cox。首次使用本地模式时会联网从 npm 下载后端，无需另装命令行版或 Node.js。
 
 ```sh
+brew tap doublepi123/tap
+brew trust --cask doublepi123/tap/cox-desktop
 brew install --cask doublepi123/tap/cox-desktop
 ```
 
 **命令行版（macOS 或 Linux）**：如果之前用 npm 全局安装过 Cox，请先停止 Cox，并用原来的 npm 执行 `npm uninstall --global @doublepi123/cox`。
 
 ```sh
+brew tap doublepi123/tap
+brew trust --formula doublepi123/tap/cox
 brew install doublepi123/tap/cox
 cox
 ```
