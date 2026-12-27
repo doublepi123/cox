@@ -5,6 +5,50 @@ export interface ChannelRow {
   readonly channel: UsageModelChannel;
 }
 
+export type ChannelGrouping = "channel" | "model";
+export interface ChannelGroup extends ChannelRow {
+  readonly key: string;
+  readonly title: string;
+  readonly by: ChannelGrouping;
+  readonly members: readonly ChannelRow[];
+}
+
+export function channelKey({ environment, channel: c }: ChannelRow) {
+  return JSON.stringify([
+    environment.environmentId,
+    c.provider,
+    c.instanceId,
+    c.serviceId,
+    c.channelId,
+  ]);
+}
+
+export function groupedChannels(rows: readonly ChannelRow[], by: ChannelGrouping) {
+  const groups = new Map<string, ChannelRow[]>();
+  for (const row of rows) {
+    const key =
+      by === "channel" ? channelKey(row) : (row.channel.logicalModelId ?? row.channel.model);
+    const members = groups.get(key);
+    if (members) members.push(row);
+    else groups.set(key, [row]);
+  }
+  const result: ChannelGroup[] = [];
+  for (const [key, members] of groups) {
+    const first = members[0];
+    if (!first) continue;
+    result.push({
+      ...first,
+      by,
+      key,
+      members,
+      title: by === "channel" ? channelName(first.channel) : key,
+      channel:
+        members.length === 1 ? first.channel : { ...first.channel, ...channelTotals(members) },
+    });
+  }
+  return result;
+}
+
 export const channelColumns = {
   name: "Channel / model",
   tokens: "Tokens",
@@ -20,7 +64,7 @@ export function channelName(channel: UsageModelChannel) {
   return channel.channelName ?? channel.channelId ?? channel.serviceName;
 }
 
-export function firstOutput(channel: UsageModelChannel) {
+export function firstOutput(channel: Pick<UsageModelChannel, "outputs" | "firstOutputMs">) {
   return channel.outputs && channel.firstOutputMs !== undefined
     ? channel.firstOutputMs / channel.outputs
     : null;
@@ -38,6 +82,10 @@ export function channelTotals(rows: readonly ChannelRow[]) {
     costUsd: 0,
     reportedAttempts: 0,
     pricedAttempts: 0,
+    firstOutputMs: 0,
+    outputs: 0,
+    elapsedMs: 0,
+    failovers: 0,
   };
   for (const { channel } of rows) {
     totals.attempts += channel.attempts;
@@ -46,14 +94,18 @@ export function channelTotals(rows: readonly ChannelRow[]) {
     totals.costUsd += channel.costUsd;
     totals.reportedAttempts += channel.reportedAttempts;
     totals.pricedAttempts += channel.pricedAttempts;
+    totals.firstOutputMs += channel.firstOutputMs ?? 0;
+    totals.outputs += channel.firstOutputMs === undefined ? 0 : (channel.outputs ?? 0);
+    totals.elapsedMs += channel.elapsedMs;
+    totals.failovers += channel.failovers;
   }
   return totals;
 }
 
-function sortValue(channel: UsageModelChannel, column: ChannelColumn) {
+function sortValue({ channel, title }: ChannelGroup, column: ChannelColumn) {
   switch (column) {
     case "name":
-      return channelName(channel);
+      return title;
     case "tokens":
       return channel.reportedAttempts ? channel.totalTokens : null;
     case "cost":
@@ -65,17 +117,16 @@ function sortValue(channel: UsageModelChannel, column: ChannelColumn) {
   }
 }
 
-export function channelView(
+export function matchingChannels(
   rows: readonly ChannelRow[],
   filter: {
     readonly source: string;
     readonly query: string;
-    readonly sort: ChannelSort;
   },
 ) {
-  const { source, query, sort } = filter;
+  const { source, query } = filter;
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = rows.filter(({ environment, channel: c }) => {
+  return rows.filter(({ environment, channel: c }) => {
     if (source && c.instanceId !== source) return false;
     if (!terms.length) return true;
     const text = [
@@ -92,9 +143,12 @@ export function channelView(
       .toLowerCase();
     return terms.every((term) => text.includes(term));
   });
-  return matches.sort((a, b) => {
-    const left = sortValue(a.channel, sort.column);
-    const right = sortValue(b.channel, sort.column);
+}
+
+export function sortChannels(groups: readonly ChannelGroup[], sort: ChannelSort) {
+  return groups.toSorted((a, b) => {
+    const left = sortValue(a, sort.column);
+    const right = sortValue(b, sort.column);
     if (left === null || right === null) return Number(left === null) - Number(right === null);
     const difference =
       typeof left === "number" && typeof right === "number"

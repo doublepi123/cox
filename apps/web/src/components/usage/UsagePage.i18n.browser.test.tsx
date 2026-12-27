@@ -164,6 +164,18 @@ it("keeps historical model figures and filters on screen on mobile", async () =>
     expect(provider.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
     await expect.element(page.getByText("缓存读取", { exact: true })).toBeVisible();
     await expect.element(page.getByText("缓存写入", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "模型渠道" })).not.toBeInTheDocument();
+    await page.getByRole("button", { name: /查看渠道/ }).click();
+    await expect
+      .element(page.getByRole("combobox", { name: "用量指标" }))
+      .toHaveTextContent("渠道");
+    expect(JSON.parse(localStorage.getItem(preferenceKey) ?? "{}")).toMatchObject({
+      metric: "channels",
+      windowDays: 1,
+    });
+    await expect
+      .element(page.getByText("当前数据缺少分时记录，暂时无法显示渠道趋势。"))
+      .toBeVisible();
     await expect.element(page.getByRole("heading", { name: "模型渠道" })).toBeVisible();
     const channelSection = page
       .getByRole("heading", { name: "模型渠道" })
@@ -178,9 +190,11 @@ it("keeps historical model figures and filters on screen on mobile", async () =>
     expect(channelSection.textContent).toContain("Backup · Beta pool · same-id");
     expect(channelSection.textContent).toContain("agent / backup / beta-pool");
     await expect.element(page.getByText("125 ms", { exact: true })).toBeVisible();
-    await expect.element(page.getByText("32 ms", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("definition").filter({ hasText: "32 ms" })).toBeVisible();
     await expect.element(page.getByText("1 (100.0%)", { exact: true })).toBeVisible();
     await expect.element(page.getByText("1 (50.0%)", { exact: true })).toBeVisible();
+    await page.getByRole("combobox", { name: "用量指标" }).click();
+    await page.getByRole("option", { name: "令牌" }).click();
     await button.click();
     await expect
       .element(

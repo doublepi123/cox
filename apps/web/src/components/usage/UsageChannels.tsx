@@ -7,13 +7,19 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import {
   channelColumns,
+  channelKey,
   channelTotals,
-  channelView,
+  matchingChannels,
+  groupedChannels,
+  sortChannels,
+  type ChannelGrouping,
   type ChannelRow,
   type ChannelSort,
   type ChannelColumn,
 } from "./usageChannelMetrics";
 import { UsageChannelRow } from "./UsageChannelRow";
+import type { UsageSummaryInput } from "@t3tools/contracts";
+import { ChannelOverview } from "./ChannelOverview";
 
 const pageSize = 12;
 const columns: readonly ChannelColumn[] = ["name", "tokens", "cost", "success", "latency"];
@@ -22,16 +28,28 @@ export function UsageChannels({
   rows,
   metric,
   multipleEnvironments,
+  window,
+  hour12 = false,
+  pending = false,
+  incomplete = false,
 }: {
   readonly rows: readonly ChannelRow[];
   readonly metric: "tokens" | "cost";
   readonly multipleEnvironments: boolean;
+  readonly window?: UsageSummaryInput;
+  readonly hour12?: boolean;
+  readonly pending?: boolean;
+  readonly incomplete?: boolean;
 }) {
   const { t } = useTranslation();
   const locale = useFormattingLocale();
-  const top = useRef<HTMLElement>(null);
+  const top = useRef<HTMLDivElement>(null);
+  const [by, setBy] = useState<ChannelGrouping>("channel");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState("");
+  const [service, setService] = useState("");
+  const [model, setModel] = useState("");
+  const [issues, setIssues] = useState(false);
   const [page, setPage] = useState(0);
   const [manual, setManual] = useState<ChannelSort | null>(null);
   const [previousMetric, setPreviousMetric] = useState(metric);
@@ -43,8 +61,18 @@ export function UsageChannels({
   const sources = new Map(rows.map(({ channel }) => [channel.instanceId, channel.provider]));
   const source = sources.has(selected) ? selected : "";
   const sort = manual ?? { column: metric, ascending: false };
-  const view = channelView(rows, { source, query, sort });
-  const total = channelTotals(view);
+  const services = new Map(rows.map(({ channel: c }) => [c.serviceId, c.serviceName]));
+  const models = new Set(rows.map(({ channel: c }) => c.logicalModelId ?? c.model));
+  const serviceId = services.has(service) ? service : "";
+  const modelId = models.has(model) ? model : "";
+  const matches = matchingChannels(rows, { source, query }).filter(
+    ({ channel: c }) =>
+      (!serviceId || serviceId === c.serviceId) &&
+      (!modelId || modelId === (c.logicalModelId ?? c.model)) &&
+      (!issues || (c.attempts > 0 && c.successes / c.attempts < 0.95)),
+  );
+  const view = sortChannels(groupedChannels(matches, by), sort);
+  const total = channelTotals(matches);
   const pages = Math.max(1, Math.ceil(view.length / pageSize));
   const current = Math.min(page, pages - 1);
   const visible = view.slice(current * pageSize, (current + 1) * pageSize);
@@ -84,17 +112,33 @@ export function UsageChannels({
       })}
     </div>
   );
+  if (!rows.length)
+    return (
+      <section aria-busy={pending} className="space-y-2">
+        <h2 className="text-base font-semibold">{t("Model channels")}</h2>
+        <p role="status" className="py-10 text-center text-sm text-muted-foreground">
+          {pending
+            ? t("Refreshing channel usage…")
+            : incomplete
+              ? t("Some environments could not report channel usage.")
+              : t(
+                  "No channel attempts in this selection. Try a longer period or another provider.",
+                )}
+        </p>
+      </section>
+    );
   return (
-    <section ref={top} className="@container/channels min-w-0 border-t pt-3">
+    <section aria-busy={pending} className="@container/channels min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="text-base font-semibold">{t("Model channels")}</h2>
           <span aria-live="polite" className="text-xs text-muted-foreground tabular-nums">
-            {t("{rows} rows · {attempts} attempts · {tokens} tokens · {cost}", {
-              rows: formatCount(view.length, locale),
-              attempts: formatCount(total.attempts, locale),
-              tokens,
-              cost,
+            {t("{channels} channels · {models} models", {
+              channels: formatCount(new Set(matches.map(channelKey)).size, locale),
+              models: formatCount(
+                new Set(matches.map(({ channel }) => channel.logicalModelId ?? channel.model)).size,
+                locale,
+              ),
             })}
           </span>
         </div>
@@ -141,39 +185,107 @@ export function UsageChannels({
             </select>
           ))}
       </div>
-      {(rows.length > 6 || query) && (
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <input
-            type="search"
-            aria-label={t("Search channels or models")}
-            placeholder={t("Search channels or models")}
-            value={query}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        {services.size > 1 && (
+          <select
+            className="h-9 min-w-24 max-w-full flex-1 rounded-md border bg-background px-2 text-sm @xl/channels:max-w-48"
+            value={serviceId}
+            aria-label={t("Model service")}
             onChange={(e) => {
-              setQuery(e.target.value);
+              setService(e.target.value);
               setPage(0);
             }}
-            className="h-9 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm"
-          />
-          {(query || source) && (
-            <button
-              type="button"
-              className="text-xs underline"
-              onClick={() => {
-                setQuery("");
-                changeSource("");
-              }}
-            >
-              {t("Clear filters")}
-            </button>
-          )}
-          {pages > 1 && (
-            <span className="text-xs tabular-nums">
-              {current + 1} / {pages}
-            </span>
-          )}
-          {controls}
-        </div>
+          >
+            <option value="">{t("All services")}</option>
+            {[...services].map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        )}
+        {models.size > 1 && (
+          <select
+            className="h-9 min-w-24 max-w-full flex-1 rounded-md border bg-background px-2 text-sm @xl/channels:max-w-48"
+            value={modelId}
+            aria-label={t("Model")}
+            onChange={(e) => {
+              setModel(e.target.value);
+              setPage(0);
+            }}
+          >
+            <option value="">{t("All models")}</option>
+            {[...models].toSorted().map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+        )}
+        <button
+          type="button"
+          aria-pressed={issues}
+          onClick={() => {
+            setIssues(!issues);
+            setPage(0);
+          }}
+          className="h-9 rounded-md border px-2 text-xs hover:bg-muted aria-pressed:bg-red-500/10 aria-pressed:text-red-700 dark:aria-pressed:text-red-300"
+        >
+          {t("Success below 95%")}
+        </button>
+        <input
+          type="search"
+          aria-label={t("Search channels or models")}
+          placeholder={t("Search channels or models")}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPage(0);
+          }}
+          className="h-9 min-w-0 flex-auto basis-44 rounded-md border bg-background px-3 text-sm @max-md/channels:basis-full"
+        />
+        {(query || source || issues || serviceId || modelId) && (
+          <button
+            type="button"
+            className="text-xs underline"
+            onClick={() => {
+              setQuery("");
+              setModel("");
+              setService("");
+              setIssues(false);
+              changeSource("");
+            }}
+          >
+            {t("Clear filters")}
+          </button>
+        )}
+      </div>
+      {pending && <p role="status">{t("Refreshing channel usage…")}</p>}
+      {incomplete && <p role="status">{t("Some environments could not report channel usage.")}</p>}
+      {window && view.length > 0 && (
+        <ChannelOverview rows={matches} window={window} hour12={hour12} />
       )}
+      <div ref={top} className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <ToggleGroup
+          aria-label={t("Group by")}
+          value={[by]}
+          onValueChange={([value]) => {
+            if (value === "channel" || value === "model") {
+              setBy(value);
+              setPage(0);
+            }
+          }}
+        >
+          <Toggle value="channel">{t("By channel")}</Toggle>
+          <Toggle value="model">{t("By model")}</Toggle>
+        </ToggleGroup>
+        {pages > 1 && (
+          <div className="flex items-center gap-2 text-xs tabular-nums">
+            {current + 1} / {pages}
+            {controls}
+          </div>
+        )}
+      </div>
       <label className="flex items-center justify-between gap-2 border-y py-1 text-xs text-muted-foreground @md/channels:hidden">
         {t("Sort channels")}
         <select
@@ -234,18 +346,9 @@ export function UsageChannels({
           </tr>
         </thead>
         {visible.map((row) => {
-          const c = row.channel;
           return (
             <UsageChannelRow
-              key={JSON.stringify([
-                row.environment.environmentId,
-                c.provider,
-                c.instanceId,
-                c.serviceId,
-                c.channelId,
-                c.logicalModelId,
-                c.model,
-              ])}
+              key={`${by}:${row.key}`}
               row={row}
               multipleEnvironments={multipleEnvironments}
               totalTokens={total.totalTokens}

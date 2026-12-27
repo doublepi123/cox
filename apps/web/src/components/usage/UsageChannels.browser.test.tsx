@@ -1,4 +1,6 @@
 import { expect, it } from "vite-plus/test";
+import { UsageDay } from "@t3tools/contracts";
+import { channelSeries } from "./channelSeries";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { UsageChannels } from "./UsageChannels";
@@ -32,6 +34,42 @@ async function viewport(width: number) {
   await page.viewport(width, 844);
   return { [Symbol.asyncDispose]: () => page.viewport(414, 896) };
 }
+
+it("compares the top five channels and keeps filtered group totals independent of the chart", async () => {
+  await using _viewport = await viewport(1200);
+  const day = UsageDay.make("2026-12-26");
+  const rows = Array.from({ length: 7 }, (_, i) => {
+    const row = channel(i);
+    const timeline = [{ ...row.channel, period: day, firstOutputMs: i * 100, outputs: 1 }];
+    return { ...row, channel: { ...row.channel, timeline } };
+  });
+  expect(channelSeries(rows, [day, "2026-12-27"], "success")).toEqual([13 / 15, null]);
+  expect(channelSeries(rows, [day], "first")).toEqual([300]);
+  await using _screen = await render(
+    <UsageChannels
+      rows={rows}
+      metric="tokens"
+      multipleEnvironments={false}
+      window={{ sinceDay: day, untilDay: UsageDay.make("2026-12-27"), timeZone: "UTC" }}
+    />,
+  );
+  const legend = () =>
+    Array.from(document.querySelectorAll("figcaption li"), (li) => li.textContent);
+  expect(legend()).toHaveLength(6);
+  expect(legend().at(-1)).toBe("Other2");
+  await page.getByText("Top 5 by tokens + other").click();
+  await page.getByRole("checkbox", { name: /Pool 6/ }).click();
+  expect(legend()).toHaveLength(1);
+  expect(legend()[0]).toContain("Pool 6");
+  await page.getByRole("button", { name: "By model" }).click();
+  expect(document.querySelectorAll("tbody")).toHaveLength(1);
+  expect(document.querySelector("tfoot")?.textContent).toContain("13 / 15");
+  await page.getByRole("button", { name: /alias · 7 routes/ }).click();
+  expect(document.querySelectorAll("tbody details")).toHaveLength(7);
+  await page.getByRole("button", { name: "Success below 95%" }).click();
+  expect(document.querySelector("tfoot")?.textContent).toContain("7 / 9");
+  expect(legend()[0]).toContain("Pool 1");
+});
 
 it("sorts all matches before paging, scopes totals to the filter and recovers from empty search", async () => {
   await using _viewport = await viewport(1200);

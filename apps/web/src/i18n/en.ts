@@ -7446,6 +7446,32 @@ export const en = {
   "Usage metric": "Usage metric",
   Totals: "Totals",
   "Model channels": "Model channels",
+  "View channels": "View channels",
+  "{count} attempts · {rate} success": "{count} attempts · {rate} success",
+  "Group by": "Group by",
+  "By channel": "By channel",
+  "By model": "By model",
+  "{count} routes": "{count} routes",
+  "All services": "All services",
+  "All models": "All models",
+  "Success below 95%": "Success below 95%",
+  "Channel trends": "Channel trends",
+  "Comparing {count} channels": "Comparing {count} channels",
+  "Find a channel": "Find a channel",
+  "Automatic selection": "Automatic selection",
+  "Compare channels": "Compare channels",
+  "Top 5 by tokens + other": "Top 5 by tokens + other",
+  "Select up to five channels. Only the chart changes.":
+    "Select up to five channels. Only the chart changes.",
+  "No measurements for this metric.": "No measurements for this metric.",
+  "Inspect time period": "Inspect time period",
+  "Refreshing channel usage…": "Refreshing channel usage…",
+  "Some environments could not report channel usage.":
+    "Some environments could not report channel usage.",
+  "No channel attempts in this selection. Try a longer period or another provider.":
+    "No channel attempts in this selection. Try a longer period or another provider.",
+  "Channel history is unavailable for this selection.":
+    "Channel history is unavailable for this selection.",
   "Channel / model": "Channel / model",
   "Success rate": "Success rate",
   "First output / mean": "First output / mean",
@@ -7456,8 +7482,7 @@ export const en = {
   "Search channels or models": "Search channels or models",
   "No matching channels": "No matching channels",
   "View total ({count})": "View total ({count})",
-  "{rows} rows · {attempts} attempts · {tokens} tokens · {cost}":
-    "{rows} rows · {attempts} attempts · {tokens} tokens · {cost}",
+  "{channels} channels · {models} models": "{channels} channels · {models} models",
   "{count} unpriced": "{count} unpriced",
   "Copy service ID": "Copy service ID",
   "Clipboard unavailable. Select and copy the service ID:":

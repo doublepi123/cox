@@ -82,6 +82,7 @@ import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { UsageChannels } from "./UsageChannels";
+import { channelTotals, type ChannelRow } from "./usageChannelMetrics";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
@@ -187,6 +188,7 @@ export function UsagePage() {
   const shortcutTitle = (
     option: (typeof METRIC_OPTIONS)[number] | (typeof WINDOW_OPTIONS)[number],
   ) => {
+    if (!option.command) return t(option.label);
     const shortcut = shortcutLabelForCommand(keybindings, option.command, {
       context: { usagePageOpen: true },
     });
@@ -201,6 +203,7 @@ export function UsagePage() {
     ),
   }));
   const metric = preferences.metric;
+  const [channelMetric, setChannelMetric] = useState<"tokens" | "cost">("tokens");
   const showingLimits = metric === "limits";
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
@@ -222,6 +225,13 @@ export function UsagePage() {
   } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
+  const channels = (shown?.environments ?? []).flatMap((environment) =>
+    (environment.summary?.modelChannels ?? []).flatMap((channel) =>
+      channel.provider !== undefined && hiddenProviders.has(channel.provider)
+        ? []
+        : [{ environment, channel }],
+    ),
+  );
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
@@ -260,6 +270,8 @@ export function UsagePage() {
     });
   };
   const selectMetric = (nextMetric: UsageMetric) => {
+    if (nextMetric === "channels" && (metric === "cost" || metric === "tokens"))
+      setChannelMetric(metric);
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
@@ -305,6 +317,7 @@ export function UsagePage() {
       else modalActionsRef.current?.close();
       return;
     }
+    if (!command) return;
     const metricOption = METRIC_OPTIONS.find((option) => option.command === command);
     const periodOption = WINDOW_OPTIONS.find((option) => option.command === command);
     if (!metricOption && !periodOption) return;
@@ -536,7 +549,11 @@ export function UsagePage() {
           <UsageModalClose />
         </header>
 
-        <ScrollArea sizing="flex" observeContent>
+        <ScrollArea
+          key={metric === "channels" ? "channels" : "overview"}
+          sizing="flex"
+          observeContent
+        >
           <WorkspacePageContainer width="wide">
             {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
@@ -569,10 +586,21 @@ export function UsagePage() {
                   </p>
                 ))}
               </div>
+            ) : metric === "channels" ? (
+              <UsageChannels
+                rows={channels}
+                metric={channelMetric}
+                multipleEnvironments={shown.environments.length > 1}
+                window={shownWindow}
+                hour12={hour12}
+                pending={showingKept || isPartial}
+                incomplete={selectedEnvironments.some((environment) => environment.error !== null)}
+              />
             ) : (
               <UsageOverview
                 merged={merged}
-                channelEnvironments={shown.environments}
+                channels={channels}
+                onViewChannels={() => selectMetric("channels")}
                 shownWindow={shownWindow}
                 hour12={hour12}
                 days={days}
@@ -589,7 +617,7 @@ export function UsagePage() {
           </WorkspacePageContainer>
         </ScrollArea>
       </div>
-      {showingLimits ? null : (
+      {showingLimits || metric === "channels" ? null : (
         <UsageModelDialogHost
           models={merged.models}
           environments={shown?.environments ?? selectedEnvironments}
@@ -620,7 +648,8 @@ export function UsagePage() {
 }
 
 function UsageOverview({
-  channelEnvironments,
+  channels,
+  onViewChannels,
   merged,
   shownWindow,
   hour12,
@@ -635,7 +664,8 @@ function UsageOverview({
   onSelectModel,
 }: {
   readonly merged: MergedUsage;
-  readonly channelEnvironments: readonly EnvironmentUsageStatus[];
+  readonly channels: readonly ChannelRow[];
+  readonly onViewChannels: () => void;
   readonly shownWindow: UsageSummaryInput;
   readonly hour12: boolean;
   readonly days: readonly string[];
@@ -696,13 +726,7 @@ function UsageOverview({
     0,
   );
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
-  const channels = channelEnvironments.flatMap((environment) =>
-    (environment.summary?.modelChannels ?? []).flatMap((channel) =>
-      channel.provider !== undefined && hiddenProviders.has(channel.provider)
-        ? []
-        : [{ environment, channel }],
-    ),
-  );
+  const routed = channelTotals(channels);
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
@@ -857,11 +881,25 @@ function UsageOverview({
       </section>
 
       {channels.length > 0 && (
-        <UsageChannels
-          rows={channels}
-          metric={metric}
-          multipleEnvironments={channelEnvironments.length > 1}
-        />
+        <button
+          type="button"
+          onClick={onViewChannels}
+          className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-y py-2 text-sm hover:bg-muted/50"
+        >
+          <span className="font-medium">{t("Model channels")}</span>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {t("{count} attempts · {rate} success", {
+              count: formatCount(routed.attempts, locale),
+              rate: routed.attempts
+                ? formatPercent(routed.successes / routed.attempts, 1, locale)
+                : "—",
+            })}
+          </span>
+          <span className="ms-auto inline-flex items-center gap-1 text-xs">
+            {t("View channels")}
+            <ChevronDownIcon className="size-4 -rotate-90" />
+          </span>
+        </button>
       )}
 
       <section className="flex flex-col gap-2">

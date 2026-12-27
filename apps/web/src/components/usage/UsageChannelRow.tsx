@@ -3,7 +3,7 @@ import { ChevronDownIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useFormattingLocale, useTranslation } from "../../i18n";
 import { cn } from "../../lib/utils";
-import { channelName, firstOutput, meanLatency, type ChannelRow } from "./usageChannelMetrics";
+import { channelName, firstOutput, meanLatency, type ChannelGroup } from "./usageChannelMetrics";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { ChannelDetails } from "./ChannelDetails";
 
@@ -17,7 +17,7 @@ export function UsageChannelRow({
   totalTokens,
   multipleEnvironments,
 }: {
-  readonly row: ChannelRow;
+  readonly row: ChannelGroup;
   readonly totalTokens: number;
   readonly multipleEnvironments: boolean;
 }) {
@@ -29,13 +29,19 @@ export function UsageChannelRow({
   const unpriced = c.reportedAttempts - c.pricedAttempts;
   const rate = c.attempts ? c.successes / c.attempts : null;
   const model = c.logicalModelId ? `${c.logicalModelId} → ${c.model}` : c.model;
-  const secondary = [
-    model,
-    c.channelName || c.channelId ? c.serviceName : null,
-    multipleEnvironments ? environment.label : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const grouped = row.members.length > 1;
+  const groupedModel = row.by === "model" && grouped;
+  const secondary = groupedModel
+    ? t("{count} routes", { count: row.members.length })
+    : row.by === "model"
+      ? channelName(c)
+      : [
+          grouped ? t("{count} models", { count: row.members.length }) : model,
+          c.channelName || c.channelId ? c.serviceName : null,
+          multipleEnvironments ? environment.label : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
   return (
     <tbody className="border-b border-border/60 @max-3xl/channels:block">
       <tr className="relative cursor-pointer hover:bg-muted/40 focus-within:bg-muted/40 *:px-2 *:py-3 @max-3xl/channels:grid @max-3xl/channels:grid-cols-3 @max-3xl/channels:items-center @max-3xl/channels:gap-y-1 @max-3xl/channels:py-2 @max-3xl/channels:text-center @max-3xl/channels:*:py-0">
@@ -43,25 +49,29 @@ export function UsageChannelRow({
           <button
             type="button"
             aria-expanded={expanded}
-            aria-label={`${channelName(c)} · ${c.instanceId} · ${secondary}`}
+            aria-label={[row.title, groupedModel ? null : c.instanceId, secondary]
+              .filter(Boolean)
+              .join(" · ")}
             onClick={() => setExpanded(!expanded)}
             className="block w-full min-w-0 text-left after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring @max-3xl/channels:pr-6"
           >
             <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-semibold" title={channelName(c)}>
-                {channelName(c)}
+              <span className="truncate font-semibold" title={row.title}>
+                {row.title}
               </span>
-              <span className="inline-flex max-w-[45%] shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                <span
-                  className="size-2 shrink-0 rounded-full"
-                  style={{
-                    backgroundColor: c.provider
-                      ? PROVIDER_PRESENTATION[c.provider].color
-                      : "currentColor",
-                  }}
-                />
-                <span className="truncate">{c.instanceId}</span>
-              </span>
+              {!groupedModel && (
+                <span className="inline-flex max-w-[45%] shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                  <span
+                    className="size-2 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: c.provider
+                        ? PROVIDER_PRESENTATION[c.provider].color
+                        : "currentColor",
+                    }}
+                  />
+                  <span className="truncate">{c.instanceId}</span>
+                </span>
+              )}
             </span>
             <span className="mt-0.5 block truncate text-xs text-muted-foreground" title={secondary}>
               {secondary}
@@ -131,7 +141,42 @@ export function UsageChannelRow({
       {expanded && (
         <tr className="@max-3xl/channels:block">
           <td colSpan={5} className="bg-muted/40 p-3 text-left @max-3xl/channels:block">
-            <ChannelDetails channel={c} />
+            {!grouped ? (
+              <ChannelDetails channel={c} />
+            ) : (
+              <div className="max-h-80 divide-y overflow-auto">
+                {row.members.map(({ channel: item, environment: env }) => (
+                  <details
+                    className="py-2"
+                    key={JSON.stringify([
+                      env.environmentId,
+                      item.provider,
+                      item.instanceId,
+                      item.serviceId,
+                      item.channelId,
+                      item.logicalModelId,
+                      item.model,
+                    ])}
+                  >
+                    <summary className="cursor-pointer text-xs leading-6 wrap-anywhere">
+                      <span className="font-medium">
+                        {row.by === "model"
+                          ? `${channelName(item)} · ${item.instanceId}`
+                          : item.logicalModelId
+                            ? `${item.logicalModelId} → ${item.model}`
+                            : item.model}
+                      </span>
+                      {multipleEnvironments ? ` · ${env.label}` : ""} · {item.successes} /{" "}
+                      {item.attempts} ·{" "}
+                      {item.reportedAttempts ? formatTokens(item.totalTokens, locale) : "—"}{" "}
+                      {t("Tokens")} · {item.pricedAttempts ? formatUsd(item.costUsd, locale) : "—"}{" "}
+                      · {duration(firstOutput(item))} / {duration(meanLatency(item))}
+                    </summary>
+                    <ChannelDetails channel={item} />
+                  </details>
+                ))}
+              </div>
+            )}
           </td>
         </tr>
       )}
