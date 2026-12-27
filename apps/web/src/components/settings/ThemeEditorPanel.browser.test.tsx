@@ -108,6 +108,9 @@ async function renderBesideSettings() {
       />
     </>,
   );
+  // Settings normally finishes its initial focus before the editor receives input.
+  const settings = screen.getByRole("dialog", { name: "Settings" });
+  await expect.poll(() => settings.element().contains(document.activeElement)).toBe(true);
   return {
     onSettingsOpenChange,
     onEditorOpenChange,
@@ -376,6 +379,7 @@ describe("ThemeEditorPanel", () => {
     await pressImeEscapes(input);
     expect(view.onEditorOpenChange).not.toHaveBeenCalled();
     expect(view.onSettingsOpenChange).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(input);
     await userEvent.keyboard("{Escape}");
 
     expect(view.onEditorOpenChange).toHaveBeenCalledWith(false);
