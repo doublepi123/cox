@@ -59,7 +59,7 @@ const shared = {
 const ProgramTool = Tool.make("computer_program", {
   ...shared,
   description:
-    "Prefer one bounded program for a known sequence in an observed window. Resolve a unique window_var. Verify every write locally with expect or wait before the next write. Stop for an unexpected page, takeover or uncertain result. Scroll uses a preceding full screenshot step (save=false), known pixel coordinates, dx/dy and a new control_exists condition on the same window_var. Omitted delivery stays background. Use foreground only when explicitly chosen. Never replay uncertain writes. Resume with the same program and continuation token. No scripts, shell, direct filesystem or credentials. Internal Cox threads only.",
+    "Prefer one bounded program for a known sequence in an observed window. Resolve a unique window_var. Verify every write locally with expect or wait before the next write. Stop for an unexpected page, takeover or uncertain result. Scroll uses a preceding full screenshot step (save=false), known pixel coordinates, dx/dy and a new control_exists condition on the same window_var. Omitted delivery stays background. Only when explicitly chosen, set delivery=foreground on each relevant step. Cox acquires or reuses control for the verified target there. Skip separate computer_foreground and focus polling before the program. Re-observe after a mismatch or change. Never replay uncertain writes. Resume with the same program and continuation token. No scripts, shell, direct filesystem or credentials. Internal Cox threads only.",
   parameters: ComputerProgramInput,
   success: ProgramOutcome,
 })

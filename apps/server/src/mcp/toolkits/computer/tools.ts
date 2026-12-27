@@ -369,7 +369,7 @@ const ElementTool = Tool.make("computer_element", {
 const ForegroundTool = Tool.make("computer_foreground", {
   ...shared,
   description:
-    'Select a window for explicit foreground control, or reuse foreground control for the same verified target. Explain what will be done in reason. Once computer control is enabled, execution is direct without approval: pass delivery:"foreground" to computer_click, computer_press, computer_type, computer_scroll, computer_element, or computer_workflow, which automatically acquires or reuses foreground control for the verified target without a prior computer_foreground call. Do not ask for a separate chat confirmation or tell the user to switch apps, stop input, or do the action manually. A `stopped` failure or user takeover means stop and tell the user; never retry around it.',
+    'Select a window for explicit foreground control, or reuse foreground control for the same verified target. For computer_program use explicit foreground delivery on the relevant steps when chosen, without this extra call. Explain what will be done in reason. Once computer control is enabled, execution is direct without approval: pass delivery:"foreground" to computer_click, computer_press, computer_type, computer_scroll, computer_element, or computer_workflow, which automatically acquires or reuses foreground control for the verified target without a prior computer_foreground call. Do not ask for a separate chat confirmation or tell the user to switch apps, stop input, or do the action manually. A `stopped` failure or user takeover means stop and tell the user; never retry around it.',
   parameters: Schema.Struct({ window_id: WindowId, reason: Schema.String }),
   success: Result,
 })

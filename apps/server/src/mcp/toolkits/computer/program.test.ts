@@ -543,6 +543,9 @@ it.effect("runs a form, nested dialogs and a verified scroll in one bounded prog
       ...fake.deps,
       action: (request) => {
         if (request.kind === "element") expect(request.ref).toBe("node" + stage);
+        if (request.kind === "element" || request.kind === "scroll")
+          expect(request.delivery).toBe("foreground");
+        expect(request.kind).not.toBe("foreground");
         if (["fillForm", "element", "scroll"].includes(request.kind)) stage++;
         return action(request);
       },
