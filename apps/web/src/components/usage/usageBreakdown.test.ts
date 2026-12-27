@@ -1,7 +1,21 @@
 import type { ModelTotals } from "@t3tools/shared/usageMerge";
 import { describe, expect, it } from "vite-plus/test";
 
-import { breakdownHourLabel, cacheHitRate, costPerMillionTokens } from "./usageBreakdown";
+import { makeWindow } from "@t3tools/shared/usageFormat";
+import {
+  breakdownHourLabel,
+  cacheHitRate,
+  costPerMillionTokens,
+  usageWindowEndpoints,
+} from "./usageBreakdown";
+
+it("keeps rolling minutes in the viewer's zone instead of rounding to chart buckets", () => {
+  const window = makeWindow(1, new Date("2026-12-27T14:37:00Z"), "hour");
+  expect(usageWindowEndpoints({ ...window, timeZone: "Asia/Shanghai" }, "zh-CN", false)).toEqual({
+    start: "12月26日 22:37",
+    end: "12月27日 22:37",
+  });
+});
 
 it("distinguishes matching endpoint hours over spring forward", () => {
   const first = "2026-03-08T06:00:00.000Z";

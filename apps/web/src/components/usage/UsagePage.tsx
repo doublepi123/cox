@@ -46,7 +46,6 @@ import {
   enumerateDays,
   enumerateHourStarts,
   formatCount,
-  formatDateTimeShort,
   formatDayShort,
   formatPercent,
   formatTokens,
@@ -91,6 +90,7 @@ import {
   sortModelsByTokens,
   speedCostSegments,
   tokenTypeSegments,
+  usageWindowEndpoints,
 } from "./usageBreakdown";
 import {
   METRIC_OPTIONS,
@@ -379,10 +379,7 @@ export function UsagePage() {
         (presentation.serverConfig?.providers ?? []).some(usesChatGptSharing),
     );
 
-  const windowLabel =
-    shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
-      ? `${formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale)} to ${formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale)}`
-      : `${formatDayShort(shownWindow.sinceDay)} to ${formatDayShort(shownWindow.untilDay)}`;
+  const windowLabel = t("{start} to {end}", usageWindowEndpoints(shownWindow, locale, hour12));
   const topbarContent = (
     <div className="grid w-full min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 py-2 @2xl/usage-header:grid-cols-[minmax(0,1fr)_auto] @4xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel="Usage breadcrumb" className="min-w-0">
@@ -413,7 +410,10 @@ export function UsagePage() {
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {!showingLimits ? (
-        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
+        <span
+          className="hidden min-w-0 truncate text-xs text-muted-foreground @6xl/usage-header:block"
+          title={windowLabel}
+        >
           {windowLabel}
         </span>
       ) : null}

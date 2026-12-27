@@ -1,4 +1,4 @@
-import type { UsageTokenTotals } from "@t3tools/contracts";
+import type { UsageSummaryInput, UsageTokenTotals } from "@t3tools/contracts";
 import {
   isModelCostUnknown,
   splitOutputTokens,
@@ -9,6 +9,23 @@ import {
 
 import type { ShareSegment } from "./UsageShareBar";
 import { formatDateTimeShort, formatHourShort } from "@t3tools/shared/usageFormat";
+
+export function usageWindowEndpoints(window: UsageSummaryInput, locale: string, hour12: boolean) {
+  const { sinceTime, untilTime, sinceDay, untilDay, timeZone } = window;
+  const hourly = window.resolution === "hour" && sinceTime && untilTime;
+  const formatter = new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    ...(sinceDay.slice(0, 4) === untilDay.slice(0, 4) ? {} : { year: "numeric" }),
+    ...(hourly
+      ? { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: hour12 ? "h12" : "h23" }
+      : { timeZone: "UTC" }),
+  });
+  return {
+    start: formatter.format(new Date(hourly ? sinceTime : sinceDay)),
+    end: formatter.format(new Date(hourly ? untilTime : untilDay)),
+  };
+}
 
 export function breakdownHourLabel(
   hourStart: string,
