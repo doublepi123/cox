@@ -190,6 +190,7 @@ function ThreadComputerPanel({
   };
 
   const mode = snapshot?.mode;
+  const idle = mode === "active" && !snapshot?.owner && !snapshot?.windowId;
   const receipt = snapshot?.receipt;
   const uncertain = receipt?.uncertain === true;
   const busy = pendingAction !== null;
@@ -278,7 +279,7 @@ function ThreadComputerPanel({
                   <Badge
                     size="control"
                     variant={
-                      mode === "active"
+                      mode === "active" && !idle
                         ? "success"
                         : mode === "paused"
                           ? "warning"
@@ -287,13 +288,15 @@ function ThreadComputerPanel({
                             : "secondary"
                     }
                   >
-                    {mode ? t(MODE_LABELS[mode]) : t("Unknown")}
+                    {idle ? t("Idle") : mode ? t(MODE_LABELS[mode]) : t("Unknown")}
                   </Badge>
-                  <Badge size="control" variant={snapshot.foreground ? "success" : "secondary"}>
-                    {snapshot.foreground
-                      ? t("Target window is in the foreground")
-                      : t("Target window is not in the foreground")}
-                  </Badge>
+                  {snapshot.windowId ? (
+                    <Badge size="control" variant={snapshot.foreground ? "success" : "secondary"}>
+                      {snapshot.foreground
+                        ? t("Target window is in the foreground")
+                        : t("Target window is not in the foreground")}
+                    </Badge>
+                  ) : null}
                 </div>
                 <p className="text-muted-foreground">
                   {snapshot.owner

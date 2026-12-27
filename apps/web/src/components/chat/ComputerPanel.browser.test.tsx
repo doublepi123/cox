@@ -39,6 +39,31 @@ function baseSnapshot(overrides: Partial<ComputerPanelSnapshot> = {}): ComputerP
   };
 }
 
+it("shows an unowned session without a target as idle and omits focus claims", async () => {
+  using _language = englishLanguage();
+  using _bridge = stubGlobal("coxDesktop", {
+    getComputerPanel: async (): Promise<ComputerPanelSnapshot> => ({
+      threadId: "panel-thread",
+      mode: "active",
+      owner: null,
+      activities: [],
+      foreground: false,
+    }),
+    controlComputerPanel: vi.fn(async () => {}),
+  });
+  await using _screen = await render(
+    <ComputerPanel
+      open
+      threadId="panel-thread"
+      threadRef={threadRef}
+      onClose={() => {}}
+      onOpenSettings={() => {}}
+    />,
+  );
+  await expect.element(page.getByText("Idle", { exact: true })).toBeVisible();
+  expect(document.body.textContent).not.toContain("Target window is");
+});
+
 it("shows the live preview, pointer, highlight and activity while shown", async () => {
   using _language = englishLanguage();
   const getComputerPanel = vi.fn(async () => baseSnapshot());
