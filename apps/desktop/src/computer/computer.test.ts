@@ -919,7 +919,7 @@ describe("desktop computer host", () => {
       kind: "uiTree",
       keyWindowBefore: null,
       keyWindowAfter: null,
-      rpcTimings: { "ax.query": { count: 1 } },
+      rpcTimings: { windows: { count: 2 }, "ax.query": { count: 1 } },
     });
     expect(entries[1]).toMatchObject({
       threadId: "t",

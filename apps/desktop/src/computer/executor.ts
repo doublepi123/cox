@@ -1110,8 +1110,14 @@ export class ComputerExecutor {
   ) {
     const target = { windowId, identity, threadId: caller.threadId };
     await this.verifyAuthorizedWindow(target, guard);
-    await this.dropStaleForeground(caller.threadId, windowId, identity);
-    return this.recordApproved(caller.threadId, windowId, identity);
+    return this.bindCurrentTarget(target, guard);
+  }
+  private async bindCurrentTarget(target: AuthorizedWindow, guard: () => void) {
+    const { threadId, windowId, identity } = target;
+    guard();
+    await this.dropStaleForeground(threadId, windowId, identity);
+    guard();
+    return this.recordApproved(threadId, windowId, identity);
   }
   private async authorizeAction(
     caller: ComputerCaller,
@@ -1148,6 +1154,8 @@ export class ComputerExecutor {
     const identity = known?.identity ?? (await this.currentTarget(caller.threadId, windowId));
     if (!identity)
       throw { code: "stale-ref", message: "Cox could not identify the selected window." };
+    if (action.kind === "uiTree" || action.kind === "screenshot" || action.kind === "zoom")
+      return this.bindCurrentTarget({ threadId: caller.threadId, windowId, identity }, guard);
     return this.bindTarget(caller, windowId, identity, guard);
   }
   execute(
