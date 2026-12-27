@@ -1776,9 +1776,20 @@ export const make = Effect.gen(function* () {
     const deadline = startedAt + firstPolicy.budgetMs;
     let attempts = 0;
     const failures: string[] = [];
-    let previous: { name: string; status: number } | undefined;
+    let previous: { name: string; status: number; serviceId: string } | undefined;
     let lastError: ModelServiceRequestFailure | undefined;
     for (const [index, candidate] of routes.entries()) {
+      const serviceId = candidate.ref.serviceId;
+      if (
+        lastError &&
+        routeFailure(lastError) === "credential" &&
+        previous?.serviceId !== serviceId
+      )
+        break;
+      const credentialPool =
+        candidate.channel !== undefined &&
+        (routes[index - 1]?.ref.serviceId === serviceId ||
+          routes[index + 1]?.ref.serviceId === serviceId);
       const now = yield* Clock.currentTimeMillis;
       const multi = routes.length > 1 || (!restricted && Boolean(candidate.channel));
       if (multi && (now >= deadline || attempts >= firstPolicy.maxAttempts)) break;
@@ -1811,6 +1822,7 @@ export const make = Effect.gen(function* () {
         enabled,
         tracking,
         multi,
+        credentialPool,
         channel,
         attempts,
         startedAt,
@@ -1841,7 +1853,12 @@ export const make = Effect.gen(function* () {
         Effect.catchTag("ModelServiceRequestFailure", (error) =>
           Effect.gen(function* () {
             const failure = routeFailure(error);
-            if (failure && (failure !== "quota" || candidate.channel))
+            if (
+              failure &&
+              (failure !== "quota" || candidate.channel) &&
+              (failure !== "credential" ||
+                (credentialPool && error.terminationReason === "channel_failed"))
+            )
               lease?.fail(failure, yield* Clock.currentTimeMillis, error.retryAfterMs);
             return error;
           }),
@@ -1852,7 +1869,7 @@ export const make = Effect.gen(function* () {
       lastError = result;
       attempts += result.attempts ?? 1;
       failures.push(`${name}: HTTP ${result.status}`);
-      previous = { name, status: result.status };
+      previous = { name, status: result.status, serviceId };
       if (result.terminationReason !== "channel_failed") break;
       scheduler.forget(candidate);
     }
@@ -1897,6 +1914,7 @@ export const make = Effect.gen(function* () {
     enabled: initialEnabled,
     tracking,
     multi,
+    credentialPool,
     channel,
     attempts,
     startedAt,
@@ -1919,6 +1937,7 @@ export const make = Effect.gen(function* () {
     readonly enabled: Effect.Effect<boolean>;
     readonly tracking: ForwardTracking;
     readonly multi: boolean;
+    readonly credentialPool: boolean;
     readonly channel: RecoveryProgress["channel"];
     readonly attempts: number;
     readonly startedAt: number;
@@ -2427,7 +2446,8 @@ export const make = Effect.gen(function* () {
               status: candidate.status,
               elapsedMs: (yield* Clock.currentTimeMillis) - headersStarted,
             });
-            if (candidate.status !== 401 || !dynamicRoute || routeReplayClaimed) return candidate;
+            if (candidate.status !== 401 || !dynamicRoute || credentialPool || routeReplayClaimed)
+              return candidate;
             routeReplayClaimed = true;
             yield* Scope.close(requestScope, Exit.void);
             if (!(yield* enabled))
@@ -3254,6 +3274,7 @@ export const make = Effect.gen(function* () {
         ? {
             nextChannel: (error: ModelServiceRequestFailure) => {
               const kind = routeFailure(error);
+              if (kind === "credential") return credentialPool;
               return (
                 kind !== undefined &&
                 (kind !== "quota" || runtime?.binding.allowPaidFallback === true)

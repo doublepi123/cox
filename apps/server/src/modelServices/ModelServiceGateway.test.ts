@@ -607,6 +607,151 @@ const routingHarness = Effect.fn("ModelGateway.test.routingHarness")(function* (
 });
 
 it.layer(layer)("model routing", (it) => {
+  it.effect.each([
+    { status: 504, code: "permission_error", messages: false },
+    { status: 504, code: "permission_error", messages: true },
+    { status: 401, code: "invalid_api_key", messages: false },
+    { status: 403, code: "permission_error", messages: true },
+    { status: 401, code: "unknown", messages: true },
+    { status: 403, code: "unknown", messages: false },
+    { status: 400, code: "authentication_error", messages: false },
+    { status: 400, code: "invalid_api_key", messages: true },
+    { status: 400, code: "permission_error", messages: true },
+  ])(
+    "fails over a sticky credential pool on $status $code (messages=$messages)",
+    ({ status, code, messages }) =>
+      Effect.gen(function* () {
+        const models = [{ id: "gpt-5", capabilities: null }];
+        const path = messages ? "/v1/messages" : "/v1/responses";
+        const body = messages
+          ? { ...routingChat, max_tokens: 128 }
+          : { model: "gpt-5", input: "hi" };
+        const h = yield* harness({
+          driver: "omo",
+          binding: { routingMode: "model", modelIds: [], sources: [{ serviceId, modelIds: [] }] },
+          service: decodeService({
+            name: "Enterprise",
+            driver: { kind: "plugin:accounts" },
+            protocols: [messages ? "anthropic-messages" : "openai-responses"],
+            schedulingPolicy: "sticky",
+            channelOverrides: { agent: { priority: 10 }, application: { priority: 20 } },
+            models,
+            recovery: {
+              ...service.recovery,
+              retryEnabled: true,
+              retryNonTransientErrors: true,
+              maxAttempts: 2,
+            },
+          }),
+          plugins: {
+            ...pluginHost(({ channelId }) =>
+              Effect.succeed({
+                baseUrl: "https://accounts.test",
+                headers: { authorization: `Bearer fixture-${channelId}` },
+              }),
+            ),
+            channels: () =>
+              Effect.succeed(["application", "agent"].map((id) => ({ id, name: id, models }))),
+          },
+          respond(request) {
+            if (request.headers.authorization === "Bearer fixture-agent") {
+              const error = { type: code, message: "agent_authorization_unavailable" };
+              return Response.json(
+                messages ? { type: "error", error } : { error: { code, ...error } },
+                { status },
+              );
+            }
+            return Response.json(
+              messages
+                ? {
+                    id: "msg_backup",
+                    type: "message",
+                    role: "assistant",
+                    content: [{ type: "text", text: "recovered safely" }],
+                    stop_reason: "end_turn",
+                  }
+                : { id: "resp_backup", ...responsesAnswer },
+            );
+          },
+        });
+        const endpoint = `/api/model-gateway${path}` as const;
+        const routes = HttpRouter.add("POST", endpoint, h.gateway.handle);
+        const services = yield* Layer.build(
+          HttpRouter.serve(routes, { disableListenLog: true, disableLogger: true }).pipe(
+            Layer.provideMerge(NodeHttpServer.layerTest),
+          ),
+        );
+        const outgoing = yield* HttpClientRequest.bodyJson(
+          HttpClientRequest.post(endpoint).pipe(
+            HttpClientRequest.setHeader("authorization", `Bearer ${h.token}`),
+          ),
+          body,
+        );
+        const response = yield* Context.get(services, HttpClient.HttpClient).execute(outgoing);
+        const text = yield* response.text;
+        if (process.env.COX_TEST_ROUTING_EVIDENCE === "1")
+          process.stdout.write(
+            JSON.stringify({
+              endpoint,
+              body,
+              status,
+              code,
+              response: response.status,
+              headers: response.headers,
+              text,
+            }) + "\n",
+          );
+        expect(response.status, text).toBe(200);
+        expect(text).toContain("recovered safely");
+        expect((yield* h.invoke(path, body)).status).toBe(200);
+        expect(h.calls.map((call) => call.headers.authorization)).toEqual([
+          "Bearer fixture-agent",
+          "Bearer fixture-application",
+          "Bearer fixture-application",
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { status: 403, code: "permission_error", fallback: true },
+    { status: 403, code: "content_policy_violation", fallback: false },
+    { status: 403, code: "insufficient_quota", fallback: false },
+    { status: 499, code: "permission_error", fallback: false },
+  ])(
+    "preserves the last upstream error for a static credential pool on $status $code",
+    ({ status, code, fallback }) =>
+      Effect.gen(function* () {
+        const other = ModelServiceId.make("unrelated-service");
+        const models = [{ id: "gpt-5", capabilities: null }];
+        const h = yield* harness({
+          driver: "omo",
+          binding: { ...ompBinding([serviceId, other]), routingMode: "model" },
+          services: { [other]: { ...service, models } },
+          service: decodeService({
+            ...service,
+            models,
+            staticChannels: [
+              { id: "A", name: "A", apiKey: "fixture-primary" },
+              { id: "B", name: "B", apiKey: "fixture-secondary" },
+            ],
+          }),
+          respond: (request) =>
+            request.headers.authorization === "Bearer fixture-primary"
+              ? routingError(status, code)
+              : routingError(401, "invalid_api_key"),
+        });
+        const result = yield* h.invoke(routingPath, routingChat);
+        expect(result.status).toBe(fallback ? 401 : status);
+        expect(JSON.parse(result.text).error).toMatchObject({
+          source: "upstream",
+          code: fallback ? "invalid_api_key" : code,
+          attempts: fallback ? 2 : 1,
+        });
+        expect(h.calls).toHaveLength(fallback ? 2 : 1);
+        expect(result.text).not.toContain("fixture-");
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("an unavailable backup catalog cannot block a healthy primary", () =>
     Effect.gen(function* () {
       const backup = ModelServiceId.make("unavailable-backup");

@@ -2,10 +2,26 @@ import type { ModelServiceTarget } from "@t3tools/shared/modelServices";
 import type { ModelServiceRequestFailure } from "./recovery.ts";
 import { reportChannelCooldown } from "./channelStatus.ts";
 
-export type RouteFailure = "transport" | "overload" | "limited" | "missing" | "quota";
+export type RouteFailure =
+  | "transport"
+  | "overload"
+  | "limited"
+  | "missing"
+  | "quota"
+  | "credential";
 
 export function routeFailure(error: ModelServiceRequestFailure): RouteFailure | undefined {
-  if (error.status === 401 || error.status === 403 || error.status === 499) return;
+  if (error.status === 499) return;
+  if (
+    error.source === "upstream" &&
+    (["invalid_api_key", "authentication_error", "permission_error"].includes(error.code ?? "") ||
+      ((error.status === 401 || error.status === 403) &&
+        (!error.code ||
+          error.code === "upstream_http_error" ||
+          error.code === "upstream_stream_error")))
+  )
+    return "credential";
+  if (error.status === 401 || error.status === 403) return;
   if (
     error.code === "upstream_transport_error" ||
     error.code === "upstream_response_headers_timeout"
