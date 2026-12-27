@@ -81,6 +81,7 @@ import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
+import { UsageChannels } from "./UsageChannels";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
@@ -856,78 +857,11 @@ function UsageOverview({
       </section>
 
       {channels.length > 0 && (
-        <section className="flex min-w-0 flex-col gap-2">
-          <h2 className="text-sm font-medium text-foreground">{t("Model channels")}</h2>
-          <p className="text-xs text-muted-foreground">
-            {t(
-              "Upstream attempts are shown separately, not added to transcript totals. Costs include only priced attempts with reported usage.",
-            )}
-          </p>
-          {channels.map(({ environment, channel }) => {
-            const channelLabel = channel.channelName ?? channel.channelId;
-            return (
-              <div
-                key={JSON.stringify([
-                  environment.environmentId,
-                  channel.instanceId,
-                  channel.serviceId,
-                  channel.logicalModelId,
-                  channel.model,
-                  channel.channelId ?? null,
-                ])}
-                className="flex flex-col gap-2 border-t py-2"
-              >
-                <p className="text-sm wrap-anywhere">
-                  {channelEnvironments.length > 1 ? `${environment.label} · ` : null}
-                  {channel.serviceName}
-                  {channelLabel ? ` · ${channelLabel}` : ""} ·{" "}
-                  {channel.logicalModelId ? `${channel.logicalModelId} → ` : null}
-                  {channel.model}
-                  <span className="ms-2 text-xs text-muted-foreground">
-                    {channel.instanceId} / {channel.serviceId}
-                    {channel.channelId ? ` / ${channel.channelId}` : ""}
-                  </span>
-                </p>
-                <dl className="grid grid-cols-2 gap-3 text-xs tabular-nums sm:grid-cols-4">
-                  {[
-                    [t("Attempts"), formatCount(channel.attempts, locale)],
-                    [
-                      t("Successes"),
-                      `${formatCount(channel.successes, locale)} (${formatPercent(channel.successes / channel.attempts, undefined, locale)})`,
-                    ],
-                    [
-                      t("Failovers (success rate)"),
-                      channel.failovers && channel.successfulFailovers !== undefined
-                        ? `${formatCount(channel.failovers, locale)} (${formatPercent(channel.successfulFailovers / channel.failovers, undefined, locale)})`
-                        : formatCount(channel.failovers, locale),
-                    ],
-                    [
-                      t("Mean time to first output"),
-                      channel.outputs && channel.firstOutputMs !== undefined
-                        ? `${formatCount(Math.round(channel.firstOutputMs / channel.outputs), locale)} ms`
-                        : "—",
-                    ],
-                    [
-                      t("Mean latency"),
-                      `${formatCount(Math.round(channel.elapsedMs / channel.attempts), locale)} ms`,
-                    ],
-                    [
-                      t("Tokens"),
-                      channel.reportedAttempts ? formatTokens(channel.totalTokens, locale) : "—",
-                    ],
-                    [t("Priced attempts"), `${channel.pricedAttempts} / ${channel.attempts}`],
-                    [t("Cost"), channel.pricedAttempts ? formatUsd(channel.costUsd, locale) : "—"],
-                  ].map(([label, value]) => (
-                    <div key={label}>
-                      <dt className="text-muted-foreground">{label}</dt>
-                      <dd>{value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            );
-          })}
-        </section>
+        <UsageChannels
+          rows={channels}
+          metric={metric}
+          multipleEnvironments={channelEnvironments.length > 1}
+        />
       )}
 
       <section className="flex flex-col gap-2">

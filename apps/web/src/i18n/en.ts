@@ -7446,6 +7446,23 @@ export const en = {
   "Usage metric": "Usage metric",
   Totals: "Totals",
   "Model channels": "Model channels",
+  "Channel / model": "Channel / model",
+  "Success rate": "Success rate",
+  "First output / mean": "First output / mean",
+  "Sort by mean latency": "Sort by mean latency",
+  "Channel source": "Channel source",
+  "Sort channels": "Sort channels",
+  "All sources": "All sources",
+  "Search channels or models": "Search channels or models",
+  "No matching channels": "No matching channels",
+  "View total ({count})": "View total ({count})",
+  "{rows} rows · {attempts} attempts · {tokens} tokens · {cost}":
+    "{rows} rows · {attempts} attempts · {tokens} tokens · {cost}",
+  "{count} unpriced": "{count} unpriced",
+  "Copy service ID": "Copy service ID",
+  "Clipboard unavailable. Select and copy the service ID:":
+    "Clipboard unavailable. Select and copy the service ID:",
+  "Unreported attempts": "Unreported attempts",
   "Upstream attempts are shown separately, not added to transcript totals. Costs include only priced attempts with reported usage.":
     "Upstream attempts are shown separately, not added to transcript totals. Costs include only priced attempts with reported usage.",
   Successes: "Successes",

@@ -7065,6 +7065,23 @@ export const zh = {
   "Usage metric": "用量指标",
   Totals: "总计",
   "Model channels": "模型渠道",
+  "Channel / model": "渠道 / 模型",
+  "Success rate": "成功率",
+  "First output / mean": "首字 / 平均耗时",
+  "Sort by mean latency": "按平均耗时排序",
+  "Channel source": "渠道来源",
+  "Sort channels": "渠道排序",
+  "All sources": "全部来源",
+  "Search channels or models": "搜索渠道或模型",
+  "No matching channels": "没有匹配的渠道",
+  "View total ({count})": "当前视图合计（{count} 条）",
+  "{rows} rows · {attempts} attempts · {tokens} tokens · {cost}":
+    "共 {rows} 条 · {attempts} 次尝试 · {tokens} 令牌 · {cost}",
+  "{count} unpriced": "{count} 次未定价",
+  "Copy service ID": "复制服务 ID",
+  "Clipboard unavailable. Select and copy the service ID:":
+    "剪贴板不可用，请手动选择并复制服务 ID：",
+  "Unreported attempts": "未上报用量次数",
   "Upstream attempts are shown separately, not added to transcript totals. Costs include only priced attempts with reported usage.":
     "上游请求单独统计，不计入会话记录总计。费用仅包含上报用量且已定价的请求。",
   Successes: "成功次数",

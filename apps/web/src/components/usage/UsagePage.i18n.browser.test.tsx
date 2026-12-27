@@ -169,6 +169,12 @@ it("keeps historical model figures and filters on screen on mobile", async () =>
       .getByRole("heading", { name: "模型渠道" })
       .element()
       .closest("section")!;
+    const details = page.getByRole("button", { name: /Beta pool/ });
+    await expect.element(details).toHaveAttribute("aria-expanded", "false");
+    expect(channelSection.textContent).not.toContain("agent / backup / beta-pool");
+    expect(channelSection.textContent).not.toContain("次未定价");
+    await details.click();
+    await expect.element(details).toHaveAttribute("aria-expanded", "true");
     expect(channelSection.textContent).toContain("Backup · Beta pool · same-id");
     expect(channelSection.textContent).toContain("agent / backup / beta-pool");
     await expect.element(page.getByText("125 ms", { exact: true })).toBeVisible();

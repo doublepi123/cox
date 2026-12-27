@@ -1,0 +1,140 @@
+import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+import { ChevronDownIcon, TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
+import { useFormattingLocale, useTranslation } from "../../i18n";
+import { cn } from "../../lib/utils";
+import { channelName, firstOutput, meanLatency, type ChannelRow } from "./usageChannels";
+import { PROVIDER_PRESENTATION } from "./usageProviders";
+import { ChannelDetails } from "./ChannelDetails";
+
+function duration(value: number | null) {
+  if (value === null) return "—";
+  return value >= 1000 ? `${(value / 1000).toFixed(1)}s` : `${Math.round(value)} ms`;
+}
+
+export function UsageChannelRow({
+  row,
+  totalTokens,
+  multipleEnvironments,
+}: {
+  readonly row: ChannelRow;
+  readonly totalTokens: number;
+  readonly multipleEnvironments: boolean;
+}) {
+  const { t } = useTranslation();
+  const locale = useFormattingLocale();
+  const [expanded, setExpanded] = useState(false);
+  const { channel: c, environment } = row;
+  const share = totalTokens && c.reportedAttempts ? c.totalTokens / totalTokens : null;
+  const unpriced = c.reportedAttempts - c.pricedAttempts;
+  const rate = c.attempts ? c.successes / c.attempts : null;
+  const model = c.logicalModelId ? `${c.logicalModelId} → ${c.model}` : c.model;
+  const secondary = [
+    model,
+    c.channelName || c.channelId ? c.serviceName : null,
+    multipleEnvironments ? environment.label : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <tbody className="border-b border-border/60 @max-3xl/channels:block">
+      <tr className="relative cursor-pointer hover:bg-muted/40 focus-within:bg-muted/40 *:px-2 *:py-3 @max-3xl/channels:grid @max-3xl/channels:grid-cols-3 @max-3xl/channels:items-center @max-3xl/channels:gap-y-1 @max-3xl/channels:py-2 @max-3xl/channels:text-center @max-3xl/channels:*:py-0">
+        <th scope="row" className="min-w-0 text-left font-normal @max-3xl/channels:col-span-3">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={`${channelName(c)} · ${c.instanceId} · ${secondary}`}
+            onClick={() => setExpanded(!expanded)}
+            className="block w-full min-w-0 text-left after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring @max-3xl/channels:pr-6"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate font-semibold" title={channelName(c)}>
+                {channelName(c)}
+              </span>
+              <span className="inline-flex max-w-[45%] shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                <span
+                  className="size-2 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: c.provider
+                      ? PROVIDER_PRESENTATION[c.provider].color
+                      : "currentColor",
+                  }}
+                />
+                <span className="truncate">{c.instanceId}</span>
+              </span>
+            </span>
+            <span className="mt-0.5 block truncate text-xs text-muted-foreground" title={secondary}>
+              {secondary}
+            </span>
+            <ChevronDownIcon
+              className={cn(
+                "absolute right-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground @max-3xl/channels:top-5",
+                expanded && "rotate-180",
+              )}
+            />
+          </button>
+        </th>
+        <td className="font-semibold">
+          {c.reportedAttempts ? formatTokens(c.totalTokens, locale) : "—"}
+          {share !== null && (
+            <div className="mt-0.5 flex items-center justify-end gap-1.5 text-xs font-normal text-muted-foreground @max-3xl/channels:justify-center">
+              <div
+                aria-hidden
+                className="h-1 w-12 min-w-0 overflow-hidden rounded-full bg-border @max-3xl/channels:w-6"
+              >
+                <div
+                  className="h-full rounded-full bg-blue-700 dark:bg-blue-400"
+                  style={{ width: `${share * 100}%`, minWidth: share > 0 ? 1 : 0 }}
+                />
+              </div>
+              {share > 0 && share < 0.01 ? "<1%" : formatPercent(share, 1, locale)}
+            </div>
+          )}
+        </td>
+        <td className="font-semibold wrap-anywhere">
+          {c.pricedAttempts ? formatUsd(c.costUsd, locale) : "—"}
+          {unpriced > 0 && (
+            <div className="mt-0.5 text-xs font-normal text-orange-800 dark:text-orange-300">
+              {t("{count} unpriced", { count: formatCount(unpriced, locale) })}
+            </div>
+          )}
+        </td>
+        <td>
+          {rate === null ? (
+            "—"
+          ) : (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[13px] font-semibold",
+                rate < 0.95
+                  ? "bg-red-500/10 text-red-700 dark:text-red-300"
+                  : rate < 0.99
+                    ? "bg-orange-500/10 text-orange-800 dark:text-orange-300"
+                    : "bg-green-600/10 text-green-800 dark:text-green-300",
+              )}
+            >
+              {rate < 0.95 && <TriangleAlertIcon className="size-3.5" />}
+              {formatPercent(rate, 1, locale)}
+            </span>
+          )}
+          <div className="mt-0.5 text-xs text-muted-foreground">
+            {formatCount(c.successes, locale)} / {formatCount(c.attempts, locale)}
+          </div>
+        </td>
+        <td className="font-semibold @max-3xl/channels:col-span-3 @max-3xl/channels:text-xs @3xl/channels:pr-9!">
+          <span className="font-normal text-muted-foreground @3xl/channels:hidden">
+            {t("First output / mean")}{" "}
+          </span>
+          {duration(firstOutput(c))} / {duration(meanLatency(c))}
+        </td>
+      </tr>
+      {expanded && (
+        <tr className="@max-3xl/channels:block">
+          <td colSpan={5} className="bg-muted/40 p-3 text-left @max-3xl/channels:block">
+            <ChannelDetails channel={c} />
+          </td>
+        </tr>
+      )}
+    </tbody>
+  );
+}
