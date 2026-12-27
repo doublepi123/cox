@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26, macos-15-intel]
+        os: [ubuntu-24.04, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:
@@ -58,22 +58,31 @@ jobs:
         env:
           PATCH: ${{ needs.prepare.outputs.patch }}
         run: printf '%s' "$PATCH" | base64 -d | git apply --index
-      - name: Install and test CLI
+      - name: Prepare data retention check
+        id: marker
         run: |
           mkdir -p "$HOME/.cox"
           touch "$HOME/.cox/homebrew-test"
-          brew install --formula doublepi123/tap/cox
-          brew test doublepi123/tap/cox
-          brew uninstall --formula doublepi123/tap/cox
-          test -f "$HOME/.cox/homebrew-test"
       - name: Check client signature and Gatekeeper
         if: runner.os == 'macOS'
         run: |
+          case "${{ matrix.os }}" in
+            macos-15) test "$(uname -m)" = arm64 ;;
+            macos-15-intel) test "$(uname -m)" = x86_64 ;;
+            *) exit 1 ;;
+          esac
           brew install --cask doublepi123/tap/cox-desktop
           codesign --verify --deep --strict /Applications/Cox.app
           spctl --assess --type execute --verbose /Applications/Cox.app
           brew uninstall --cask doublepi123/tap/cox-desktop
           test ! -e /Applications/Cox.app
+          test -f "$HOME/.cox/homebrew-test"
+      - name: Install and test CLI
+        if: ${{ !cancelled() && steps.marker.outcome == 'success' }}
+        run: |
+          brew install --formula doublepi123/tap/cox
+          brew test doublepi123/tap/cox
+          brew uninstall --formula doublepi123/tap/cox
           test -f "$HOME/.cox/homebrew-test"
 
   publish:

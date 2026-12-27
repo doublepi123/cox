@@ -18,17 +18,17 @@ administration step, never an automatic release-install action; it does not repl
 
 ## Homebrew
 
-`homebrew/` is a standalone tap tree. Publish **only its contents**, including
-`.github/workflows/tap.yml`, to `doublepi123/homebrew-tap` on `main`. Include
-the project MIT license. Never push the application tree to the tap. After
-bootstrap the tap owns its release pins: port future template changes on top
-of the current tap, not by replacing it with this snapshot.
+The public [Cox tap](https://github.com/doublepi123/homebrew-tap) owns its
+release pins and runs its own workflow on `main`. `homebrew/` here is a
+reference snapshot, not a deployment source. Review packaging changes against
+the current tap and mirror verified fixes here. Never replace the live tap
+with this snapshot or push the application tree to the tap.
 
-Before announcing the tap, verify a clean install from the public repository
-on Linux, Apple Silicon and Intel. Check the macOS Gatekeeper result, open
-the installed app, start a local session, then test upgrades and uninstall
-with disposable data. Only then switch the preview notices and website to
-the verified commands. Do not publish a Gatekeeper bypass.
+The CLI uses Homebrew Node except on Intel Macs, where the formula pins an
+official Node archive and its SHA-256. Review that pin when updating Node;
+check the `darwin-x64` archive against the upstream `SHASUMS256.txt`. Verify
+the tap on Linux, Apple Silicon and Intel. Both Macs must pass Gatekeeper
+without a bypass. Use disposable data for first launch and upgrade checks.
 
 The tap checks upstream every four hours. **Verify and update Cox** also
 accepts a manual `desktop`, `cli` or `both` run. In a clean tap checkout,
