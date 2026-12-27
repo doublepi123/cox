@@ -279,7 +279,7 @@ export function WorkflowsPage() {
     <SidebarInset {...workspaceAreaProps("workflows", 1)} viewport="dynamic">
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <WorkspacePageHeader className="gap-2 border-b sm:gap-3">
+          <WorkspacePageHeader className="gap-1 border-b sm:gap-3">
             <WorkspaceBreadcrumb ariaLabel={gt("Workflows breadcrumb")} className="min-w-0 flex-1">
               <WorkspaceBreadcrumbItem current={!editing}>
                 {editing ? (
@@ -375,10 +375,10 @@ export function WorkflowsPage() {
                   }}
                 >
                   <Toggle value="queue" aria-label={gt("Needs you")}>
-                    <span className="text-sm whitespace-nowrap">{gt("Needs you")}</span>
+                    <span className="text-xs whitespace-nowrap sm:text-sm">{gt("Needs you")}</span>
                   </Toggle>
                   <Toggle value="all" aria-label={gt("All runs")}>
-                    <span className="text-sm whitespace-nowrap">{gt("All runs")}</span>
+                    <span className="text-xs whitespace-nowrap sm:text-sm">{gt("All runs")}</span>
                   </Toggle>
                 </ToggleGroup>
               </div>

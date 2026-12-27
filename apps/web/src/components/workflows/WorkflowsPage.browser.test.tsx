@@ -178,6 +178,11 @@ it("keeps the page title readable and controls labelled on a phone", async () =>
   expect(title.element().scrollWidth).toBeLessThanOrEqual(title.element().clientWidth);
   const header = title.element().closest("header");
   if (header === null) throw new Error("Workflows page header is missing.");
+  for (const width of [375, 360, 390]) {
+    await page.viewport(width, 760);
+    expect(title.element().scrollWidth).toBeLessThanOrEqual(title.element().clientWidth);
+    expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
+  }
   expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
   const headerLocator = page.elementLocator(header);
   const needsYou = headerLocator.getByRole("button", { name: "Needs you" });
