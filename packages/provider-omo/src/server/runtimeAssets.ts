@@ -412,7 +412,7 @@ async function loadCoxOmoRuntimeAssets(options = {}) {
   };
   const loadModules = async input => {
     const bun = globalThis.Bun;
-    if (!compiled || typeof bun?.build !== "function" || typeof bun.Transpiler !== "function")
+    if (typeof bun?.build !== "function" || typeof bun.Transpiler !== "function")
       throw new Error("This OMO process does not support scoped Bun module loading.");
     if (!(input?.modules instanceof Map))
       throw new Error("Cox requires an audited OMO entry and its transformed module map.");
@@ -440,8 +440,14 @@ async function loadCoxOmoRuntimeAssets(options = {}) {
     const aliases = { ...input.aliases };
     const unavailable = name => "data:text/javascript," + encodeURIComponent('throw new Error(' + JSON.stringify("This OMO module is not available in the audited Cox memory graph: " + name) + ');');
     const nativeImport = new Function("specifier", "return import(specifier)");
-    const parserPath = path.join(assets.packageRoot, "node_modules", "@code-yeongyu", "senpi-codemode", "node_modules", "@babel", "parser", "lib", "index.js");
-    if (!exists(parserPath)) throw new Error("The official standalone parser for scoped OMO imports is unavailable.");
+    const dependencies = [path.join(assets.packageRoot, "node_modules")];
+    const parent = path.dirname(assets.packageRoot);
+    if (!compiled && path.basename(parent) === "node_modules") dependencies.push(parent);
+    const parserPath = dependencies.flatMap(directory => [
+      path.join(directory, "@code-yeongyu", "senpi-codemode", "node_modules"),
+      directory,
+    ]).map(directory => path.join(directory, "@babel", "parser", "lib", "index.js")).find(exists);
+    if (!parserPath) throw new Error("The official parser for scoped OMO imports is unavailable.");
     const parser = await nativeImport(pathToFileURL(parserPath).href);
     const prepare = source => {
       const syntax = parser.parse(source, { sourceType: "module", createImportExpressions: true });
@@ -500,6 +506,6 @@ async function loadCoxOmoRuntimeAssets(options = {}) {
     return { ...loaded, dispose() {} };
   };
   return { ...assets, entry, tasks, sdk, resolveModule, resolveImport, assertNativeSession,
-    loadModules: compiled ? loadModules : undefined };
+    loadModules: globalThis.Bun ? loadModules : undefined };
 }
 `}`;
