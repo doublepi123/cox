@@ -1,5 +1,6 @@
 import {
   type ServerSettings,
+  type UsageChannelBucket,
   type UsageModelChannel,
   UsageProviderKind,
   type UsageSummaryInput,
@@ -12,7 +13,7 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { RouteUsageEntry } from "../modelServices/routeUsage.ts";
-import { keepsUsageRecord, usageTimestampFilter } from "./usageAggregation.ts";
+import { keepsUsageRecord, makeDayFormatter } from "./usageAggregation.ts";
 import {
   createOverrideRateTable,
   modelTokenRates,
@@ -24,6 +25,29 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(RouteUsageEntry)
 const encodeKey = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const isProvider = Schema.is(UsageProviderKind);
 const dayMs = 86_400_000;
+const hourMs = 3_600_000;
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+export function channelPeriod(input: UsageSummaryInput) {
+  if (input.resolution === "hour" && input.sinceTime && input.untilTime) {
+    const start = DateTime.toEpochMillis(DateTime.makeUnsafe(input.sinceTime));
+    const end = DateTime.toEpochMillis(DateTime.makeUnsafe(input.untilTime));
+    const labels = new Map<number, string>();
+    return (time: number) => {
+      if (time < start || time >= end) return null;
+      const slot = Math.floor((time - start) / hourMs);
+      const label =
+        labels.get(slot) ?? DateTime.formatIso(DateTime.makeUnsafe(start + slot * hourMs));
+      labels.set(slot, label);
+      return label;
+    };
+  }
+  const localDay = makeDayFormatter(input.timeZone);
+  return (time: number) => {
+    const day = localDay(time);
+    return day !== null && day >= input.sinceDay && day <= input.untilDay ? day : null;
+  };
+}
 
 export const readModelChannels = Effect.fn("UsageService.readModelChannels")(function* (
   fs: FileSystem.FileSystem,
@@ -36,12 +60,7 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
   if (!files.length) return [];
   const since = input.resolution === "hour" ? DateTime.makeUnsafe(input.sinceTime!) : undefined;
   const until = input.resolution === "hour" ? DateTime.makeUnsafe(input.untilTime!) : undefined;
-  const inWindow = usageTimestampFilter({
-    ...input,
-    ...(since && until
-      ? { sinceTimeMs: DateTime.toEpochMillis(since), untilTimeMs: DateTime.toEpochMillis(until) }
-      : {}),
-  });
+  const periodAt = channelPeriod(input);
   const cutoff =
     settings.usageHistoryRetentionDays === "unlimited"
       ? 0
@@ -49,7 +68,7 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
   const overrides = createOverrideRateTable(settings.usagePriceOverrides);
   const channels = new Map<
     string,
-    { -readonly [K in keyof UsageModelChannel]: UsageModelChannel[K] }
+    { channel: Mutable<UsageModelChannel>; timeline: Map<string, Mutable<UsageChannelBucket>> }
   >();
   const seen = new Set<string>();
   const failovers = new Set<string>();
@@ -79,9 +98,10 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
       const logicalModelId = entry.logicalModelId ?? model;
       const provider =
         driver === "claudeAgent" ? "claude" : driver === "cursorCli" ? "cursor" : driver;
+      const period = periodAt(entry.timestampMs);
       if (
         entry.timestampMs < cutoff ||
-        !inWindow(entry.timestampMs) ||
+        period === null ||
         !keepsUsageRecord(input.modelFilter, { provider, model: logicalModelId })
       )
         continue;
@@ -96,7 +116,8 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
         model,
         channelId ?? null,
       ]);
-      const channel = channels.get(key) ?? {
+      const group = channels.get(key);
+      const channel = group?.channel ?? {
         ...(isProvider(provider) ? { provider } : {}),
         instanceId,
         serviceId,
@@ -117,16 +138,31 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
         pricedAttempts: 0,
         costUsd: 0,
       };
-      channels.set(key, channel);
+      const timeline = group?.timeline ?? new Map<string, Mutable<UsageChannelBucket>>();
+      if (!group) channels.set(key, { channel, timeline });
+      const bucket = timeline.get(period) ?? {
+        period,
+        attempts: 0,
+        successes: 0,
+        firstOutputMs: 0,
+        outputs: 0,
+        totalTokens: 0,
+        reportedAttempts: 0,
+        pricedAttempts: 0,
+        costUsd: 0,
+      };
+      timeline.set(period, bucket);
       channel.serviceName = serviceName;
       if (channelName) channel.channelName = channelName;
-      channel.attempts++;
       channel.elapsedMs += entry.elapsedMs;
-      if (entry.firstOutputMs !== undefined) {
-        channel.firstOutputMs = (channel.firstOutputMs ?? 0) + entry.firstOutputMs;
-        channel.outputs = (channel.outputs ?? 0) + 1;
+      for (const counts of [channel, bucket]) {
+        counts.attempts++;
+        if (entry.success) counts.successes++;
+        if (entry.firstOutputMs !== undefined) {
+          counts.firstOutputMs = (counts.firstOutputMs ?? 0) + entry.firstOutputMs;
+          counts.outputs = (counts.outputs ?? 0) + 1;
+        }
       }
-      if (entry.success) channel.successes++;
       if (entry.failover) {
         const transition = encodeKey([entry.requestId, serviceId, channelId ?? null]);
         if (!failovers.has(transition)) channel.failovers++;
@@ -137,18 +173,25 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
         }
       }
       if (!totals) continue;
-      channel.reportedAttempts++;
-      channel.totalTokens += totalTokens(totals);
+      const tokens = totalTokens(totals);
       const priced = priceUsage(
         rates,
         { model, totals, speed: "standard", reportedCostUsd: null },
         overrides,
         entry.price ? { manual: entry.manual, rate: modelTokenRates(entry.price) } : undefined,
       );
-      if (priced.costSource === "unpriced") continue;
-      channel.pricedAttempts++;
-      channel.costUsd += priced.costUsd;
+      for (const counts of [channel, bucket]) {
+        counts.reportedAttempts++;
+        counts.totalTokens += tokens;
+        if (priced.costSource !== "unpriced") {
+          counts.pricedAttempts++;
+          counts.costUsd += priced.costUsd;
+        }
+      }
     }
   }
-  return [...channels.values()];
+  return [...channels.values()].map(({ channel, timeline }) => ({
+    ...channel,
+    timeline: [...timeline.values()].toSorted((a, b) => a.period.localeCompare(b.period)),
+  }));
 });

@@ -14,7 +14,7 @@ import { formatUsageDay } from "@t3tools/shared/usageFormat";
 import { lookupRate, priceUsageWithCacheSavings, type RateTable } from "./usagePricing.ts";
 import type { ModelServiceUsagePrice } from "./modelServicePricing.ts";
 
-function makeDayFormatter(timeZone: string): (timestampMs: number) => string | null {
+export function makeDayFormatter(timeZone: string): (timestampMs: number) => string | null {
   let format: Intl.DateTimeFormat;
   try {
     format = new Intl.DateTimeFormat("en-CA", {

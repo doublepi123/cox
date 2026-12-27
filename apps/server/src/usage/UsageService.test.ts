@@ -1594,6 +1594,24 @@ describe("UsageService", () => {
         const result = yield* usage.readSummary({ ...window, ifRevision: initial.revision });
         assert.isTrue(result.notModified);
         assert.strictEqual(result.modelChannels?.length, 2);
+        assert.deepInclude(result.modelChannels?.[0]?.timeline?.[0], {
+          period: day,
+          attempts: 1,
+          successes: 0,
+          outputs: 0,
+          reportedAttempts: 0,
+          pricedAttempts: 0,
+        });
+        assert.deepInclude(result.modelChannels?.[1]?.timeline?.[0], {
+          period: day,
+          attempts: 1,
+          successes: 1,
+          outputs: 1,
+          totalTokens: 15,
+          reportedAttempts: 1,
+          pricedAttempts: 1,
+          costUsd: 40,
+        });
         assert.deepInclude(result.modelChannels?.[0], {
           serviceId: primary,
           attempts: 1,
@@ -1780,6 +1798,16 @@ describe("UsageService", () => {
           pricedAttempts: 2,
           costUsd: 11,
         });
+        assert.deepInclude(rows[0]?.timeline?.[0], {
+          period: day,
+          attempts: 2,
+          successes: 2,
+          outputs: 1,
+          totalTokens: 8,
+          reportedAttempts: 2,
+          pricedAttempts: 2,
+          costUsd: 11,
+        });
         assert.deepInclude(rows[1], {
           channelId: "beta",
           channelName: "Beta",
@@ -1802,6 +1830,27 @@ describe("UsageService", () => {
         const restarted = yield* UsageService.make;
         const fresh = yield* restarted.readSummary(window);
         assert.deepStrictEqual(fresh.modelChannels, rows);
+        const unpriced = start({
+          ...common,
+          requestId: "unpriced",
+          model: { id: "fixture-model-without-pricing", capabilities: null },
+        });
+        observeUsage(unpriced, 3, 4);
+        yield* unpriced.finish(true);
+        const updated = yield* restarted.readSummary({ ...window, ifRevision: fresh.revision });
+        const added = updated.modelChannels?.find(
+          (row) => row.model === "fixture-model-without-pricing",
+        );
+        assert.deepInclude(added?.timeline?.[0], {
+          period: day,
+          attempts: 1,
+          successes: 1,
+          outputs: 0,
+          totalTokens: 7,
+          reportedAttempts: 1,
+          pricedAttempts: 0,
+          costUsd: 0,
+        });
       }).pipe(
         Effect.provide(
           layerService({

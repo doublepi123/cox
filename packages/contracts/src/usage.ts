@@ -159,7 +159,21 @@ export const UsageAccessRequest = Schema.Struct({
 });
 export type UsageAccessRequest = typeof UsageAccessRequest.Type;
 
+export const UsageChannelBucket = Schema.Struct({
+  period: TrimmedNonEmptyString,
+  attempts: NonNegativeInt,
+  successes: NonNegativeInt,
+  firstOutputMs: NonNegativeInt,
+  outputs: NonNegativeInt,
+  totalTokens: NonNegativeInt,
+  reportedAttempts: NonNegativeInt,
+  pricedAttempts: NonNegativeInt,
+  costUsd: Schema.Number,
+});
+export type UsageChannelBucket = typeof UsageChannelBucket.Type;
+
 export const UsageModelChannel = Schema.Struct({
+  timeline: Schema.optionalKey(Schema.Array(UsageChannelBucket)),
   provider: Schema.optionalKey(UsageProviderKind),
   instanceId: TrimmedNonEmptyString,
   serviceId: TrimmedNonEmptyString,
