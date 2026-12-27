@@ -1,68 +1,21 @@
 import {
   EnvironmentId,
   type WorkflowRun,
-  type WorkflowRunDetail,
   type WorkflowStep,
   type WorkflowStudioInput,
-  type WorkflowStudioResult,
 } from "@t3tools/contracts";
 import { buildWorkflowFeed, buildWorkflowTimeline } from "@t3tools/client-runtime/workflows";
 import { useRef } from "react";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage } from "vite-plus/test/browser";
 
 import "~/index.css";
 
+import { ENVIRONMENT_ID, openWorkflowApp } from "../../../test/workflowApp";
 import { render } from "../../../test/render";
 import { resetConfirmDialogForTests } from "../../confirmDialog";
 import { setLanguagePreference } from "../../i18n";
-import { ConfirmDialogHost } from "../ConfirmDialogHost";
-import { WorkflowRunFeed, WorkflowTimeline } from "./WorkflowRunFeed";
-
-const feedHarness = vi.hoisted(() => ({
-  command: vi.fn(),
-  detail: null as WorkflowRunDetail | null,
-  studio: vi.fn<(input: WorkflowStudioInput) => Promise<WorkflowStudioResult>>(),
-}));
-
-vi.mock("../../state/server", async (original) => {
-  const actual = await original<typeof import("../../state/server")>();
-  const { Atom } = await import("effect/reactivity");
-  const allowed = Atom.make(true);
-  return {
-    ...actual,
-    serverEnvironment: {
-      ...actual.serverEnvironment,
-      cancelWorkflowRun: {
-        ...actual.serverEnvironment.cancelWorkflowRun,
-        permissionAtom: () => allowed,
-      },
-      resumeWorkflowRun: {
-        ...actual.serverEnvironment.resumeWorkflowRun,
-        permissionAtom: () => allowed,
-      },
-    },
-  };
-});
-vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: () => feedHarness.command,
-}));
-vi.mock("./useWorkflowRunDetail", () => ({
-  useWorkflowRunDetail: (_environmentId: EnvironmentId, runId: string | null) => ({
-    data: runId === null ? null : feedHarness.detail,
-    error: null,
-    failure: null,
-    isPending: false,
-    refresh: feedHarness.command,
-  }),
-}));
-vi.mock("./useWorkflowStudio", () => ({
-  useWorkflowStudio: () => ({ allowed: true, call: feedHarness.studio }),
-}));
-vi.mock("./WorkflowInsights", () => ({ WorkflowInsights: () => null }));
-vi.mock("./WorkflowLauncher", () => ({
-  WorkflowLauncher: ({ run }: { readonly run?: WorkflowRun }) => <p>Full rerun: {run?.runId}</p>,
-}));
+const { WorkflowTimeline } = await import("./WorkflowRunFeed");
 
 const environmentId = EnvironmentId.make("laptop");
 const base = Date.UTC(2026, 11, 1, 12, 0, 0);
@@ -164,12 +117,6 @@ function language(next: "en" | "zh") {
   };
 }
 
-beforeEach(() => {
-  feedHarness.command.mockReset();
-  feedHarness.detail = null;
-  feedHarness.studio.mockReset();
-});
-
 async function viewport(width: number, height: number) {
   const previousWidth = window.innerWidth;
   const previousHeight = window.innerHeight;
@@ -192,31 +139,36 @@ function clippedHorizontally(element: Element): boolean {
   return false;
 }
 
-function RunFeed({
-  run,
-  onSelect,
-}: {
-  readonly run: WorkflowRun;
-  readonly onSelect: (runId: string | null) => void;
-}) {
-  return (
-    <>
-      <ConfirmDialogHost />
-      <WorkflowRunFeed
-        environmentId={environmentId}
-        node={{ run, children: [], questions: [] }}
-        parent={null}
-        shownTab={null}
-        onSelect={onSelect}
-        onOpenThread={vi.fn()}
-        onOpenReference={vi.fn()}
-      />
-    </>
-  );
-}
-
-function setDetail(run: WorkflowRun, steps: WorkflowStep[] = []) {
-  feedHarness.detail = { run, steps, references: [], children: [], questions: [] };
+function openRun(run: WorkflowRun, calls: WorkflowStudioInput[], steps: WorkflowStep[] = []) {
+  const next = { ...workflowRun("running", null), runId: "successor", title: "Recovered batch" };
+  return openWorkflowApp({
+    route: `/workflows?env=${ENVIRONMENT_ID}&run=${run.runId}`,
+    snapshot: { workflows: [], runs: [run, next], questions: [] },
+    detail: (id) => ({ run: id === next.runId ? next : run, steps, references: [] }),
+    studio: (input) => {
+      if (input.action === "recover" || input.action === "start") {
+        calls.push(input);
+        return { runId: next.runId };
+      }
+      if (input.action === "catalog")
+        return {
+          entries: [
+            {
+              name: run.workflow,
+              version: 1,
+              file: "batch.ts",
+              fingerprint: "fp",
+              schema: { type: "object" },
+              description: "Batch",
+              phases: [],
+              triggers: [],
+              enabled: false,
+            },
+          ],
+        };
+      return {};
+    },
+  });
 }
 
 const checkpointResult = {
@@ -234,10 +186,12 @@ describe("WorkflowRunFeed checkpoint recovery", () => {
       recoverable: true,
       result: checkpointResult,
     };
-    setDetail(run, [step("run-identity", 0, 1000), step("inspect", 1000, 2000)]);
-    feedHarness.studio.mockResolvedValue({ runId: "recovery-run" });
-    const onSelect = vi.fn<(runId: string | null) => void>();
-    await using screen = await render(<RunFeed run={run} onSelect={onSelect} />);
+    const calls: WorkflowStudioInput[] = [];
+    await using app = await openRun(run, calls, [
+      step("run-identity", 0, 1000),
+      step("inspect", 1000, 2000),
+    ]);
+    const { screen } = app;
 
     const resume = screen.getByRole("button", { name: "Resume from checkpoint", exact: true });
     await expect.element(resume).toBeVisible();
@@ -264,13 +218,11 @@ describe("WorkflowRunFeed checkpoint recovery", () => {
         ),
       )
       .toBeVisible();
-    expect(feedHarness.studio).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
     await browserPage.getByRole("button", { name: "Confirm", exact: true }).click();
 
-    await expect.poll(() => feedHarness.studio.mock.calls.length).toBe(1);
-    expect(feedHarness.studio).toHaveBeenCalledWith({ action: "recover", runId: "rolling" });
-    await expect.poll(() => onSelect.mock.calls.length).toBe(1);
-    expect(onSelect).toHaveBeenCalledWith("recovery-run");
+    await expect.poll(() => app.router.state.location.searchStr).toContain("run=successor");
+    expect(calls).toEqual([{ action: "recover", runId: "rolling" }]);
   });
 
   it("keeps ordinary successful runs on full rerun even if recoverable is set", async () => {
@@ -280,9 +232,9 @@ describe("WorkflowRunFeed checkpoint recovery", () => {
       recoverable: true,
       result: { status: "completed", outcome: "success" },
     };
-    setDetail(run);
-    const onSelect = vi.fn<(runId: string | null) => void>();
-    await using screen = await render(<RunFeed run={run} onSelect={onSelect} />);
+    const calls: WorkflowStudioInput[] = [];
+    await using app = await openRun(run, calls);
+    const { screen } = app;
 
     await expect
       .element(screen.getByRole("button", { name: "Resume from checkpoint", exact: true }))
@@ -290,17 +242,18 @@ describe("WorkflowRunFeed checkpoint recovery", () => {
     const rerun = screen.getByRole("button", { name: "Run again", exact: true });
     await expect.element(rerun).toBeVisible();
     await rerun.click();
-    await expect.element(screen.getByText("Full rerun: rolling", { exact: true })).toBeVisible();
-    expect(feedHarness.studio).not.toHaveBeenCalled();
+    await expect
+      .element(browserPage.getByRole("dialog", { name: "Run batch-review again" }))
+      .toBeVisible();
+    expect(calls).toEqual([]);
   });
 
   it("preserves cancelled run checkpoint recovery", async () => {
     using _language = language("en");
     const run = { ...workflowRun("cancelled", at(9200)), recoverable: true };
-    setDetail(run);
-    feedHarness.studio.mockResolvedValue({ runId: "cancelled-recovery" });
-    const onSelect = vi.fn<(runId: string | null) => void>();
-    await using screen = await render(<RunFeed run={run} onSelect={onSelect} />);
+    const calls: WorkflowStudioInput[] = [];
+    await using app = await openRun(run, calls);
+    const { screen } = app;
 
     await expect
       .element(screen.getByRole("button", { name: "Resume from checkpoint", exact: true }))
@@ -315,10 +268,8 @@ describe("WorkflowRunFeed checkpoint recovery", () => {
       )
       .toBeVisible();
     await browserPage.getByRole("button", { name: "Confirm", exact: true }).click();
-    await expect.poll(() => feedHarness.studio.mock.calls.length).toBe(1);
-    expect(feedHarness.studio).toHaveBeenCalledWith({ action: "recover", runId: "rolling" });
-    await expect.poll(() => onSelect.mock.calls.length).toBe(1);
-    expect(onSelect).toHaveBeenCalledWith("cancelled-recovery");
+    await expect.poll(() => app.router.state.location.searchStr).toContain("run=successor");
+    expect(calls).toEqual([{ action: "recover", runId: "rolling" }]);
   });
 
   it("does not infer recovery from checkpoint data without server opt-in", async () => {
@@ -328,9 +279,12 @@ describe("WorkflowRunFeed checkpoint recovery", () => {
       recoverable: false,
       result: checkpointResult,
     };
-    setDetail(run, [step("merge-main", 0, 1000), step("public:notify", 1000, 2000)]);
-    const onSelect = vi.fn<(runId: string | null) => void>();
-    await using screen = await render(<RunFeed run={run} onSelect={onSelect} />);
+    const calls: WorkflowStudioInput[] = [];
+    await using app = await openRun(run, calls, [
+      step("merge-main", 0, 1000),
+      step("public:notify", 1000, 2000),
+    ]);
+    const { screen } = app;
 
     await expect
       .element(screen.getByRole("button", { name: "Resume from checkpoint", exact: true }))
@@ -338,7 +292,7 @@ describe("WorkflowRunFeed checkpoint recovery", () => {
     await expect
       .element(screen.getByRole("button", { name: "Run again", exact: true }))
       .toBeVisible();
-    expect(feedHarness.studio).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
   });
 
   it("localizes the completed recovery action and cost warning", async () => {
@@ -348,9 +302,9 @@ describe("WorkflowRunFeed checkpoint recovery", () => {
       recoverable: true,
       result: checkpointResult,
     };
-    setDetail(run);
-    const onSelect = vi.fn<(runId: string | null) => void>();
-    await using screen = await render(<RunFeed run={run} onSelect={onSelect} />);
+    const calls: WorkflowStudioInput[] = [];
+    await using app = await openRun(run, calls);
+    const { screen } = app;
 
     await screen.getByRole("button", { name: "从检查点继续", exact: true }).click();
     await expect
