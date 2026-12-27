@@ -169,6 +169,7 @@ const AX_WINDOW_MISSING = /accessibility window for native window .* was not fou
 type ComputerFailure = Pick<DesktopComputerError, "code" | "message" | "missing" | "recovery">;
 
 type ActiveExecution = {
+  observedKeyWindow?: ComputerKeyWindow;
   readonly startedAt: number;
   readonly rpcTimings: Record<string, { count: number; ms: number }>;
   readonly budget: ComputerExecutionBudget;
@@ -1047,6 +1048,8 @@ export class ComputerExecutor {
   }
   private async currentTarget(threadId: string, windowId: string) {
     const windows = await this.identifyWindows(await this.rpc(threadId, "windows", {}), windowId);
+    const context = this.executions.get(threadId);
+    if (context && this.options.trace) context.observedKeyWindow = keyWindow(windows);
     this.rememberPanelWindow(threadId, windowId, windows);
     return readComputerTarget(windows, windowId);
   }
@@ -1956,7 +1959,7 @@ export class ComputerExecutor {
       return this.perform(request, target, verify, guard);
     const context = this.executions.get(request.threadId);
     const started = performance.now();
-    const keyWindowBefore = observe ? null : await this.keyWindow(request.threadId);
+    const keyWindowBefore = observe ? null : (context?.observedKeyWindow ?? null);
     const role = action.kind === "element" ? this.elementRole(action.ref) : undefined;
     const delivery =
       action.kind === "click" ||
