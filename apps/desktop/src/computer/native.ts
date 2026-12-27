@@ -1,3 +1,4 @@
+import { lacksNativeForegroundChoice } from "@t3tools/contracts";
 import type {
   DesktopComputerError,
   DesktopComputerUseState,
@@ -226,7 +227,7 @@ async function requireProvenBackground(
     fail(
       "background-unavailable",
       denial,
-      'Use delivery:"foreground" to control this window directly, or use an accessibility action.',
+      "Use a safe background accessibility action or stop. Do not switch to foreground automatically.",
     );
 }
 
@@ -657,6 +658,12 @@ export async function executeNative(
   ctx: NativeContext,
 ): Promise<unknown> {
   ctx.guard();
+  if (lacksNativeForegroundChoice(command))
+    fail(
+      "background-unavailable",
+      "This command can take focus. Nothing was sent.",
+      "Use a safe background alternative or stop unless the user explicitly chose foreground for this operation.",
+    );
   switch (command.op) {
     case "move":
     case "drag":

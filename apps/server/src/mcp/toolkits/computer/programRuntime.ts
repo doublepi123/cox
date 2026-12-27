@@ -262,6 +262,7 @@ export const ProgramStep = Schema.Union([
   }),
   Schema.Struct({
     op: Schema.Literal("menu"),
+    delivery: Schema.Literal("foreground"),
     window: WindowRef,
     path: Schema.Array(StringRef).check(Schema.isMinLength(1), Schema.isMaxLength(5)),
     expect: Schema.optional(Condition),
@@ -273,11 +274,13 @@ export const ProgramStep = Schema.Union([
   }),
   Schema.Struct({
     op: Schema.Literal("launch"),
+    delivery: Schema.Literal("foreground"),
     app: StringRef,
     expect: Schema.optional(Condition),
   }),
   Schema.Struct({
     op: Schema.Literal("window_action"),
+    delivery: Schema.Literal("foreground"),
     window: WindowRef,
     action: Schema.Literals([
       "activate",
@@ -305,6 +308,7 @@ export const ProgramStep = Schema.Union([
   }).check(nonEmpty),
   Schema.Struct({
     op: Schema.Literal("paste"),
+    delivery: Schema.Literal("foreground"),
     window: WindowRef,
     text: Schema.optional(StringRef),
     html: Schema.optional(StringRef),
@@ -313,6 +317,7 @@ export const ProgramStep = Schema.Union([
   }).check(nonEmpty),
   Schema.Struct({
     op: Schema.Literal("file_dialog"),
+    delivery: Schema.Literal("foreground"),
     window: WindowRef,
     mode: Schema.Literals(["open", "save", "folder"]),
     name: Schema.optional(StringRef),
@@ -1192,7 +1197,7 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
               failure(
                 "background-unavailable",
                 "The action was not delivered to the target.",
-                'Use a background-safe accessibility action or retry with delivery:"foreground".',
+                "Use a background-safe action or stop. Never escalate automatically.",
               ),
             );
           if (delivery === "delivery_uncertain" || delivery === "unknown") {
@@ -1592,6 +1597,7 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
               for (const part of step.path) path.push(yield* resolveText(part));
               const command: DesktopNativeCommand = {
                 op: "menu",
+                delivery: step.delivery,
                 windowId: window.id,
                 path,
               };
@@ -1608,7 +1614,7 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
             }
             case "launch": {
               const app = yield* resolveText(step.app);
-              const command: DesktopNativeCommand = { op: "launch", app };
+              const command: DesktopNativeCommand = { op: "launch", app, delivery: step.delivery };
               return yield* dispatchWrite(step, stepIndex, runtime.native(command));
             }
             case "window_action": {
@@ -1637,6 +1643,7 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
                 );
               const command: DesktopNativeCommand = {
                 op: "window",
+                delivery: step.delivery,
                 windowId: window.id,
                 action: step.action,
                 ...(x === undefined ? {} : { x }),
@@ -1689,6 +1696,7 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
                 return yield* Effect.fail(failure("invalid", "Paste requires content."));
               const command: DesktopNativeCommand = {
                 op: "paste",
+                delivery: step.delivery,
                 windowId: window.id,
                 ...(text === undefined ? {} : { text }),
                 ...(html === undefined ? {} : { html }),
@@ -1701,6 +1709,7 @@ export const executeProgram = <RA = never, RN = never, RS = never>(
               const name = step.name === undefined ? undefined : yield* resolveText(step.name);
               const command: DesktopNativeCommand = {
                 op: "file_dialog",
+                delivery: step.delivery,
                 windowId: window.id,
                 mode: step.mode,
                 ...(name === undefined ? {} : { name }),

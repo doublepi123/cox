@@ -173,7 +173,7 @@ const ELEVATED_TARGET_RECOVERY =
 const readOnly = new Set(["status", "windows", "screenshot", "zoom", "uiTree"]);
 const PERMISSION_RECOVERY = "Open Cox Settings → Tools → Computer control";
 const FOREGROUND_RECOVERY =
-  'Use a suitable background accessibility action, or stop. Only switch to delivery:"foreground" when foreground input is needed.';
+  'Use a safe background action or stop. Only use delivery:"foreground" when required and explicitly chosen by the user.';
 const AX_WINDOW_MISSING = /accessibility window for native window .* was not found/;
 
 type ComputerFailure = Pick<DesktopComputerError, "code" | "message" | "missing" | "recovery">;
@@ -282,12 +282,12 @@ const ENGINE_FAILURES: Partial<Record<number, Pick<ComputerFailure, "code" | "re
   [-32009]: {
     code: "ax-unsupported",
     recovery:
-      "The element does not support that action. Try another element action, computer_click on a screenshot, or computer_press.",
+      "The element does not support that action. Use a safe background action or stop. Never fall back to computer_press automatically.",
   },
   [-32010]: {
     code: "ax-action-failed",
     recovery:
-      "Read computer_ui_tree again, then retry with a fresh ref or use computer_click on a screenshot.",
+      "Read computer_ui_tree again. Verify the outcome before acting and never promote to foreground automatically.",
   },
   [-32011]: {
     code: "timeout",
@@ -300,7 +300,7 @@ const ENGINE_FAILURES: Partial<Record<number, Pick<ComputerFailure, "code" | "re
   },
   [-32022]: {
     code: "control-required",
-    recovery: 'Retry with delivery:"foreground" to raise the target window for foreground input.',
+    recovery: FOREGROUND_RECOVERY,
   },
   [-32023]: {
     code: "capture-failed",
@@ -329,7 +329,7 @@ export function engineFailure(error: EngineRpcError): ComputerFailure | undefine
       code: "ax-not-found",
       message: error.message,
       recovery:
-        'This window exposes no accessibility tree (common for untitled tips, popovers and panels). Use computer_screenshot with computer_click, or computer_press with delivery:"foreground" (for example ["escape"]) to dismiss it.',
+        "This window exposes no accessibility tree (common for untitled tips, popovers and panels). Inspect with computer_screenshot. Do not use computer_click or computer_press to bypass missing access. Stop unless the user explicitly chose necessary foreground input.",
     };
   const known = ENGINE_FAILURES[error.code];
   return known ? { ...known, message: error.message } : undefined;
@@ -802,7 +802,7 @@ export class ComputerExecutor {
     )
       return {
         windowId: action.windowId,
-        reason: `The agent asked to ${action.kind === "press" ? "press keys" : action.kind} in the foreground because background input cannot reach this window.`,
+        reason: `The agent asked to ${action.kind === "press" ? "press keys" : action.kind} with explicit foreground delivery.`,
       };
     return undefined;
   }
@@ -1473,7 +1473,7 @@ export class ComputerExecutor {
               message:
                 "Windows native value writes may take keyboard focus. Cox did not send them.",
               recovery:
-                "Use a deliberately linked browser, or ask for foreground control and use a foreground workflow.",
+                "Use a safe background action or an already shared tab. Stop unless the user explicitly chose foreground for this required step.",
             };
           const target = await this.authorizeAction(request, request.action, checkLive);
           if (target) {
@@ -1837,8 +1837,7 @@ export class ComputerExecutor {
     if (
       (this.options.platform ?? process.platform) !== "darwin" ||
       action.kind !== "element" ||
-      action.action !== "setValue" ||
-      action.delivery === "foreground"
+      action.action !== "setValue"
     )
       return false;
     const target = this.elementWindows.get(action.ref);
@@ -1860,7 +1859,6 @@ export class ComputerExecutor {
       (this.options.platform ?? process.platform) !== "darwin" ||
       action.kind !== "element" ||
       action.action !== "setValue" ||
-      action.delivery === "foreground" ||
       (this.options.userIdleMs?.() ?? Infinity) >= USER_PAUSE_MS
     )
       return false;
@@ -2246,7 +2244,7 @@ export class ComputerExecutor {
         code: "background-unavailable",
         message: "This macOS input path can borrow keyboard focus, so Cox did not send it.",
         recovery:
-          'Use a background accessibility value write or a linked browser, or use delivery:"foreground".',
+          "Use a safe background action or an already shared tab. Stop unless the user explicitly chose foreground for this required step.",
       };
     const explicit = this.explicitForeground(action);
     if (delivery === "foreground" && explicit) {
@@ -2547,9 +2545,12 @@ export class ComputerExecutor {
               message:
                 "This element input can move focus or activate the app, so Cox did not send it.",
               recovery:
-                "Use an ordinary background text value write, or request foreground delivery.",
+                "Use a safe background action or an already shared tab. Stop unless the user explicitly chose foreground for this required step.",
             };
-          if (action.delivery === "foreground") {
+          // AXSetValue on an ordinary Mac text field needs no focus lease.
+          // A foreground choice for later steps must not raise it during fill.
+          const backgroundText = mac && action.action === "setValue" && ordinaryText;
+          if (action.delivery === "foreground" && !backgroundText) {
             await this.grantForeground(
               request,
               authorized.windowId,
@@ -2564,13 +2565,7 @@ export class ComputerExecutor {
             );
           }
           await verify();
-          if (
-            platform === "darwin" &&
-            action.action === "setValue" &&
-            action.delivery !== "foreground" &&
-            ordinaryText &&
-            (this.options.userIdleMs?.() ?? Infinity) < USER_PAUSE_MS
-          ) {
+          if (backgroundText && (this.options.userIdleMs?.() ?? Infinity) < USER_PAUSE_MS) {
             if (!(await this.macWriteTargetIsUnfocused(request.threadId, authorized, guard)))
               throw {
                 code: "user-intervened",

@@ -1972,7 +1972,7 @@ describe("desktop computer host", () => {
       executor.execute({ threadId, threadTitle: "Thread", agent: "Agent", action });
     const menu = {
       kind: "native",
-      command: { op: "menu", windowId: "w", path: ["File", "Save"] },
+      command: { op: "menu", delivery: "foreground", windowId: "w", path: ["File", "Save"] },
     } as const;
     const grants = async () =>
       (await client.request<string[]>("test.methods")).filter(
@@ -2101,8 +2101,17 @@ describe("desktop computer host", () => {
       await expect(
         run({ kind: "element", ref: "e1", action: "setValue", value: "after" }),
       ).resolves.toBeNull();
+      await expect(
+        run({
+          kind: "element",
+          ref: "e1",
+          action: "setValue",
+          value: "second",
+          delivery: "foreground",
+        }),
+      ).resolves.toBeNull();
       const allowed = await client.request<string[]>("test.methods");
-      expect(allowed.filter((method) => method === "ax.setValue")).toHaveLength(1);
+      expect(allowed.filter((method) => method === "ax.setValue")).toHaveLength(2);
       expect(allowed).not.toContain("control.grant");
       expect(allowed).not.toContain("raiseWindow");
       for (const pid of [0, 10]) {
@@ -2112,7 +2121,8 @@ describe("desktop computer host", () => {
         ).rejects.toMatchObject({ code: "background-unavailable" });
       }
       const blocked = await client.request<string[]>("test.methods");
-      expect(blocked.filter((method) => method === "ax.setValue")).toHaveLength(1);
+      expect(blocked.filter((method) => method === "ax.setValue")).toHaveLength(2);
+      expect(blocked).not.toContain("raiseWindow");
       expect(blocked).not.toContain("control.grant");
     } finally {
       await client.close();
@@ -2312,6 +2322,11 @@ describe("desktop computer host", () => {
       executor.execute({ threadId: "t", threadTitle: "Thread", agent: "Agent", action });
     try {
       await run({ kind: "uiTree", windowId: "w" });
+      await expect(run({ kind: "element", ref: "e1", action: "press" })).rejects.toMatchObject({
+        code: "background-unavailable",
+      });
+      expect(await client.request("test.raises")).toEqual([]);
+      expect(await client.request("test.methods")).not.toContain("control.grant");
       const press = {
         kind: "element",
         ref: "e1",

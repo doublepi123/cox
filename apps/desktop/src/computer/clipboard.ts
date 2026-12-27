@@ -411,7 +411,7 @@ async function paste(
     fail(
       "control-required",
       "The target window is no longer in the foreground.",
-      "Bring the target window to the foreground before pasting.",
+      "Stop and recheck the target. Never bring it forward just to retry a paste.",
     );
   ctx.guard();
   await ctx.verify();

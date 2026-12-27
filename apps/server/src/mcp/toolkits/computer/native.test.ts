@@ -234,6 +234,19 @@ it.effect("advertises and routes native commands only for internal desktop threa
     ).toMatchObject({ _tag: "InvalidParams" });
     enableNative();
     expect(yield* enabled("computer_native")).toBe(true);
+    const before = sent.length;
+    const menu = { op: "menu", windowId: "42", path: ["File", "Save"] };
+    const held = yield* call("computer_native", { command: menu });
+    expect(held.isError).toBe(true);
+    expect(JSON.stringify(held.content)).toContain("background-unavailable");
+    expect(sent).toHaveLength(before);
+    const selected = yield* call("computer_native", {
+      command: { ...menu, delivery: "foreground" },
+    });
+    expect(selected.isError).not.toBe(true);
+    expect(sent.at(-1)).toMatchObject({
+      action: { kind: "native", command: { ...menu, delivery: "foreground" } },
+    });
     const apps = yield* call("computer_native", { command: { op: "apps", query: "codex" } });
     expect(apps.isError).not.toBe(true);
     expect(sent.at(-1)).toMatchObject({

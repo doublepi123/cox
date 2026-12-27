@@ -263,9 +263,32 @@ describe("native gestures", () => {
 });
 
 describe("native menus, displays and capture", () => {
+  it("blocks implicit native activation before any RPC or clipboard access", async () => {
+    const commands: DesktopNativeCommand[] = [
+      { op: "menu", windowId: "win-1", path: ["File", "Save"] },
+      { op: "window", windowId: "win-1", action: "activate" },
+      { op: "launch", app: "Fixture" },
+      { op: "paste", windowId: "win-1", text: "test" },
+      { op: "file_dialog", windowId: "win-1", mode: "folder" },
+    ];
+    for (const command of commands)
+      for (const choice of [{}, { delivery: "background" }]) {
+        const { ctx, calls } = createContext();
+        await expect(
+          run(ctx, { ...command, ...choice } as DesktopNativeCommand),
+        ).rejects.toMatchObject({ code: "background-unavailable" });
+        expect(ctx.requireForeground).not.toHaveBeenCalled();
+        expect(calls).toHaveLength(0);
+      }
+  });
   it("requires foreground control and selects menus through menus.select", async () => {
     const { ctx, calls } = createContext();
-    await run(ctx, { op: "menu", windowId: "win-1", path: ["File", "Save"] });
+    await run(ctx, {
+      op: "menu",
+      delivery: "foreground",
+      windowId: "win-1",
+      path: ["File", "Save"],
+    });
     expect(ctx.requireForeground).toHaveBeenCalledOnce();
     expect(calls.find((call) => call.method === "menus.select")?.params).toEqual({
       windowId: "win-1",
@@ -277,13 +300,18 @@ describe("native menus, displays and capture", () => {
     const refused = { code: "control-required", message: "No foreground grant." };
     const noGrant = createContext({ requireForeground: async () => Promise.reject(refused) });
     await expect(
-      run(noGrant.ctx, { op: "menu", windowId: "win-1", path: ["File", "Save"] }),
+      run(noGrant.ctx, {
+        op: "menu",
+        delivery: "foreground",
+        windowId: "win-1",
+        path: ["File", "Save"],
+      }),
     ).rejects.toBe(refused);
     expect(callMethods(noGrant.calls)).not.toContain("menus.select");
 
     const invalid = createContext();
     await expect(
-      run(invalid.ctx, { op: "menu", windowId: "win-1", path: [""] }),
+      run(invalid.ctx, { op: "menu", delivery: "foreground", windowId: "win-1", path: [""] }),
     ).rejects.toMatchObject({ code: "invalid" });
     expect(invalid.calls).toHaveLength(0);
   });

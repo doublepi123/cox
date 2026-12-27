@@ -1,6 +1,7 @@
 import {
   DesktopComputerToolFailure,
   DesktopNativeCommand,
+  lacksNativeForegroundChoice,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -25,6 +26,13 @@ const runNativeAction = (command: DesktopNativeCommand, pngBase64: string | unde
   });
 
 export const runNative = Effect.fn("runNative")(function* (command: DesktopNativeCommand) {
+  if (lacksNativeForegroundChoice(command))
+    return yield* new DesktopComputerToolFailure({
+      code: "background-unavailable",
+      message: "This command can take focus. No command was sent.",
+      recovery:
+        "Use a safe background alternative or stop unless the user explicitly chose foreground for this operation.",
+    });
   const artifactId =
     command.op === "clipboard_write" || command.op === "paste" ? command.artifactId : undefined;
   if (artifactId === undefined) return yield* runNativeAction(command, undefined);
@@ -67,7 +75,7 @@ const SavedCapture = {
 
 const NativeTool = Tool.make("computer_native", {
   description:
-    "Use the local desktop native commands for one Cox thread: window-scoped pointer gestures and held input, menus, application discovery and launch, window actions, displays and display capture, clipboard read/write and paste from a saved screenshot artifactId, file dialogs, delivery inspection and bounded waits. Input defaults to background. Once computer control is enabled, commands execute directly without approval; foreground writes acquire or reuse foreground control for the verified window automatically, with no prior computer_foreground call or separate confirmation. No arbitrary shell commands, scripts, direct file access, or credentials. Display captures are saved privately and returned as artifact metadata. A `stopped` failure or user takeover means stop and tell the user; never retry around it.",
+    "Use the local desktop native commands for one Cox thread: window-scoped pointer gestures and held input, menus, application discovery and launch, window actions, displays and display capture, clipboard read/write and paste from a saved screenshot artifactId, file dialogs, delivery inspection and bounded waits. Input defaults to background. Unfocused windows are valid. Never raise as preparation. Menu, launch, window, paste and file_dialog commands require explicit foreground delivery. Only use foreground when required and explicitly chosen by the user. Otherwise stop. No arbitrary shell commands, scripts, direct file access, or credentials. Display captures are saved privately and returned as artifact metadata. A `stopped` failure or user takeover means stop and tell the user; never retry around it.",
   parameters: Schema.Struct({ command: DesktopNativeCommand }),
   success: Schema.Struct({ result: Schema.Unknown, ...SavedCapture }),
   failure: Schema.Union([DesktopComputerToolFailure, OrchestratorMcpFailure]),

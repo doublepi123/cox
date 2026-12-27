@@ -53,7 +53,13 @@ try {
     (_request, response) => {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       response.end(
-        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Secure background fixture</title><main><h1>Secure background fixture</h1><button type="button">Secure action</button></main></html>',
+        `<!doctype html><html lang="en"><meta charset="utf-8"><title>Secure background fixture</title>
+        <main style="height:220vh"><h1>Secure background fixture</h1><button type="button">Secure action</button>
+        <label>Item<input id="item"></label><label>City<input id="city"></label>
+        <button onclick="one.showModal()">Review</button><output id="result">Pending</output>
+        <dialog id="one"><button onclick="two.showModal()">Details</button>
+        <dialog id="two"><button onclick="two.close();one.close();result.textContent=item.value+' / '+city.value">Confirm</button></dialog></dialog>
+        </main><script>window.wasFocused=document.hasFocus();window.addEventListener("focus",()=>{window.wasFocused=true})</script></html>`,
       );
     },
   );
@@ -908,6 +914,64 @@ try {
   assert.deepEqual(secureTabs, [{ active: false }]);
   const secureInspection = await broker.execute("fixture-two", { operation: "inspect" });
   assert.ok(secureInspection.elements.some((element) => element.name === "Secure action"));
+  const backgroundPage = context.pages().find((page) => page.url() === secureUrl);
+  assert(backgroundPage);
+  const backgroundCall = (action) => broker.execute("fixture-two", action);
+  const backgroundRef = async (name) => {
+    const { elements } = await backgroundCall({ operation: "inspect" });
+    const matches = elements.filter((element) => element.name === name);
+    assert.equal(matches.length, 1, name);
+    return matches[0].ref;
+  };
+  const inactive = async () => {
+    assert.equal(
+      await backgroundPage.evaluate(() => document.hasFocus() || window.wasFocused),
+      false,
+    );
+    assert.equal(
+      await worker.evaluate(async (url) => {
+        const tabs = await chrome.tabs.query({});
+        return tabs.find((tab) => tab.url === url)?.active;
+      }, secureUrl),
+      false,
+    );
+  };
+  await inactive();
+  for (const [name, value] of [
+    ["Item", "Alpha"],
+    ["City", "Paris"],
+  ]) {
+    const filled = await backgroundCall({
+      operation: "fill",
+      ref: await backgroundRef(name),
+      value,
+    });
+    assert.equal(filled.matched, true);
+    await inactive();
+  }
+  for (const [name, count] of [
+    ["Review", 1],
+    ["Details", 2],
+    ["Confirm", 0],
+  ]) {
+    const pendingClick = track(
+      backgroundCall({ operation: "click", ref: await backgroundRef(name) }),
+    );
+    await clickInline("Allow click");
+    assert.deepEqual(await resolveTracked(pendingClick), { dispatched: true });
+    assert.equal(await backgroundPage.locator("dialog[open]").count(), count);
+    await inactive();
+  }
+  assert.equal(await backgroundPage.locator("#result").innerText(), "Alpha / Paris");
+  await backgroundCall({ operation: "scroll", x: 0, y: 600 });
+  await backgroundPage.waitForFunction(() => window.scrollY > 0, undefined, {
+    polling: 100,
+    timeout: 5000,
+  });
+  await inactive();
+  console.log(
+    "Shared background form, nested dialogs and scrolling passed without activating the tab.",
+  );
   const revokeStatus = Promise.withResolvers();
   let interceptedRevoke = false;
   const revokeRoute = async (route) => {

@@ -74,6 +74,7 @@ export const DesktopNativeCommand = Schema.Union([
   }),
   Schema.Struct({
     op: Schema.Literal("menu"),
+    delivery: Schema.optional(Delivery),
     windowId: WindowId,
     path: Schema.Array(Label).check(Schema.isMinLength(1), Schema.isMaxLength(32)),
   }),
@@ -83,10 +84,12 @@ export const DesktopNativeCommand = Schema.Union([
   }),
   Schema.Struct({
     op: Schema.Literal("launch"),
+    delivery: Schema.optional(Delivery),
     app: AppName,
   }),
   Schema.Struct({
     op: Schema.Literal("window"),
+    delivery: Schema.optional(Delivery),
     windowId: WindowId,
     action: WindowAction,
     x: Schema.optional(Coordinate),
@@ -113,11 +116,13 @@ export const DesktopNativeCommand = Schema.Union([
   }).check(ClipboardSourceFilter),
   Schema.Struct({
     op: Schema.Literal("paste"),
+    delivery: Schema.optional(Delivery),
     windowId: WindowId,
     ...ClipboardSource,
   }).check(ClipboardSourceFilter),
   Schema.Struct({
     op: Schema.Literal("file_dialog"),
+    delivery: Schema.optional(Delivery),
     windowId: WindowId,
     mode: Schema.Literals(["open", "save", "folder"]),
     name: Schema.optional(FileName),
@@ -139,3 +144,18 @@ export const DesktopNativeCommand = Schema.Union([
   }),
 ]);
 export type DesktopNativeCommand = typeof DesktopNativeCommand.Type;
+
+// Host actions that otherwise acquire foreground implicitly or launch a visible app.
+// Check both ends so older peers cannot turn an omitted choice into activation.
+export function lacksNativeForegroundChoice(command: DesktopNativeCommand): boolean {
+  switch (command.op) {
+    case "window":
+    case "launch":
+    case "paste":
+    case "file_dialog":
+    case "menu":
+      return command.delivery !== "foreground";
+    default:
+      return false;
+  }
+}

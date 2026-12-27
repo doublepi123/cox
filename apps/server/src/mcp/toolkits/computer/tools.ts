@@ -63,11 +63,11 @@ const Point = {
   ),
 };
 const BACKGROUND =
-  'Input defaults to background. Once computer control is enabled, actions execute directly without approval. If background cannot reach the target, use a suitable background accessibility action or pass delivery:"foreground" for click, press, type, or scroll; Cox automatically acquires or reuses foreground control for the verified target, so no prior computer_foreground call is needed. Do not ask for a separate chat confirmation or tell the user to switch apps, stop input, or do the action manually. A `stopped` failure or user takeover means stop and tell the user; never retry around it.';
+  'Input defaults to background. Never raise an unfocused window as preparation. Prefer safe background accessibility operations or an already shared Chrome tab. If no safe background path exists, stop unless the user explicitly chose delivery:"foreground" for this action. No automatic escalation or prior computer_foreground call. Stop on takeover or stopped.';
 const Delivery = Schema.optional(
   Schema.Literals(["background", "foreground"]).annotate({
     description:
-      "Omission always means background. Pass foreground to execute input directly in the foreground for the verified target; Cox acquires or reuses control automatically for click, press, type, scroll, element, and workflow actions, with no prior computer_foreground call. computer_foreground is only for explicit window selection. Do not ask for a separate chat confirmation.",
+      "Omission always means background. Use foreground only for a necessary focus-changing step explicitly chosen by the user. An unfocused window or a failed attempt alone never authorizes a switch.",
   }),
 );
 
@@ -85,7 +85,7 @@ const StatusTool = Tool.make("computer_status", {
 const WindowsTool = Tool.make("computer_windows", {
   ...shared,
   description:
-    "List windows on the user's computer (id, app, bundleId, bundleName, title, bounds, focused). Filter by case-insensitive substring: app matches the localized app name, the bundle id or the bundle's English name.",
+    "List windows on the user's computer (id, app, bundleId, bundleName, title, bounds, focused). focused=false is normal. Keep working in background without calling computer_foreground. Filter by case-insensitive substring: app matches the localized app name, the bundle id or the bundle's English name.",
   parameters: Schema.Struct({
     app: Schema.optional(Schema.String),
     title: Schema.optional(Schema.String),
@@ -242,7 +242,7 @@ export const ZoomTool = Tool.make("computer_zoom", {
 const WorkflowTool = Tool.make("computer_workflow", {
   ...shared,
   description:
-    'Run one to eight bounded accessibility operations in one selected window. Use exact app, title, pid and processStart from computer_windows. Use observed exact role, nativeId or title, optionally scoped by ancestors; do not guess IDs or reuse transient refs as IDs. Assert, wait or wait_actionable up to five seconds. Background never requests foreground. Once computer control is enabled, execution is direct without approval: focus-risk operations need explicit delivery:"foreground", and Cox automatically acquires or reuses foreground control for the verified target with no prior computer_foreground call. Do not ask for a separate chat confirmation or tell the user to switch apps, stop input, or do the action manually. No coordinates, scripts, submission, navigation, save or capture. After interruption, read computer_workflow_status if available. To resume, pass the receipt\'s resume_token with the same window, identity, delivery and complete original steps; Cox never repeats verified steps and never redispatches an uncertain operation. A `stopped` failure or user takeover means stop and tell the user; never retry around it.',
+    "Run one to eight bounded accessibility operations in one selected window. Use exact app, title, pid and processStart from computer_windows. Use observed exact role, nativeId or title, optionally scoped by ancestors; do not guess IDs or reuse transient refs as IDs. Assert, wait or wait_actionable up to five seconds. Keep background-capable steps in the background. Only use foreground for required steps explicitly chosen by the user. Never promote a failed workflow. No coordinates, scripts, submission, navigation, save or capture. After interruption, read computer_workflow_status if available. To resume, pass the receipt's resume_token with the same window, identity, delivery and complete original steps; Cox never repeats verified steps and never redispatches an uncertain operation. A `stopped` failure or user takeover means stop and tell the user; never retry around it.",
   parameters: Schema.Struct({
     window_id: WindowId,
     identity: DesktopComputerWorkflowIdentity,
@@ -354,7 +354,7 @@ const ScrollTool = Tool.make("computer_scroll", {
 
 const ElementTool = Tool.make("computer_element", {
   ...shared,
-  description: `Act on a fresh accessibility ref from computer_ui_tree. Input defaults to background; an ordinary macOS text setValue can work in background. Focus, press, Windows value writes, other value writes, and Mac click or typeText can change focus: they need explicit delivery:"foreground". Once computer control is enabled, execution is direct without approval, and Cox automatically acquires or reuses foreground control for the verified target with no prior computer_foreground call. Do not ask for a separate chat confirmation or tell the user to switch apps, stop input, or do the action manually. A \`stopped\` failure or user takeover means stop and tell the user; never retry around it.`,
+  description: `Act on a fresh accessibility ref from computer_ui_tree. Prefer background macOS text setValue. Focus, press, Windows value writes, other value writes, and Mac click or typeText can change focus and require explicit foreground delivery. ${BACKGROUND}`,
   parameters: Schema.Struct({
     ref: Schema.String,
     action: Schema.Literals(["press", "click", "focus", "setValue", "typeText"]),
@@ -369,8 +369,12 @@ const ElementTool = Tool.make("computer_element", {
 const ForegroundTool = Tool.make("computer_foreground", {
   ...shared,
   description:
-    'Select a window for explicit foreground control, or reuse foreground control for the same verified target. For computer_program use explicit foreground delivery on the relevant steps when chosen, without this extra call. Explain what will be done in reason. Once computer control is enabled, execution is direct without approval: pass delivery:"foreground" to computer_click, computer_press, computer_type, computer_scroll, computer_element, or computer_workflow, which automatically acquires or reuses foreground control for the verified target without a prior computer_foreground call. Do not ask for a separate chat confirmation or tell the user to switch apps, stop input, or do the action manually. A `stopped` failure or user takeover means stop and tell the user; never retry around it.',
-  parameters: Schema.Struct({ window_id: WindowId, reason: Schema.String }),
+    "Only for a user request to bring this exact window forward. Never use as a prerequisite for input, to fix focused=false or as a fallback. Explain the explicit window selection in reason. Stop on user takeover.",
+  parameters: Schema.Struct({
+    window_id: WindowId,
+    reason: Schema.String,
+    intent: Schema.Literal("user_requested_window_selection"),
+  }),
   success: Result,
 })
   .annotate(Tool.Destructive, true)

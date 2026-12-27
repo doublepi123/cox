@@ -480,7 +480,7 @@ async function requireFocusedOwner(
     fail(
       "control-required",
       "The target window is not the current foreground window.",
-      "Inspect the current windows and retry against the exact foreground window.",
+      "Stop and inspect the current windows. Never take focus back automatically.",
     );
   return owner;
 }

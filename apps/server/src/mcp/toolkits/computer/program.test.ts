@@ -105,6 +105,21 @@ const makeFake = (options: FakeOptions = {}) => {
   return { deps, actions, natives, saved };
 };
 
+it("rejects implicit focus changes before a program starts", () => {
+  const window = { window_var: "w" };
+  for (const step of [
+    { op: "menu", window, path: ["File", "Save"] },
+    { op: "window_action", window, action: "activate" },
+    { op: "launch", app: "Fixture" },
+    { op: "paste", window, text: "value" },
+    { op: "file_dialog", window, mode: "folder" },
+  ]) {
+    expect(() => decode({ program: [step] })).toThrow();
+    expect(() => decode({ program: [{ ...step, delivery: "background" }] })).toThrow();
+    expect(() => decode({ program: [{ ...step, delivery: "foreground" }] })).not.toThrow();
+  }
+});
+
 it("exposes a bounded flat computer program schema", () => {
   expect(ComputerProgramToolkit.tools["computer_program"]).toBeDefined();
   const set = { op: "set", var: "a", value: 1 };

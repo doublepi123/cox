@@ -351,6 +351,27 @@ const enabled = (name: string) =>
     return visible === undefined || visible({ protocolVersion: "2025-06-18", capabilities: {} });
   });
 
+it.effect("requires explicit window selection intent before forwarding foreground requests", () =>
+  Effect.gen(function* () {
+    enableComputer();
+    const before = sent.length;
+    const input = { window_id: "42", reason: "unfocused" };
+    expect(yield* call("computer_foreground", input).pipe(Effect.flip)).toMatchObject({
+      _tag: "InvalidParams",
+    });
+    expect(sent).toHaveLength(before);
+    const selected = yield* call("computer_foreground", {
+      window_id: "42",
+      reason: "User requested this window",
+      intent: "user_requested_window_selection",
+    });
+    expect(selected.isError).not.toBe(true);
+    expect(sent.at(-1)).toMatchObject({
+      action: { kind: "foreground", windowId: "42", reason: "User requested this window" },
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("serves computer tools over MCP only while the desktop enables them", () =>
   Effect.gen(function* () {
     for (const listener of listeners)
