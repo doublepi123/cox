@@ -2089,10 +2089,12 @@ describe("desktop computer host", () => {
       expect(allowed.filter((method) => method === "ax.setValue")).toHaveLength(1);
       expect(allowed).not.toContain("control.grant");
       expect(allowed).not.toContain("raiseWindow");
-      await client.request("test.focus", { pid: 10 });
-      await expect(
-        run({ kind: "element", ref: "e1", action: "setValue", value: "blocked" }),
-      ).rejects.toMatchObject({ code: "background-unavailable" });
+      for (const pid of [0, 10]) {
+        await client.request("test.focus", { pid });
+        await expect(
+          run({ kind: "element", ref: "e1", action: "setValue", value: "blocked" }),
+        ).rejects.toMatchObject({ code: "background-unavailable" });
+      }
       const blocked = await client.request<string[]>("test.methods");
       expect(blocked.filter((method) => method === "ax.setValue")).toHaveLength(1);
       expect(blocked).not.toContain("control.grant");

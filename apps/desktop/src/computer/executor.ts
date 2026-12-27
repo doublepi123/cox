@@ -1814,8 +1814,16 @@ export class ComputerExecutor {
     guard();
     if (!Array.isArray(windows)) return false;
     const focused = windows.map(asComputerRecord).filter((window) => window?.focused === true);
-    return !focused.some(
-      (window) => window?.id === target.windowId || window?.pid === target.identity.pid,
+    const front = focused.length === 1 ? focused[0] : undefined;
+    const current = readComputerTarget(windows, target.windowId);
+    return (
+      typeof front?.id === "string" &&
+      front.id.length > 0 &&
+      front.id !== target.windowId &&
+      validProcessId(front.pid) &&
+      front.pid !== target.identity.pid &&
+      current !== undefined &&
+      sameComputerTarget(current, target.identity)
     );
   }
   private async runNative(
