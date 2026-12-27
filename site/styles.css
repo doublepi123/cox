@@ -2894,6 +2894,11 @@ h3 {
   font-weight: 600;
 }
 
+.desktop-brew {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
 .desktop-note {
   max-width: var(--measure-body);
   color: var(--text-muted);

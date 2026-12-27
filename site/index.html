@@ -359,14 +359,14 @@
               </button>
             </div>
             <p class="hero-note" data-i18n="hero.note">
-              macOS 与 Windows 桌面端 · iOS 与 Android 移动端 · 通过 npm 启动本地服务
+              macOS 与 Windows 桌面端 · iOS 与 Android 移动端 · Homebrew 或 npm 安装命令行版
             </p>
             <div class="release-strip" aria-label="当前发布版本" data-i18n-aria="releases.label">
               <a href="https://github.com/doublepi123/cox/releases/latest"
-                ><span>Cox</span><code data-version="cox">v0.2.116</code></a
+                ><span>Cox</span><code data-version="cox">v0.2.121</code></a
               >
               <a href="https://github.com/doublepi123/cox/releases/tag/cox-desktop-latest"
-                ><span>Desktop</span><code data-version="desktop">v0.2.58</code></a
+                ><span>Desktop</span><code data-version="desktop">v0.2.61</code></a
               >
               <a href="https://github.com/doublepi123/cox/releases/tag/cox-mobile-latest"
                 ><span>Mobile</span><code data-version="mobile">v0.1.20</code></a
@@ -1701,6 +1701,23 @@
             <p class="desktop-note" data-i18n="desktop.note">
               智能体及账号需单独配置。签名和系统兼容性说明见发布页。
             </p>
+            <div class="desktop-brew">
+              <p class="desktop-platforms" data-i18n="desktop.brew">macOS · Homebrew（仅客户端）</p>
+              <div class="command">
+                <span class="command-prompt" aria-hidden="true">$</span>
+                <code>brew install --cask doublepi123/tap/cox-desktop</code>
+                <button
+                  class="copy-button"
+                  type="button"
+                  data-copy="brew install --cask doublepi123/tap/cox-desktop"
+                  aria-label="复制 Homebrew 桌面版安装命令"
+                  data-i18n-aria="copy.brewDesktop"
+                >
+                  <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+                  <svg class="icon icon-check" aria-hidden="true"><use href="#i-check" /></svg>
+                </button>
+              </div>
+            </div>
             <div class="cocode-card">
               <span class="cocode-icon"
                 ><svg class="icon" aria-hidden="true"><use href="#i-phone" /></svg
@@ -1857,7 +1874,7 @@
           <div class="start-copy">
             <h2 id="start-title" data-i18n="start.title">一条命令，开始构建</h2>
             <p class="section-lead" data-i18n="start.description">
-              npm 安装包已包含浏览器界面和本地服务，无需克隆仓库即可运行。
+              macOS 和 Linux 推荐用 Homebrew 安装。也可以用 npm 安装，或用 npx 直接运行。
             </p>
             <ol class="steps">
               <li>
@@ -1865,7 +1882,7 @@
                 <div>
                   <h3 data-i18n="step1.title">运行 Cox</h3>
                   <p data-i18n="step1.description">
-                    在终端运行启动命令。如果浏览器没有自动打开，按终端提示访问本地地址。
+                    安装后在终端输入 cox。如果浏览器没有自动打开，按终端提示访问本地地址。
                   </p>
                 </div>
               </li>
@@ -1904,10 +1921,27 @@
                 ><span class="terminal-title"
                   ><svg class="icon" aria-hidden="true"><use href="#i-terminal" /></svg
                   ><span data-i18n="start.terminal">终端</span></span
-                ><code class="terminal-node">Node.js 26.15.1</code>
+                ><code class="terminal-node">Cox CLI</code>
               </div>
               <div class="terminal-body">
-                <p class="t-comment" data-i18n="start.comment"># 直接运行最新版本</p>
+                <p class="t-comment" data-i18n="start.brew"># Homebrew 安装（macOS / Linux）</p>
+                <div class="t-command">
+                  <code
+                    ><span class="t-prompt" aria-hidden="true">$ </span>brew install
+                    doublepi123/tap/cox</code
+                  >
+                  <button
+                    class="copy-button"
+                    type="button"
+                    data-copy="brew install doublepi123/tap/cox"
+                    aria-label="复制 Homebrew 命令行版安装命令"
+                    data-i18n-aria="copy.brewCli"
+                  >
+                    <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+                    <svg class="icon icon-check" aria-hidden="true"><use href="#i-check" /></svg>
+                  </button>
+                </div>
+                <p class="t-comment" data-i18n="start.comment"># npx 直接运行（Node.js 26.15.1）</p>
                 <div class="t-command">
                   <code
                     ><span class="t-prompt" aria-hidden="true">$ </span>npx
@@ -1923,7 +1957,7 @@
                     ><svg class="icon icon-check" aria-hidden="true"><use href="#i-check" /></svg>
                   </button>
                 </div>
-                <p class="t-comment" data-i18n="start.global"># 或者全局安装</p>
+                <p class="t-comment" data-i18n="start.global"># npm 全局安装（Node.js 26.15.1）</p>
                 <div class="t-command">
                   <code
                     ><span class="t-prompt" aria-hidden="true">$ </span>npm install --global
@@ -1939,6 +1973,7 @@
                     ><svg class="icon icon-check" aria-hidden="true"><use href="#i-check" /></svg>
                   </button>
                 </div>
+                <p class="t-comment" data-i18n="start.launch"># 用 Homebrew 或 npm 安装后启动</p>
                 <div class="t-command">
                   <code><span class="t-prompt" aria-hidden="true">$ </span>cox</code>
                 </div>

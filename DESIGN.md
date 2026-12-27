@@ -286,7 +286,8 @@ descriptive (existing convention: `.button`, `.button-primary`, `.segmented`, `.
   - Mobile section (`#mobile`): Cox Mobile IPA and APK releases, a CoCode Android link, three interactive preview modes, and a comparison table for Cox Mobile, CoCode, and the mobile browser. Show Bark, Telegram, Ntfy, and signed webhooks for Cox Mobile and describe encrypted Web Push in the browser/PWA copy. CoCode and Cox Mobile store their data independently.
   - Desktop section (`#desktop`): combined vs client-only installers, staged backend updates with rollback (plus Linux `systemd` browser-driven updates), HTTPS + password + Cloudflare Access remote connection, CoCode cross-link card linking `./cocode/`.
   - Local-first topology with loopback local clients, authenticated HTTPS remote clients, encrypted push/webhook dispatch, and the explicit statement that local control is not offline inference.
-  - Quick Start: `npm install --global @doublepi123/cox@latest`, `cox`, configure provider in Settings.
+  - Desktop downloads include a separate macOS Homebrew command pill for the client-only app, independent of the DMG selection.
+  - Quick Start: copyable Homebrew CLI, npx and npm commands, then `cox` for installed clients and provider setup in Settings. Only npx and npm instructions ask users to supply Node.
   - Footer: MIT license, T3 Code attribution. The site draws its own OMO glyph and does not ship the separately licensed official OmO icon, so no OmO icon notice is needed; add one if that icon is ever used here.
 
 ### 5.8 Screen Brief: CoCode Subpage (`/cocode/`)
