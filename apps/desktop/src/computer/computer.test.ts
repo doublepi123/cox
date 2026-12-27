@@ -2197,6 +2197,15 @@ describe("desktop computer host", () => {
           (entry) => entry.params.windowId,
         ),
       ).toEqual(["w", "p", "w", "w"]);
+
+      await client.request("test.focus", { id: "w" });
+      const before = (await client.request<string[]>("test.methods")).length;
+      await run({ kind: "foreground", windowId: "w", reason: "Needs keys" });
+      await executor.threadEvent("t", "completed");
+      const focusedCalls = (await client.request<string[]>("test.methods")).slice(before);
+      expect(focusedCalls).toContain("control.grant");
+      expect(focusedCalls).toContain("control.revoke");
+      expect(focusedCalls).not.toContain("raiseWindow");
     } finally {
       await client.close();
     }

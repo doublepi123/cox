@@ -226,14 +226,13 @@ describe("computer direct foreground and idle ordering", () => {
     expect((await fx.methods()).filter((method) => method === "keyChord")).toHaveLength(1);
   });
 
-  it("runs consecutive macOS foreground actions without asking for approval", async () => {
+  it("grants consecutive macOS foreground actions without raising the focused window or prompting", async () => {
     const fx = await fixture({ platform: "darwin", userIdleMs: () => USER_PAUSE_MS });
     await fx.run({ kind: "click", windowId: "w", x: 5, y: 6, delivery: "foreground" });
     await fx.run({ kind: "type", windowId: "w", text: "x", delivery: "foreground" });
     await fx.run({ kind: "press", windowId: "w", keys: ["tab"], delivery: "foreground" });
     expect(foregroundMethods(await fx.methods())).toEqual([
       "control.grant",
-      "raiseWindow",
       "click",
       "typeText",
       "keyChord",

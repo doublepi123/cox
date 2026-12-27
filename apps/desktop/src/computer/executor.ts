@@ -491,15 +491,25 @@ export class ComputerExecutor {
     threadId: string,
     windowId: string,
     identity?: DesktopComputerWorkflowIdentity,
-  ): Promise<ForegroundHandback | undefined> {
+  ): Promise<ForegroundHandback | "already-focused" | undefined> {
     try {
       const windows = await this.rpc(threadId, "windows", {});
       if (!Array.isArray(windows)) return undefined;
-      const target = readComputerTarget(windows, windowId) ?? identity;
+      const current = readComputerTarget(windows, windowId);
+      const target = current ?? identity;
       if (!target) return undefined;
       const focused = windows.map(asComputerRecord).filter((window) => window?.focused === true);
       if (focused.length !== 1) return undefined;
       const previousWindowId = focused[0]?.id;
+      if (
+        (this.options.platform ?? process.platform) === "darwin" &&
+        identity &&
+        previousWindowId === windowId &&
+        focused[0]?.pid === identity.pid &&
+        current &&
+        sameComputerTarget(current, identity)
+      )
+        return "already-focused";
       if (
         typeof previousWindowId !== "string" ||
         previousWindowId === windowId ||
@@ -2152,7 +2162,10 @@ export class ComputerExecutor {
       liveGuard(
         "Computer control changed before the foreground window was raised. Nothing was sent.",
       );
-      const result = await this.rpc(request.threadId, "raiseWindow", { windowId });
+      const result =
+        handback === "already-focused"
+          ? { windowId, foreground: true, raised: false }
+          : await this.rpc(request.threadId, "raiseWindow", { windowId });
       await verify();
       liveGuard(
         "Computer control changed after the foreground window was raised. Nothing was sent.",
@@ -2177,7 +2190,7 @@ export class ComputerExecutor {
         windowId,
         ...(identity ? { identity } : {}),
       });
-      if (handback) {
+      if (handback && handback !== "already-focused") {
         const previous = this.foregroundHandbacks.get(request.threadId);
         this.foregroundHandbacks.set(
           request.threadId,
