@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.125 — 2026-12-27
+
+- Compare model channels by usage, cost, success rate and latency. Filter by source, search across models and channels, and page through large results without changing the filtered totals.
+- Expand a channel to see routing IDs, failover results, exact timings and pricing coverage. The compact phone layout keeps low success rates visible.
+- Usage date ranges now follow the interface language and show the actual minutes of rolling windows.
+- If a channel rejects its credentials, including an upstream 504 with `permission_error`, try another eligible credential in the same service before returning the error. Cool down the affected channel and model without replaying a response that has already started.
+
 ## 0.2.121 — 2026-12-26
 
 - On phones, scroll through providers vertically above the selected provider’s settings. Wide screens keep the list and settings side by side.
