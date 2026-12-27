@@ -101,6 +101,7 @@ export type DesktopComputerDesktopBlockReason =
   | "engine-downloading"
   | "engine-error"
   | "permissions"
+  | "stop-shortcut"
   | "not-ready";
 
 export type DesktopComputerAgentBlockReason =
@@ -125,6 +126,7 @@ export function desktopComputerDesktopBlockReason(
   if (state.engine === "downloading") return "engine-downloading";
   if (state.engine === "error") return "engine-error";
   if (missingDesktopComputerPermissions(state).length > 0) return "permissions";
+  if (state.stopShortcutLive === false) return "stop-shortcut";
   if (!state.ready) return "not-ready";
   return null;
 }
@@ -154,6 +156,7 @@ export function desktopComputerUnavailableReason(
 export type DesktopComputerControlIndicatorState =
   | "ready"
   | "waiting"
+  | "stop-shortcut"
   | "restart-required"
   | "error"
   | "unsupported"
@@ -167,6 +170,7 @@ export function desktopComputerControlIndicatorState(
   if (state === null || !state.supported || !state.enabled) return null;
   const desktop = desktopComputerDesktopBlockReason(state);
   if (desktop === "stopped") return "stopped";
+  if (desktop === "stop-shortcut") return "stop-shortcut";
   if (desktop === "restart-required") return "restart-required";
   if (desktop === "engine-error") return "error";
   const agent = desktopComputerAgentBlockReason(agentSupport);

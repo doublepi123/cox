@@ -34,6 +34,19 @@ function computerState(overrides: Partial<DesktopComputerUseState> = {}): Deskto
 }
 
 describe("desktop computer permissions", () => {
+  it("separates stop listener loss from missing grants and preserves manual stop priority", () => {
+    const down = computerState({ stopShortcutLive: false, ready: false });
+    expect(desktopComputerControlIndicatorState(down, true)).toBe("stop-shortcut");
+    expect(missingDesktopComputerPermissions(down)).toEqual([]);
+    expect(desktopComputerControlIndicatorState({ ...down, stopped: true }, true)).toBe("stopped");
+    expect(
+      desktopComputerUnavailableReason(
+        { ...down, permissions: { ...down.permissions, input: "denied" } },
+        true,
+      ),
+    ).toBe("permissions");
+    expect(desktopComputerNativeReady({ ...down, ready: true })).toBe(false);
+  });
   it("treats denied and unknown permissions as missing in guide order", () => {
     expect(
       missingDesktopComputerPermissions(

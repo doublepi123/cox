@@ -64,6 +64,26 @@ function computerBridge(initial: DesktopComputerUseState, platform: "darwin" | "
 }
 
 describe("computer control settings", () => {
+  it("shows a temporary stop shortcut outage and recovers without permission setup", async () => {
+    using _language = englishLanguage();
+    const down = computerState({
+      enabled: true,
+      stopShortcutLive: false,
+      permissions: { screenRecording: "granted", accessibility: "granted", input: "granted" },
+    });
+    const { bridge, publish } = computerBridge(down);
+    using _bridge = stubGlobal("coxDesktop", bridge);
+    await using screen = await render(<ComputerControlSettingsSection />);
+    await expect
+      .element(screen.getByText("Input is paused until the global stop shortcut works again."))
+      .toBeVisible();
+    expect(screen.container.textContent).not.toContain("Set up permissions");
+    await screen.getByRole("button", { name: "Re-check", exact: true }).click();
+    expect(bridge.recheckComputerUse).toHaveBeenCalled();
+    await act(() => publish({ ...down, stopShortcutLive: true, ready: true }));
+    await expect.element(screen.getByText("Ready to use computer control")).toBeVisible();
+    expect(bridge.openComputerUseSettings).not.toHaveBeenCalled();
+  });
   it("enables computer control without opening setup and opens each permission pane from Set up", async () => {
     using _language = englishLanguage();
     const { bridge } = computerBridge(computerState());
@@ -208,7 +228,7 @@ describe("computer control settings", () => {
       .toBeVisible();
   });
 
-  it("re-checks permissions when the window regains focus", async () => {
+  it("shares one refresh across subscribers when focus and visibility return together", async () => {
     using _language = englishLanguage();
     const { bridge } = computerBridge(computerState({ enabled: true }));
     using _bridge = stubGlobal("coxDesktop", bridge);
@@ -216,8 +236,14 @@ describe("computer control settings", () => {
     await expect
       .element(screen.getByRole("button", { name: "Set up permissions", exact: true }))
       .toBeVisible();
+    await using second = await render(<ComputerControlSettingsSection />);
+    await expect
+      .element(second.getByRole("button", { name: "Set up permissions", exact: true }))
+      .toBeVisible();
+    bridge.recheckComputerUse.mockClear();
     await act(() => {
       window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
     });
     expect(bridge.recheckComputerUse).toHaveBeenCalledOnce();
   });

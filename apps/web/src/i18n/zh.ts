@@ -8150,6 +8150,9 @@ export const zh = {
   "Restart Cox to finish setting up computer control.": "重新启动 Cox 以完成电脑操控设置。",
   "Computer control needs a restart": "电脑操控需要重新启动",
   "Computer control support unknown": "电脑操控支持未知",
+  "Stop shortcut unavailable": "急停快捷键暂不可用",
+  "Input is paused until the global stop shortcut works again.":
+    "全局急停快捷键暂不可用，已暂停电脑输入。快捷键恢复后可继续。",
   "Computer control is not ready yet.": "电脑操控尚未就绪。",
   "This model cannot read images. Choose a model with image input.":
     "此模型无法读取图像。请选择支持图像输入的模型。",

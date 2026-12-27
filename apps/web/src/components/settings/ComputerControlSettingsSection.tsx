@@ -381,6 +381,10 @@ export function ComputerControlSettingsSection({
               ) : (
                 <p className="text-success-foreground">{t("Ready to use computer control")}</p>
               )
+            ) : desktopBlockReason === "stop-shortcut" ? (
+              <p className="text-warning-foreground" role="status">
+                {t("Input is paused until the global stop shortcut works again.")}
+              </p>
             ) : state.enabled && engineMessage ? (
               <div className="space-y-0.5">
                 <p
@@ -431,6 +435,15 @@ export function ComputerControlSettingsSection({
                 {state.stopped ? (
                   <Button size="sm" variant="outline" onClick={() => void computer.resume()}>
                     {t("Resume")}
+                  </Button>
+                ) : desktopBlockReason === "stop-shortcut" ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={computer.checking || !window.coxDesktop.recheckComputerUse}
+                    onClick={() => void computer.recheck()}
+                  >
+                    {t("Re-check")}
                   </Button>
                 ) : restartActionAvailable && window.coxDesktop.restartForComputerUse ? (
                   <Button size="sm" variant="outline" onClick={() => void computer.restart()}>

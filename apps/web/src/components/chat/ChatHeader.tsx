@@ -121,6 +121,7 @@ function resolveRenameCommit(input: { readonly title: string; readonly originalT
 const COMPUTER_CONTROL_INDICATOR_LABELS: Record<DesktopComputerControlIndicatorState, string> = {
   ready: "Computer control ready",
   waiting: "Computer control waiting for permission",
+  "stop-shortcut": "Stop shortcut unavailable",
   "restart-required": "Computer control needs a restart",
   error: "Computer control engine error",
   unsupported: "Agent does not support computer control",
@@ -446,6 +447,8 @@ export const ChatHeader = memo(function ChatHeader({
     } else {
       computerControlLines.push(t("Computer control is not ready yet."));
     }
+  } else if (computerControlState === "stop-shortcut") {
+    computerControlLines.push(t("Input is paused until the global stop shortcut works again."));
   } else if (computerControlState === "restart-required") {
     computerControlLines.push(
       computer.state?.engine === "error"
@@ -765,6 +768,7 @@ export const ChatHeader = memo(function ChatHeader({
                     : computerControlState === "waiting"
                       ? "warning"
                       : computerControlState === "stopped" ||
+                          computerControlState === "stop-shortcut" ||
                           computerControlState === "restart-required" ||
                           computerControlState === "error"
                         ? "error"

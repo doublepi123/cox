@@ -1,16 +1,38 @@
 import type { DesktopComputerPermission, DesktopComputerUseState } from "@t3tools/contracts";
 import { createDesktopUpdateStore } from "@t3tools/client-runtime/state/desktop-updates";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 const store = createDesktopUpdateStore<DesktopComputerUseState>((receive) => {
   const bridge = window.coxDesktop;
   if (!bridge?.getComputerUse) return;
   let active = true;
   let received = false;
+  let refreshing = false;
+  let revision = 0;
   const unsubscribe = bridge.onComputerUse?.((state) => {
+    revision++;
     received = true;
     receive(state);
   });
+  const refresh = async () => {
+    if (refreshing || !bridge.recheckComputerUse || !store.getSnapshot()?.supported) return;
+    refreshing = true;
+    const before = revision;
+    try {
+      const next = await bridge.recheckComputerUse();
+      if (active && before === revision && next) receive(next);
+    } catch {
+      return;
+    } finally {
+      refreshing = false;
+    }
+  };
+  const onFocus = () => void refresh();
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "visible") onFocus();
+  };
+  window.addEventListener("focus", onFocus);
+  document.addEventListener("visibilitychange", onVisibilityChange);
   void bridge.getComputerUse().then(
     (state) => {
       if (active && !received) receive(state);
@@ -19,6 +41,8 @@ const store = createDesktopUpdateStore<DesktopComputerUseState>((receive) => {
   );
   return () => {
     active = false;
+    window.removeEventListener("focus", onFocus);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     unsubscribe?.();
   };
 });
@@ -52,19 +76,6 @@ export function useDesktopComputerUse() {
     setChecking(false);
     return result;
   }, [execute]);
-  useEffect(() => {
-    if (!state?.supported) return;
-    const onFocus = () => void recheck();
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") onFocus();
-    };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [recheck, state?.supported]);
   return {
     state,
     checking,

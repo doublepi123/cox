@@ -4181,6 +4181,9 @@ export const en = {
     "Restart Cox to finish setting up computer control.",
   "Computer control needs a restart": "Computer control needs a restart",
   "Computer control support unknown": "Computer control support unknown",
+  "Stop shortcut unavailable": "Stop shortcut unavailable",
+  "Input is paused until the global stop shortcut works again.":
+    "Input is paused until the global stop shortcut works again.",
   "Computer control is not ready yet.": "Computer control is not ready yet.",
   "This model cannot read images. Choose a model with image input.":
     "This model cannot read images. Choose a model with image input.",

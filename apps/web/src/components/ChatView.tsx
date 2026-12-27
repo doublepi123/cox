@@ -3563,6 +3563,8 @@ export default function ChatView(props: ChatViewProps) {
           : t("Computer control engine error");
       case "permissions":
         return t("Missing permissions: {permissions}", { permissions: missingNames });
+      case "stop-shortcut":
+        return t("Input is paused until the global stop shortcut works again.");
       case "not-ready":
         return t("Computer control is not ready yet.");
       case "mcp-unsupported":
