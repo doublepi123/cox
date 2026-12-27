@@ -97,11 +97,13 @@ export const DesktopBrowserLinkAction = Schema.Struct({
 });
 
 export type DesktopBrowserLinkSetup = {
+  readonly localPair?: boolean;
   readonly endpoint: string;
   readonly pairingCode: string;
 };
 
 export type DesktopBrowserLinkStatus = {
+  readonly localPairPending?: boolean;
   readonly paired: boolean;
   readonly origin: string | null;
   readonly connected?: boolean;

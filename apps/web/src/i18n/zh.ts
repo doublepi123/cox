@@ -8679,6 +8679,13 @@ export const zh = {
   "Show extension folder": "打开扩展文件夹",
   "Revoke Chrome link": "断开 Chrome 连接",
   "Generate pairing code": "生成配对码",
+  "Pair with local Chrome": "一键配对本机 Chrome",
+  "Choose Pair with local Chrome, then open Cox Linked Browser in Chrome.":
+    "选择「一键配对本机 Chrome」，再在 Chrome 中打开 Cox Linked Browser 插件。",
+  "Local pairing ended. Start again to reconnect.": "本机配对请求已失效，请重新发起配对。",
+  "Use a pairing code instead": "改用配对码",
+  "Open Cox Linked Browser in Chrome within five minutes. Choose Trust and pair with local Cox the first time. Share a tab separately.":
+    "请在 5 分钟内打开 Chrome 的 Cox Linked Browser 插件。首次选择「信任本机 Cox 并配对」，配对后再选择要共享的标签页。",
   "Daily · Normal": "Daily · Normal",
   "Daily · Heavy": "Daily · Heavy",
   "Obsessive · Normal": "Obsessive · Normal",

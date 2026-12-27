@@ -329,6 +329,7 @@ const artifacts = await build({
     artifactName: artifactBaseName + "-${os}-${arch}.${ext}",
     extraResources: [
       { from: join(directory, "dist", "backend-parent.js"), to: "backend-parent.mjs" },
+      { from: join(directory, "chrome-pair.cjs"), to: "chrome-pair.cjs" },
       {
         from: join(directory, "browser-link-extension"),
         to: "browser-link-extension",

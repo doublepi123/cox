@@ -1420,17 +1420,29 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   void (async () => {
     await pairingReady;
     const action = typeof message.action === "string" ? message.action : message.kind;
-    if (action === "pair") {
+    if (action === "pair" || action === "localPair") {
       if (approvalWindow) throw new Error("Open the extension popup to pair.");
-      const url = endpointUrl(message.endpoint);
-      if (
-        url === null ||
-        typeof message.code !== "string" ||
-        !/^[A-Za-z0-9_-]{32}$/.test(message.code)
-      )
+      let offer = message;
+      if (action === "localPair") {
+        if (pickup || links.size || pendingRevocations.size)
+          throw new Error("Stop sharing before switching threads.");
+        try {
+          offer = await chrome.runtime.sendNativeMessage("dev.cox.linked_browser", {
+            action: "pair",
+          });
+        } catch {
+          throw new Error("Start local pairing in Cox first.");
+        }
+        if (pickup || links.size || pendingRevocations.size)
+          throw new Error("Stop sharing before switching threads.");
+        if (!offer?.pairingCode) throw new Error("Start local pairing in Cox first.");
+      }
+      const code = action === "localPair" ? offer.pairingCode : offer.code;
+      const url = endpointUrl(offer.endpoint);
+      if (url === null || typeof code !== "string" || !/^[A-Za-z0-9_-]{32}$/.test(code))
         throw new Error("Enter the endpoint and code displayed by Cox.");
       const endpoint = url.href;
-      const response = await post({ endpoint }, "pair", { code: message.code });
+      const response = await post({ endpoint }, "pair", { code });
       if (
         typeof response.token !== "string" ||
         response.token.length < 16 ||
@@ -1507,6 +1519,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       pairFailures.clear();
       await savePairings();
       await clearOriginPermissions();
+      await chrome.storage.local.remove("trustLocalCox");
+      await chrome.permissions.remove({ permissions: ["nativeMessaging"] }).catch(() => {});
     } else if (action === "selectPair") {
       if (approvalWindow) throw new Error("Open the extension popup to select a browser.");
       const tokenId = typeof message.tokenId === "string" ? message.tokenId : "";

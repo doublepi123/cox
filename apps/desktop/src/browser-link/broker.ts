@@ -149,6 +149,13 @@ async function body(request: IncomingMessage, limit = requestLimit) {
 export class BrowserLink {
   private readonly links = new Map<string, Link>();
 
+  pending(threadId: string, setup: DesktopBrowserLinkSetup) {
+    const link = this.links.get(threadId);
+    return (
+      !!link && !link.token && link.code === setup.pairingCode && link.expiry > performance.now()
+    );
+  }
+
   async start({ threadId }: { readonly threadId: string }): Promise<DesktopBrowserLinkSetup> {
     this.revoke(threadId);
     const server = createServer((request, response) => {

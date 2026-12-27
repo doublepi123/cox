@@ -232,3 +232,51 @@ it("uses a split button that opens the browser in one click and Linked Chrome fr
   await expect.element(page.getByRole("dialog", { name: "Linked Chrome" })).toBeVisible();
   expect(onToggle).toHaveBeenCalledTimes(1);
 });
+
+it("offers local Chrome pairing without exposing the code until manual fallback", async () => {
+  using _language = englishLanguage();
+  const startLocalBrowserLink = vi.fn(async () => ({ ...setup, localPair: true }));
+  const desktop = bridge({ startLocalBrowserLink });
+  using _bridge = stubGlobal("coxDesktop", desktop);
+  await using screen = await render(<LinkedChromeButton threadId="thread" />);
+  await screen.getByRole("button", { name: "Linked Chrome" }).click();
+  await page.getByRole("button", { name: "Pair with local Chrome" }).click();
+  await expect
+    .element(page.getByRole("status"))
+    .toHaveTextContent(
+      "Open Cox Linked Browser in Chrome within five minutes. Choose Trust and pair with local Cox the first time. Share a tab separately.",
+    );
+  expect(startLocalBrowserLink).toHaveBeenCalledWith("thread");
+  expect(desktop.startBrowserLink).not.toHaveBeenCalled();
+  expect(document.querySelector('input[aria-label="One-time code"]')).toBeNull();
+  await page.getByRole("button", { name: "Use a pairing code instead" }).click();
+  await expect
+    .element(page.getByRole("textbox", { name: "One-time code" }))
+    .toHaveValue(setup.pairingCode);
+  await page.getByRole("button", { name: "Revoke Chrome link" }).click();
+  expect(desktop.revokeBrowserLink).toHaveBeenCalledWith("thread");
+});
+
+it("offers retry after a local request expires without exposing the expired code", async () => {
+  using _language = englishLanguage();
+  using _timers = fakeTimers();
+  let pending = true;
+  const desktop = bridge({
+    startLocalBrowserLink: async () => ({ ...setup, localPair: true }),
+    browserLinkStatus: async () => ({ paired: false, origin: null, localPairPending: pending }),
+  });
+  using _bridge = stubGlobal("coxDesktop", desktop);
+  await using screen = await render(<LinkedChromeButton threadId="thread" />);
+  await screen.getByRole("button", { name: "Linked Chrome" }).click();
+  await page.getByRole("button", { name: "Pair with local Chrome" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Use a pairing code instead" }))
+    .toBeVisible();
+  pending = false;
+  await act(() => vi.advanceTimersByTimeAsync(1200));
+  await expect
+    .element(page.getByText("Local pairing ended. Start again to reconnect."))
+    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Pair with local Chrome" })).toBeVisible();
+  expect(document.querySelector('input[aria-label="One-time code"]')).toBeNull();
+});

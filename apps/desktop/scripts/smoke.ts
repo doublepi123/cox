@@ -49,11 +49,14 @@ const browserLinkManifest = JSON.parse(
 ) as {
   manifest_version: number;
   permissions: string[];
+  optional_permissions?: string[];
   host_permissions?: string[];
   optional_host_permissions?: string[];
   content_scripts?: unknown[];
 };
 assert.equal(browserLinkManifest.manifest_version, 3);
+assert.deepEqual(browserLinkManifest.optional_permissions, ["nativeMessaging"]);
+assert.ok(existsSync(join(resources, "chrome-pair.cjs")));
 assert.ok(browserLinkManifest.permissions.includes("activeTab"));
 assert.ok(
   browserLinkManifest.permissions.every((permission) =>

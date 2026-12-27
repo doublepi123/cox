@@ -30,6 +30,7 @@
       <p id="selectedPair" hidden></p>
       <p id="warning" aria-live="polite" hidden></p>
       <form id="pair">
+        <button id="localPair" type="button" hidden>Trust and pair with local Cox</button>
         <label
           ><span id="endpointLabel">Cox endpoint</span>
           <input id="endpoint" type="url" required autocomplete="off" spellcheck="false"
@@ -40,6 +41,7 @@
         /></label>
         <button id="pairButton">Pair with Cox</button>
       </form>
+      <button id="forgetLocal" type="button" hidden>Forget local trust</button>
       <button id="pairAnother" type="button" hidden>Pair another thread</button>
       <section id="pairsSection" hidden>
         <label

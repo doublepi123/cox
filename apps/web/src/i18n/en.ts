@@ -9014,6 +9014,14 @@ export const en = {
   "Show extension folder": "Show extension folder",
   "Revoke Chrome link": "Revoke Chrome link",
   "Generate pairing code": "Generate pairing code",
+  "Pair with local Chrome": "Pair with local Chrome",
+  "Choose Pair with local Chrome, then open Cox Linked Browser in Chrome.":
+    "Choose Pair with local Chrome, then open Cox Linked Browser in Chrome.",
+  "Local pairing ended. Start again to reconnect.":
+    "Local pairing ended. Start again to reconnect.",
+  "Use a pairing code instead": "Use a pairing code instead",
+  "Open Cox Linked Browser in Chrome within five minutes. Choose Trust and pair with local Cox the first time. Share a tab separately.":
+    "Open Cox Linked Browser in Chrome within five minutes. Choose Trust and pair with local Cox the first time. Share a tab separately.",
   "Daily · Normal": "Daily · Normal",
   "Daily · Heavy": "Daily · Heavy",
   "Obsessive · Normal": "Obsessive · Normal",

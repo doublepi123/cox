@@ -27,6 +27,9 @@ const messages = {
     endpoint: "Cox endpoint",
     code: "One-time code",
     pair: "Pair with Cox",
+    forgetLocal: "Forget local trust",
+    deniedLocal: "Local pairing needs Chrome permission. You can still pair manually below.",
+    localPair: "Trust and pair with local Cox",
     pairAnother: "Pair another thread",
     pairsLabel: "Paired browser",
     selectedPair: "Selected: {label}",
@@ -99,6 +102,9 @@ const messages = {
     endpoint: "Cox 端点",
     code: "一次性代码",
     pair: "与 Cox 配对",
+    forgetLocal: "取消信任本机 Cox",
+    deniedLocal: "本机配对需要 Chrome 授权。也可以在下方手动配对。",
+    localPair: "信任本机 Cox 并配对",
     pairAnother: "配对另一个线程",
     pairsLabel: "已配对的浏览器",
     selectedPair: "已选择：{label}",
@@ -170,6 +176,8 @@ const zhErrors = new Map([
   ["The approval request expired.", "批准请求已过期。"],
   ["The user declined this Chrome operation.", "用户拒绝了此 Chrome 操作。"],
   ["Enter the endpoint and code displayed by Cox.", "请输入 Cox 显示的端点和代码。"],
+  ["Start local pairing in Cox first.", "请先在 Cox 的「连接 Chrome」中发起本机配对。"],
+  ["Stop sharing before switching threads.", "请先停止共享，再切换会话。"],
   ["Pairing code is invalid, used or expired.", "配对码无效、已使用或已过期。"],
   ["Browser link was revoked.", "浏览器链接已被撤销。"],
   ["Browser link revoked.", "浏览器链接已撤销。"],
@@ -278,6 +286,7 @@ function preferredLanguage() {
 let language = preferredLanguage();
 let request = null;
 let pairingOpen = false;
+let localTrusted = false;
 let lastResult = {
   paired: false,
   origin: null,
@@ -532,6 +541,7 @@ function render(result) {
       ? null
       : nextRequest;
   get("approval").hidden = !pending;
+  get("forgetLocal").hidden = !localTrusted || approvalWindow || pending;
   get("pair").hidden = approvalWindow || pending || (paired && !pairingOpen);
   get("pairAnother").hidden = approvalWindow || pending || !paired || pairingOpen;
   get("sharing").hidden = approvalWindow || !paired;
@@ -566,6 +576,8 @@ function applyLanguage() {
   get("endpointLabel").textContent = t("endpoint");
   get("codeLabel").textContent = t("code");
   get("pairButton").textContent = t("pair");
+  get("forgetLocal").textContent = t("forgetLocal");
+  get("localPair").textContent = t("localPair");
   get("pairAnother").textContent = t("pairAnother");
   get("pairsLabel").textContent = t("pairsLabel");
   get("sharingText").textContent = t("sharing");
@@ -654,6 +666,7 @@ async function runAction(kind, data = {}) {
   showError("");
   try {
     const result = await sendMessage({ kind, action: kind, ...data });
+    if (kind === "reset") localTrusted = false;
     if (kind === "pair") pairingOpen = false;
     render(result);
     return true;
@@ -729,6 +742,41 @@ get("language").addEventListener("click", (event) => {
   applyLanguage();
 });
 
+function pairLocally(automatic) {
+  enqueueAction("localPair", async () => {
+    if (approvalWindow || request || !isAvailable("localPair")) return;
+    try {
+      const result = await sendMessage({ action: "localPair" });
+      await chrome.storage.local.set({ trustLocalCox: true });
+      localTrusted = true;
+      pairingOpen = false;
+      showError("");
+      render(result);
+    } catch (error) {
+      if (!automatic) reportActionError(error);
+    }
+  });
+}
+
+get("localPair").addEventListener("click", async (event) => {
+  if (!event.isTrusted || approvalWindow || !isAvailable("localPair")) return;
+  const granted = await chrome.permissions
+    .request({ permissions: ["nativeMessaging"] })
+    .catch(() => false);
+  if (granted) pairLocally(false);
+  else showError(t("deniedLocal"));
+});
+
+get("forgetLocal").addEventListener("click", (event) => {
+  if (!event.isTrusted || !isAvailable("forgetLocal")) return;
+  enqueueAction("forgetLocal", async () => {
+    await chrome.storage.local.remove("trustLocalCox");
+    localTrusted = false;
+    get("forgetLocal").hidden = true;
+    await chrome.permissions.remove({ permissions: ["nativeMessaging"] });
+  });
+});
+
 get("pair").addEventListener("submit", (event) => {
   event.preventDefault();
   if (!event.isTrusted || !isAvailable("pair")) return;
@@ -742,7 +790,8 @@ get("pairAnother").addEventListener("click", (event) => {
   if (!event.isTrusted || !isAvailable("pairAnother")) return;
   pairingOpen = true;
   render(lastResult);
-  get("endpoint").focus();
+  if (localTrusted) pairLocally(true);
+  else get("endpoint").focus();
 });
 
 get("share").addEventListener("click", (event) => {
@@ -896,5 +945,17 @@ window.addEventListener("pointerup", () => {
 });
 window.addEventListener("blur", clearApprovalGesture);
 applyLanguage();
-void pollStatus();
+void pollStatus()
+  .then(async () => {
+    if (approvalWindow || (await chrome.runtime.getPlatformInfo()).os !== "mac") return;
+    get("localPair").hidden = false;
+    localTrusted =
+      (await chrome.storage.local.get("trustLocalCox")).trustLocalCox === true &&
+      (await chrome.permissions.contains({ permissions: ["nativeMessaging"] }));
+    if (localTrusted) {
+      get("forgetLocal").hidden = Boolean(request);
+      if (!lastResult.paired && !warningKey) pairLocally(true);
+    }
+  })
+  .catch(() => {});
 setInterval(() => void pollStatus(), 750);

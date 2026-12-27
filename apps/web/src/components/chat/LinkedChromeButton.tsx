@@ -61,6 +61,9 @@ export function LinkedChromeButton({ threadId, browserToggle }: LinkedChromeButt
             setSetup(null);
             setCopied(null);
             setNotice(null);
+          } else if (setup?.localPair && next.localPairPending === false) {
+            setSetup(null);
+            setNotice(t("Local pairing ended. Start again to reconnect."));
           }
         },
         () => {
@@ -74,7 +77,7 @@ export function LinkedChromeButton({ threadId, browserToggle }: LinkedChromeButt
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [open, readStatus, t, threadId]);
+  }, [open, readStatus, setup?.localPair, t, threadId]);
 
   if (!startBrowserLink) return null;
 
@@ -124,9 +127,11 @@ export function LinkedChromeButton({ threadId, browserToggle }: LinkedChromeButt
     setCopied(field);
   };
 
-  const generatePairingCode = () => {
+  const generatePairingCode = (local = false) => {
     void perform(async () => {
-      const next = await startBrowserLink(threadId);
+      const next = await (
+        local && bridge?.startLocalBrowserLink ? bridge.startLocalBrowserLink : startBrowserLink
+      )(threadId);
       if (!next) {
         setSetup(null);
         setCopied(null);
@@ -258,6 +263,12 @@ export function LinkedChromeButton({ threadId, browserToggle }: LinkedChromeButt
                   "Paired. Select your tab in Chrome, then choose Share this tab from the Cox Linked Browser extension.",
                 )}
               </p>
+            ) : setup?.localPair ? (
+              <p role="status">
+                {t(
+                  "Open Cox Linked Browser in Chrome within five minutes. Choose Trust and pair with local Cox the first time. Share a tab separately.",
+                )}
+              </p>
             ) : setup ? (
               <p role="status">{t("Waiting for Chrome to pair with this one-time code.")}</p>
             ) : (
@@ -268,7 +279,7 @@ export function LinkedChromeButton({ threadId, browserToggle }: LinkedChromeButt
                 {statusError}
               </p>
             ) : null}
-            {!paired && !origin ? (
+            {!paired && !origin && !setup?.localPair ? (
               <section className="space-y-1.5">
                 <h3 className="font-medium">{t("Setup steps")}</h3>
                 <ol className="list-decimal space-y-1 ps-5 text-muted-foreground">
@@ -277,11 +288,17 @@ export function LinkedChromeButton({ threadId, browserToggle }: LinkedChromeButt
                       "First install the bundled extension: open chrome://extensions, turn on Developer mode, then Load unpacked and select the opened folder.",
                     )}
                   </li>
-                  <li>
-                    {t(
-                      "In Chrome, open Cox Linked Browser. Paste the endpoint and one-time code shown here, then pair and share the tab you selected.",
-                    )}
-                  </li>
+                  {bridge?.startLocalBrowserLink && !setup ? (
+                    <li>
+                      {t("Choose Pair with local Chrome, then open Cox Linked Browser in Chrome.")}
+                    </li>
+                  ) : (
+                    <li>
+                      {t(
+                        "In Chrome, open Cox Linked Browser. Paste the endpoint and one-time code shown here, then pair and share the tab you selected.",
+                      )}
+                    </li>
+                  )}
                   <li>{t("Select the tab to share and choose Share this tab.")}</li>
                   <li>
                     {t(
@@ -291,7 +308,11 @@ export function LinkedChromeButton({ threadId, browserToggle }: LinkedChromeButt
                 </ol>
               </section>
             ) : null}
-            {setup ? (
+            {setup?.localPair ? (
+              <Button variant="outline" onClick={() => setSetup({ ...setup, localPair: false })}>
+                {t("Use a pairing code instead")}
+              </Button>
+            ) : setup ? (
               <div className="space-y-3">
                 <div className="space-y-1">
                   <span className="block">{t("Cox endpoint")}</span>
@@ -359,9 +380,20 @@ export function LinkedChromeButton({ threadId, browserToggle }: LinkedChromeButt
               {t("Revoke Chrome link")}
             </Button>
           ) : (
-            <Button disabled={busy} onClick={generatePairingCode}>
-              {t("Generate pairing code")}
-            </Button>
+            <>
+              <Button
+                variant={bridge?.startLocalBrowserLink ? "outline" : "default"}
+                disabled={busy}
+                onClick={() => generatePairingCode()}
+              >
+                {t("Generate pairing code")}
+              </Button>
+              {bridge?.startLocalBrowserLink ? (
+                <Button disabled={busy} onClick={() => generatePairingCode(true)}>
+                  {t("Pair with local Chrome")}
+                </Button>
+              ) : null}
+            </>
           )}
         </DialogFooter>
       </DialogPopup>
