@@ -279,7 +279,7 @@ export function WorkflowsPage() {
     <SidebarInset {...workspaceAreaProps("workflows", 1)} viewport="dynamic">
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <WorkspacePageHeader className="gap-1 border-b sm:gap-3">
+          <WorkspacePageHeader className="gap-1 border-b max-sm:pr-[calc(var(--workspace-safe-right)+0.5rem)] sm:gap-3">
             <WorkspaceBreadcrumb ariaLabel={gt("Workflows breadcrumb")} className="min-w-0 flex-1">
               <WorkspaceBreadcrumbItem current={!editing}>
                 {editing ? (
