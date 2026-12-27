@@ -87,7 +87,13 @@ import {
   Workflows,
 } from "./Workflows.ts";
 import * as WorkflowAdmission from "./WorkflowAdmission.ts";
-import { controlsOf, phasesOf } from "./WorkflowCheckpoints.ts";
+import {
+  businessCheckpoint,
+  compatibleCheckpoint,
+  controlsOf,
+  phasesOf,
+  publicStep,
+} from "./WorkflowCheckpoints.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 
@@ -190,9 +196,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     resumes: string | null,
   ): WorkflowStore.WorkflowRun => ({
     ...controlsOf(row),
-    ...(row.status === "cancelled" &&
-    row.checkpoint_fingerprint &&
-    definitionByTag.get(row.engine_tag)?.fingerprint !== row.checkpoint_fingerprint
+    ...(controlsOf(row).recoverable &&
+    !compatibleCheckpoint(row, definitionByTag.get(row.engine_tag))
       ? { recoverable: false }
       : {}),
     runId: row.run_id,
@@ -1844,22 +1849,29 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     runId: string,
   ) {
     const source = yield* requireRun(runId);
-    if (
-      source.status !== "cancelled" ||
-      !source.checkpoint_fingerprint ||
-      source.input_json === null
-    ) {
+    if (!controlsOf(source).recoverable || source.input_json === null) {
       return yield* new WorkflowInputError({
-        problem: "This run has no recoverable cancellation checkpoint.",
+        problem: "This run has no recoverable checkpoint.",
       });
     }
     const definition = definitionByTag.get(source.engine_tag);
-    if (!definition || definition.fingerprint !== source.checkpoint_fingerprint) {
+    if (
+      !definition?.fingerprint ||
+      !compatibleCheckpoint(source, definition) ||
+      (source.status === "completed" &&
+        (!source.result_json ||
+          !businessCheckpoint(WorkflowStore.jsonValue(source.result_json), definition)))
+    ) {
       return yield* new WorkflowInputError({
         problem: "Restore the original workflow version and source before recovering this run.",
       });
     }
     const steps = yield* store.steps(runId);
+    if (steps.some(publicStep)) {
+      return yield* new WorkflowInputError({
+        problem: "A public step was entered. Recovery could repeat its effects.",
+      });
+    }
     if (
       cancelling.has(runId) ||
       ending.has(runId) ||
@@ -1902,7 +1914,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       idempotencyKey: `recover/${runId}`,
       version: Number(source.version),
       studio: {
-        fingerprint: source.checkpoint_fingerprint,
+        fingerprint: definition.fingerprint,
         breakpoints: phasesOf(source),
         threadId: launch?.thread_id ?? undefined,
       },

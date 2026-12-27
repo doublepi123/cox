@@ -3617,6 +3617,9 @@ export const en = {
   "Recover from checkpoint": "Recover from checkpoint",
   "Recover {title} in a new run? Completed steps are kept. Unfinished steps may repeat changes.":
     "Recover {title} in a new run? Completed steps are kept. Unfinished steps may repeat changes.",
+  "Resume from checkpoint": "Resume from checkpoint",
+  "Resume {title} in a new run from its checkpoint? Only completed steps explicitly listed for reuse are kept. Other steps may run again, repeat side effects, and incur costs.":
+    "Resume {title} in a new run from its checkpoint? Only completed steps explicitly listed for reuse are kept. Other steps may run again, repeat side effects, and incur costs.",
   "View original run": "View original run",
   "Retry step": "Retry step",
   "Could not cancel the run": "Could not cancel the run",

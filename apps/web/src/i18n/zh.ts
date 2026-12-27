@@ -3449,6 +3449,9 @@ export const zh = {
   "Recover from checkpoint": "从断点恢复",
   "Recover {title} in a new run? Completed steps are kept. Unfinished steps may repeat changes.":
     "新建一次运行，从断点恢复 {title}？已完成的步骤不会重跑，未完成的步骤可能重复执行部分操作。",
+  "Resume from checkpoint": "从检查点继续",
+  "Resume {title} in a new run from its checkpoint? Only completed steps explicitly listed for reuse are kept. Other steps may run again, repeat side effects, and incur costs.":
+    "新建一次运行，从检查点继续 {title}？仅保留检查点中明确列为可复用的已完成步骤，其他步骤可能重跑、重复产生副作用并再次产生费用。",
   "View original run": "查看原运行记录",
   "Retry step": "重试此步骤",
   "Could not cancel the run": "无法取消运行",

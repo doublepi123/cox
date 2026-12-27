@@ -324,6 +324,88 @@ const entryNamed = (
 const ticking = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.raceFirst(effect, Effect.forever(TestClock.adjust("1 second")));
 
+const portSource = (revision: string, fixed = false, version = 1) => `Cox.workflow(
+  "port",
+  {
+    version: ${version},
+    ${revision ? `checkpointRevision: ${JSON.stringify(revision)},` : ""}
+    payload: Schema.Struct({ target: Schema.String }),
+    stepPhases: { "run-identity": "Prepare", validate: "Check" },
+  },
+  ({ target }, run) => Effect.gen(function* () {
+    const id = yield* Cox.step("run-identity", { returns: Schema.String }, Effect.succeed(run.id));
+    const valid = yield* Cox.step("validate", { returns: Schema.Boolean }, Effect.succeed(${fixed}));
+    return valid ? { id, target, origin: run.origin, source: run.recoveredFrom } : {
+      status: "stopped", outcome: "blocked",
+      hasSource: "recoveredFrom" in run,
+      checkpoint: { revision: "port-v1", reuse: ["run-identity"] },
+    };
+  }),
+);`;
+
+it.effect("Studio recovers a blocked run once across an explicitly compatible source edit", () =>
+  withStudio(
+    { globalFiles: { "port.ts": portSource("port-v1") }, threads: { origin: "active" } },
+    () =>
+      ticking(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+          const studio = WorkflowStudio.workflowStudio;
+          const entry = entryNamed((yield* studio({ action: "catalog" })).entries, "port");
+          const input = { target: "upstream" };
+          const started = yield* studio({
+            action: "start",
+            workflow: "port",
+            version: 1,
+            key: "port-first",
+            input,
+            fingerprint: entry.fingerprint,
+            threadId: "origin",
+          });
+          const runId = started.runId!;
+          const first = yield* workflows.waitFor(runId, (run) => run.status === "completed");
+          assert.isTrue(first.recoverable);
+          assert.include(first.result, { hasSource: false });
+          const sql = yield* SqlClient.SqlClient;
+          const retained = (id: string) => sql<{ name: string }>`
+            SELECT name FROM workflow_steps WHERE run_id = ${id} AND checkpoint_json IS NOT NULL
+          `;
+          assert.deepEqual(yield* retained(runId), [{ name: "run-identity" }]);
+          const recover = studio({ action: "recover", runId });
+          for (const source of [
+            portSource(""),
+            portSource("port-v2"),
+            portSource("port-v1", true, 2),
+          ]) {
+            assert.deepEqual((yield* definitions.save("port.ts", source)).problems, []);
+            assert.isFalse((yield* workflows.get(runId)).run.recoverable);
+            yield* Effect.flip(recover);
+          }
+          assert.lengthOf(yield* workflows.list(), 1);
+          const fixed = portSource("port-v1", true);
+          assert.deepEqual((yield* definitions.save("port.ts", fixed)).problems, []);
+          const next = (yield* recover).runId!;
+          assert.notEqual(next, runId);
+          const done = yield* workflows.waitFor(next, (run) => run.status === "completed");
+          assert.equal(done.recoveredFrom, runId);
+          assert.deepEqual(done.result, { id: runId, ...input, origin: "studio", source: runId });
+          assert.equal((yield* recover).runId, next);
+          assert.isNotTrue(done.recoverable);
+          assert.deepEqual(yield* retained(next), []);
+          const { inspection } = yield* studio({ action: "inspect", runId: next });
+          assert.equal(inspection?.source, fixed);
+          assert.equal(inspection?.threadId, "origin");
+          assert.deepEqual(inspection?.input, input);
+          assert.deepEqual(inspection?.stepPhases, {
+            "run-identity": "Prepare",
+            validate: "Check",
+          });
+        }),
+      ),
+  ),
+);
+
 interface JsonSchemaShape {
   readonly type?: string;
   readonly properties?: Readonly<Record<string, { readonly type?: string }>>;

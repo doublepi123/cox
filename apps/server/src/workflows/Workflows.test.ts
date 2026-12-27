@@ -1274,6 +1274,130 @@ const checkpointFixture = Effect.gen(function* () {
   return { boot, latch, calls, definition, startRun };
 });
 
+it.effect("blocked checkpoints fail closed for public steps and untrusted reuse lists", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const thread = (key: string) =>
+      noteReference({ kind: "thread", key, address: { threadId: key }, title: key });
+    const definition = {
+      ...workflow(
+        "gate",
+        {
+          version: 1,
+          checkpointRevision: "port-v1",
+          payload: Schema.Struct({ name: Schema.String, reuse: Schema.Array(Schema.String) }),
+          returns: Schema.Json,
+        },
+        ({ name, reuse }) =>
+          Effect.gen(function* () {
+            yield* step(
+              "run-identity",
+              { returns: Schema.String },
+              Effect.as(thread("kept"), "first"),
+            );
+            yield* step(name, { returns: Schema.Void }, thread("stale"));
+            return {
+              status: "stopped",
+              outcome: "blocked",
+              checkpoint: { revision: "port-v1", reuse },
+            };
+          }),
+      ),
+      fingerprint: "initial",
+    };
+    const source = yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const check = Effect.fnUntraced(function* (name: string, reuse: string[]) {
+          const { runId } = yield* service.start(
+            "gate",
+            { name, reuse },
+            { idempotencyKey: `${name}:${reuse.join(",")}` },
+          );
+          const done = yield* service.waitFor(runId, status("completed", "paused"));
+          assert.equal(done.status, "completed");
+          assert.isNotTrue(done.recoverable);
+          yield* Effect.flip(service.recover(runId));
+          return runId;
+        });
+        for (const name of [
+          "merge-main",
+          "release-cox",
+          "base/merge-main/0",
+          "base-release-cox",
+          "base:public-push",
+        ]) {
+          yield* check(name, ["run-identity"]);
+        }
+        yield* check("validate", []);
+        yield* check("validate", ["run-identity", "missing"]);
+        yield* check("validate", ["run-identity", "run-identity"]);
+        const { runId } = yield* service.start(
+          "gate",
+          { name: "validate", reuse: ["run-identity"] },
+          { idempotencyKey: "valid" },
+        );
+        assert.isTrue((yield* service.waitFor(runId, status("completed"))).recoverable);
+        return runId;
+      }),
+      [definition],
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const { runId } = yield* service.recover(source);
+        yield* service.waitFor(runId, status("completed"));
+        const detail = yield* service.get(runId);
+        assert.deepEqual(
+          detail.references.map(({ key, steps }) => ({ key, steps })),
+          [{ key: "kept", steps: ["run-identity"] }],
+        );
+      }),
+      [{ ...definition, fingerprint: "changed", body: () => Effect.succeed("done") }],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("cancellation after a public step cannot replay it", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const definition = {
+      ...workflow(
+        "public-boundary",
+        {
+          version: 1,
+          payload: Schema.String,
+          stepPhases: { finish: "Finish" },
+        },
+        (name) =>
+          Effect.gen(function* () {
+            yield* step(name, { returns: Schema.Void }, Effect.void);
+            yield* step("finish", { returns: Schema.Void }, Effect.void);
+          }),
+      ),
+      fingerprint: "accepted",
+    };
+    yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const names = ["merge-main", "base/release-cox", "base:public-upload"];
+        for (const name of names) {
+          const { runId } = yield* service.start(definition.name, name, {
+            idempotencyKey: name,
+            studio: { fingerprint: definition.fingerprint, breakpoints: ["Finish"] },
+          });
+          yield* service.waitFor(runId, status("paused"));
+          yield* service.cancel(runId);
+          assert.equal((yield* service.get(runId)).run.status, "cancelled");
+          assert.include((yield* Effect.flip(service.recover(runId))).message, "public step");
+        }
+        assert.lengthOf(yield* service.list(), names.length);
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a manual pause drains the active step and survives a restart until released", () =>
   Effect.gen(function* () {
     const { boot, latch, calls, definition, startRun } = yield* checkpointFixture;

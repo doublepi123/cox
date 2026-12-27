@@ -1077,6 +1077,7 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   readonly file?: string;
   /** A digest of the accepted source, as the runtime loaded it. */
   readonly fingerprint?: string;
+  readonly checkpointRevision?: string;
   /** The accepted source text, as the runtime loaded it. */
   readonly source?: string;
   /** The project whose workflow file this came from, when one owns it. */
@@ -1103,6 +1104,7 @@ export interface WorkflowDefinition<P = never, A = unknown> {
 export interface WorkflowRunContext {
   readonly id: string;
   readonly origin: WorkflowStartOrigin | undefined;
+  readonly recoveredFrom?: string;
 }
 
 /** How a run ended, as its `onEnd` is told. A paused run has not ended. */
@@ -1202,6 +1204,7 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
   name: string,
   options: {
     readonly version: number;
+    readonly checkpointRevision?: string;
     readonly payload: Schema.Codec<P, PI>;
     readonly returns?: Schema.Codec<A, AI>;
     readonly resumeAfter?: ReadonlyArray<Duration.Input>;
@@ -1232,6 +1235,7 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
 ): WorkflowDefinition<P, A> => {
   checkOptions(`workflow("${name}")`, options, [
     "version",
+    "checkpointRevision",
     "payload",
     "returns",
     "resumeAfter",
@@ -1243,6 +1247,13 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
     "concurrency",
     "onEnd",
   ]);
+  const revision = options.checkpointRevision;
+  if (
+    revision !== undefined &&
+    (typeof revision !== "string" || !revision.trim() || revision !== revision.trim())
+  ) {
+    throw new Error(`workflow("${name}") needs a non-empty checkpointRevision without padding.`);
+  }
   // Checked here, as a codec that is missing fails the whole engine, not just this file.
   if (!Schema.isSchema(options.payload)) {
     throw new Error(
@@ -1275,6 +1286,9 @@ const definitionOf = <P, PI, A, AI, EndError>(
   return {
     name,
     version: options.version,
+    ...(options.checkpointRevision === undefined
+      ? {}
+      : { checkpointRevision: options.checkpointRevision }),
     // Erased here, once: the registry holds workflows of every payload and result type.
     payload: options.payload as Schema.Codec<unknown, unknown>,
     // Without a schema the result is whatever JSON the body returned: dropping it would be a
@@ -1357,7 +1371,11 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
         storedOrigin !== undefined && knownOrigins[storedOrigin] === true
           ? (storedOrigin as WorkflowStartOrigin)
           : undefined;
-      const body = definition.body(input, { id: runId, origin });
+      const body = definition.body(input, {
+        id: runId,
+        origin,
+        ...(currentRun.recovered_from === null ? {} : { recoveredFrom: currentRun.recovered_from }),
+      });
       const stepPhases = definition.stepPhases ?? {};
       const recordedPhases = new Set<string>();
       const logs = logsFor(keyValues, runId);
@@ -1453,7 +1471,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       yield* Activity.make({
         name: "run/end",
         execute: Effect.andThen(
-          store.runEnded(runId, outcome.outcome, outcome.reason ?? null, outcome.value),
+          store.runEnded(runId, outcome.outcome, outcome.reason ?? null, outcome.value, definition),
           // What it still held, as a run that stops inside `within` does, goes to the next.
           Effect.suspend(() => link.current?.placesFreed ?? Effect.void),
         ),

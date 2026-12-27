@@ -1,14 +1,68 @@
-import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type WorkflowRun,
+  type WorkflowRunDetail,
+  type WorkflowStep,
+  type WorkflowStudioInput,
+  type WorkflowStudioResult,
+} from "@t3tools/contracts";
 import { buildWorkflowFeed, buildWorkflowTimeline } from "@t3tools/client-runtime/workflows";
 import { useRef } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage } from "vite-plus/test/browser";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
+import { resetConfirmDialogForTests } from "../../confirmDialog";
 import { setLanguagePreference } from "../../i18n";
-import { WorkflowTimeline } from "./WorkflowRunFeed";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
+import { WorkflowRunFeed, WorkflowTimeline } from "./WorkflowRunFeed";
+
+const feedHarness = vi.hoisted(() => ({
+  command: vi.fn(),
+  detail: null as WorkflowRunDetail | null,
+  studio: vi.fn<(input: WorkflowStudioInput) => Promise<WorkflowStudioResult>>(),
+}));
+
+vi.mock("../../state/server", async (original) => {
+  const actual = await original<typeof import("../../state/server")>();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      cancelWorkflowRun: {
+        ...actual.serverEnvironment.cancelWorkflowRun,
+        permissionAtom: () => allowed,
+      },
+      resumeWorkflowRun: {
+        ...actual.serverEnvironment.resumeWorkflowRun,
+        permissionAtom: () => allowed,
+      },
+    },
+  };
+});
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: () => feedHarness.command,
+}));
+vi.mock("./useWorkflowRunDetail", () => ({
+  useWorkflowRunDetail: (_environmentId: EnvironmentId, runId: string | null) => ({
+    data: runId === null ? null : feedHarness.detail,
+    error: null,
+    failure: null,
+    isPending: false,
+    refresh: feedHarness.command,
+  }),
+}));
+vi.mock("./useWorkflowStudio", () => ({
+  useWorkflowStudio: () => ({ allowed: true, call: feedHarness.studio }),
+}));
+vi.mock("./WorkflowInsights", () => ({ WorkflowInsights: () => null }));
+vi.mock("./WorkflowLauncher", () => ({
+  WorkflowLauncher: ({ run }: { readonly run?: WorkflowRun }) => <p>Full rerun: {run?.runId}</p>,
+}));
 
 const environmentId = EnvironmentId.make("laptop");
 const base = Date.UTC(2026, 11, 1, 12, 0, 0);
@@ -102,8 +156,19 @@ function Timeline({
 
 function language(next: "en" | "zh") {
   setLanguagePreference(next);
-  return { [Symbol.dispose]: () => setLanguagePreference("system") };
+  return {
+    [Symbol.dispose]: () => {
+      resetConfirmDialogForTests();
+      setLanguagePreference("system");
+    },
+  };
 }
+
+beforeEach(() => {
+  feedHarness.command.mockReset();
+  feedHarness.detail = null;
+  feedHarness.studio.mockReset();
+});
 
 async function viewport(width: number, height: number) {
   const previousWidth = window.innerWidth;
@@ -126,6 +191,186 @@ function clippedHorizontally(element: Element): boolean {
   }
   return false;
 }
+
+function RunFeed({
+  run,
+  onSelect,
+}: {
+  readonly run: WorkflowRun;
+  readonly onSelect: (runId: string | null) => void;
+}) {
+  return (
+    <>
+      <ConfirmDialogHost />
+      <WorkflowRunFeed
+        environmentId={environmentId}
+        node={{ run, children: [], questions: [] }}
+        parent={null}
+        shownTab={null}
+        onSelect={onSelect}
+        onOpenThread={vi.fn()}
+        onOpenReference={vi.fn()}
+      />
+    </>
+  );
+}
+
+function setDetail(run: WorkflowRun, steps: WorkflowStep[] = []) {
+  feedHarness.detail = { run, steps, references: [], children: [], questions: [] };
+}
+
+const checkpointResult = {
+  status: "stopped",
+  outcome: "blocked",
+  checkpoint: { revision: "port-v1", reuse: ["run-identity", "inspect"] },
+} as const;
+
+describe("WorkflowRunFeed checkpoint recovery", () => {
+  it("resumes a completed recoverable business stop after warning about costs and side effects", async () => {
+    using _language = language("en");
+    await using _viewport = await viewport(1280, 900);
+    const run = {
+      ...workflowRun("completed", at(9200)),
+      recoverable: true,
+      result: checkpointResult,
+    };
+    setDetail(run, [step("run-identity", 0, 1000), step("inspect", 1000, 2000)]);
+    feedHarness.studio.mockResolvedValue({ runId: "recovery-run" });
+    const onSelect = vi.fn<(runId: string | null) => void>();
+    await using screen = await render(<RunFeed run={run} onSelect={onSelect} />);
+
+    const resume = screen.getByRole("button", { name: "Resume from checkpoint", exact: true });
+    await expect.element(resume).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Run again", exact: true }))
+      .toBeVisible();
+    await browserPage.viewport(390, 760);
+    expect(clippedHorizontally(resume.element())).toBe(false);
+    await resume.click();
+
+    await expect
+      .element(
+        browserPage.getByRole("heading", {
+          name: "Resume Nightly batch in a new run from its checkpoint?",
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        browserPage.getByText(
+          "Only completed steps explicitly listed for reuse are kept. Other steps may run again, repeat side effects, and incur costs.",
+          { exact: true },
+        ),
+      )
+      .toBeVisible();
+    expect(feedHarness.studio).not.toHaveBeenCalled();
+    await browserPage.getByRole("button", { name: "Confirm", exact: true }).click();
+
+    await expect.poll(() => feedHarness.studio.mock.calls.length).toBe(1);
+    expect(feedHarness.studio).toHaveBeenCalledWith({ action: "recover", runId: "rolling" });
+    await expect.poll(() => onSelect.mock.calls.length).toBe(1);
+    expect(onSelect).toHaveBeenCalledWith("recovery-run");
+  });
+
+  it("keeps ordinary successful runs on full rerun even if recoverable is set", async () => {
+    using _language = language("en");
+    const run = {
+      ...workflowRun("completed", at(9200)),
+      recoverable: true,
+      result: { status: "completed", outcome: "success" },
+    };
+    setDetail(run);
+    const onSelect = vi.fn<(runId: string | null) => void>();
+    await using screen = await render(<RunFeed run={run} onSelect={onSelect} />);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Resume from checkpoint", exact: true }))
+      .not.toBeInTheDocument();
+    const rerun = screen.getByRole("button", { name: "Run again", exact: true });
+    await expect.element(rerun).toBeVisible();
+    await rerun.click();
+    await expect.element(screen.getByText("Full rerun: rolling", { exact: true })).toBeVisible();
+    expect(feedHarness.studio).not.toHaveBeenCalled();
+  });
+
+  it("preserves cancelled run checkpoint recovery", async () => {
+    using _language = language("en");
+    const run = { ...workflowRun("cancelled", at(9200)), recoverable: true };
+    setDetail(run);
+    feedHarness.studio.mockResolvedValue({ runId: "cancelled-recovery" });
+    const onSelect = vi.fn<(runId: string | null) => void>();
+    await using screen = await render(<RunFeed run={run} onSelect={onSelect} />);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Resume from checkpoint", exact: true }))
+      .not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Recover from checkpoint", exact: true }).click();
+    await expect
+      .element(
+        browserPage.getByRole("heading", {
+          name: "Recover Nightly batch in a new run?",
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    await browserPage.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect.poll(() => feedHarness.studio.mock.calls.length).toBe(1);
+    expect(feedHarness.studio).toHaveBeenCalledWith({ action: "recover", runId: "rolling" });
+    await expect.poll(() => onSelect.mock.calls.length).toBe(1);
+    expect(onSelect).toHaveBeenCalledWith("cancelled-recovery");
+  });
+
+  it("does not infer recovery from checkpoint data without server opt-in", async () => {
+    using _language = language("en");
+    const run = {
+      ...workflowRun("completed", at(9200)),
+      recoverable: false,
+      result: checkpointResult,
+    };
+    setDetail(run, [step("merge-main", 0, 1000), step("public:notify", 1000, 2000)]);
+    const onSelect = vi.fn<(runId: string | null) => void>();
+    await using screen = await render(<RunFeed run={run} onSelect={onSelect} />);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Resume from checkpoint", exact: true }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Run again", exact: true }))
+      .toBeVisible();
+    expect(feedHarness.studio).not.toHaveBeenCalled();
+  });
+
+  it("localizes the completed recovery action and cost warning", async () => {
+    using _language = language("zh");
+    const run = {
+      ...workflowRun("completed", at(9200)),
+      recoverable: true,
+      result: checkpointResult,
+    };
+    setDetail(run);
+    const onSelect = vi.fn<(runId: string | null) => void>();
+    await using screen = await render(<RunFeed run={run} onSelect={onSelect} />);
+
+    await screen.getByRole("button", { name: "从检查点继续", exact: true }).click();
+    await expect
+      .element(
+        browserPage.getByRole("heading", {
+          name: "新建一次运行，从检查点继续 Nightly batch？",
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        browserPage.getByText(
+          "仅保留检查点中明确列为可复用的已完成步骤，其他步骤可能重跑、重复产生副作用并再次产生费用。",
+          { exact: true },
+        ),
+      )
+      .toBeVisible();
+  });
+});
 
 describe("WorkflowRunFeed parallel work", () => {
   it("counts started, peak and running", async () => {

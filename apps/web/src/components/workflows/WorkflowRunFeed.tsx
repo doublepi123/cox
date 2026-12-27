@@ -317,6 +317,7 @@ export function WorkflowRunFeed({
   const run = workflowDisplayRun(listedRun, detailData?.run);
   const node = run === listedRun ? listedNode : { ...listedNode, run };
   const outcome = workflowRunOutcome(run);
+  const completedBusinessStop = run.status === "completed" && outcome?.kind === "blocked";
   const clockMs = useRunNowMs(run.endedAt === null);
   // An ended run's last step can still read as running for a moment; it ran until the run ended.
   const nowMs = run.endedAt === null ? clockMs : Date.parse(run.endedAt);
@@ -354,7 +355,9 @@ export function WorkflowRunFeed({
         action === "recover" &&
         !(await requestConfirmDialog(
           gt(
-            "Recover {title} in a new run? Completed steps are kept. Unfinished steps may repeat changes.",
+            completedBusinessStop
+              ? "Resume {title} in a new run from its checkpoint? Only completed steps explicitly listed for reuse are kept. Other steps may run again, repeat side effects, and incur costs."
+              : "Recover {title} in a new run? Completed steps are kept. Unfinished steps may repeat changes.",
             { title: run.title },
           ),
         ))
@@ -698,9 +701,14 @@ export function WorkflowRunFeed({
                   {run.pauseRequested ? gt("Pause requested") : gt("Pause")}
                 </Button>
               ) : null}
-              {run.status === "cancelled" && run.recoverable && canRerun && canResume ? (
+              {(run.status === "cancelled" || completedBusinessStop) &&
+              run.recoverable &&
+              canRerun &&
+              canResume ? (
                 <Button size="xs" disabled={busy} onClick={() => void control("recover")}>
-                  {gt("Recover from checkpoint")}
+                  {completedBusinessStop
+                    ? gt("Resume from checkpoint")
+                    : gt("Recover from checkpoint")}
                 </Button>
               ) : null}
               {ended ? (

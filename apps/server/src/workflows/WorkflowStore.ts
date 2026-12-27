@@ -22,7 +22,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import { checkpointQueries, type Boundary, type ControlRow } from "./WorkflowCheckpoints.ts";
+import {
+  checkpointQueries,
+  type Boundary,
+  type CheckpointDefinition,
+  type ControlRow,
+} from "./WorkflowCheckpoints.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
 
@@ -454,6 +459,7 @@ export class WorkflowStore extends Context.Service<
       status: "completed" | "stopped" | "skipped" | "cancelled",
       detail: string | null,
       result: Schema.Json,
+      definition?: CheckpointDefinition,
     ) => Effect.Effect<boolean>;
     readonly runTitle: (runId: string, title: string) => Effect.Effect<void>;
     /** The run's tags from now on, in place of any it had. */
@@ -1222,7 +1228,7 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
-    runEnded: Effect.fn("WorkflowStore.runEnded")(function* (runId, status, detail, result) {
+    runEnded: Effect.fn("WorkflowStore.runEnded")(function* (runId, status, detail, result, spec) {
       const at = yield* now;
       const resultJson = jsonText(result);
       // False when another outcome was recorded first: the run ended some other way.
@@ -1234,7 +1240,6 @@ export const make = Effect.gen(function* () {
               SET status = ${status}, detail = ${detail}, result_json = ${resultJson},
                   pause_requested = 0, pause_kind = NULL, pause_phase = NULL,
                   pauses = 0, updated_at = ${at}, ended_at = ${at},
-                  -- Only a cancelled run's cleanup reads it again; a skipped one has nothing to undo.
                   input_json = CASE
                     WHEN ${status} = 'skipped' AND parent_run_id IS NULL THEN NULL
                     ELSE input_json
@@ -1257,8 +1262,7 @@ export const make = Effect.gen(function* () {
               }
               yield* sql`DELETE FROM workflow_pool_places WHERE run_id = ${runId}`;
               if (status !== "cancelled") {
-                yield* sql`UPDATE workflow_steps SET checkpoint_json = NULL
-                  WHERE run_id = ${runId} AND checkpoint_json IS NOT NULL`;
+                yield* checkpoints.retain(runId, result, status === "completed" ? spec : undefined);
               }
             }
             return { ended: rows.length > 0, closed };
