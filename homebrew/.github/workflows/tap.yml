@@ -1,0 +1,101 @@
+name: Verify and update Cox
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 */4 * * *"
+  workflow_dispatch:
+    inputs:
+      channel:
+        type: choice
+        options: [both, desktop, cli]
+        default: both
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      patch: ${{ steps.update.outputs.patch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ruby scripts/test-update.rb
+      - id: update
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          CHANNEL: ${{ inputs.channel || 'both' }}
+        run: |
+          if [[ "$CHANNEL" != cli ]]; then bash scripts/update.sh desktop; fi
+          if [[ "$CHANNEL" != desktop ]]; then bash scripts/update.sh cli; fi
+          git diff --check
+          echo "patch=$(git diff -- Formula/cox.rb Casks/cox-desktop.rb | base64 -w0)" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: prepare
+    if: github.event_name != 'schedule' || needs.prepare.outputs.patch != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_AUTOREMOVE: "1"
+    steps:
+      - uses: Homebrew/actions/setup-homebrew@8cb84bb24421587dec8b6428eaff69339e71b29c
+        with:
+          stable: true
+      - if: needs.prepare.outputs.patch != ''
+        env:
+          PATCH: ${{ needs.prepare.outputs.patch }}
+        run: printf '%s' "$PATCH" | base64 -d | git apply --index
+      - name: Install and test CLI
+        run: |
+          mkdir -p "$HOME/.cox"
+          touch "$HOME/.cox/homebrew-test"
+          brew install --formula doublepi123/tap/cox
+          brew test doublepi123/tap/cox
+          brew uninstall --formula doublepi123/tap/cox
+          test -f "$HOME/.cox/homebrew-test"
+      - name: Check client signature and Gatekeeper
+        if: runner.os == 'macOS'
+        run: |
+          brew install --cask doublepi123/tap/cox-desktop
+          codesign --verify --deep --strict /Applications/Cox.app
+          spctl --assess --type execute --verbose /Applications/Cox.app
+          brew uninstall --cask doublepi123/tap/cox-desktop
+          test ! -e /Applications/Cox.app
+          test -f "$HOME/.cox/homebrew-test"
+
+  publish:
+    needs: [prepare, verify]
+    if: >-
+      github.repository == 'doublepi123/homebrew-tap' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.prepare.outputs.patch != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-tap
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - env:
+          PATCH: ${{ needs.prepare.outputs.patch }}
+        run: |
+          printf '%s' "$PATCH" | base64 -d | git apply --index
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: update verified Cox releases" -- Formula/cox.rb Casks/cox-desktop.rb
+          git push origin HEAD:main
