@@ -84,7 +84,12 @@ import {
   openEngine,
   resolveComputerEngine,
 } from "./computer/engine.ts";
-import { ComputerExecutor, initialComputerState, permissionState } from "./computer/executor.ts";
+import {
+  ComputerExecutor,
+  initialComputerState,
+  inputPermissionDenied,
+  permissionState,
+} from "./computer/executor.ts";
 import { macAppIdentityResolver } from "./computer/app-identity.ts";
 import { createComputerOverlayPage, type ComputerOverlayState } from "./computer/overlay-page.ts";
 import {
@@ -1735,16 +1740,20 @@ async function start() {
       log.write(`Computer control stop failed: ${String(error)}\n`);
     });
   };
+  let computerStateRevision = 0;
   const refreshComputerState = async () => {
     if (computerEngine) {
+      const activeEngine = computerEngine;
+      const revision = ++computerStateRevision;
       const [capabilities, stopPath] = await Promise.all([
         computerEngine.client.request<Record<string, unknown>>("capabilities"),
         computerEngine.client.request<Record<string, unknown>>("stopPath.status"),
       ]);
+      if (activeEngine !== computerEngine || revision !== computerStateRevision)
+        return computerState;
       const stop = stopPath.globalLive === true;
-      const permissions = permissionState(capabilities, stop);
-      if (launchInputDenied === false && permissions.input === "denied") launchInputDenied = true;
-      const refreshedPermissions = permissions;
+      const refreshedPermissions = permissionState(capabilities);
+      launchInputDenied ||= inputPermissionDenied(capabilities);
       computerState = initialComputerState(
         computerSupported,
         computerUseEnabled,
@@ -1753,6 +1762,7 @@ async function start() {
         computerState.appPath,
         computerState.macosVersion,
         computerExecutor ? computerExecutor.isStopped : false,
+        stop,
       );
       computerState = {
         ...computerState,
@@ -1903,6 +1913,23 @@ async function start() {
           process.stderr.write(`Computer control stop shortcut is unavailable: ${String(error)}\n`);
         });
       engine.client.onNotification((method, params) => {
+        if (computerEngine !== engine) return;
+        if (
+          method === "stopPath.changed" &&
+          typeof params === "object" &&
+          params !== null &&
+          "globalLive" in params &&
+          typeof params.globalLive === "boolean" &&
+          params.globalLive !== computerState.stopShortcutLive
+        ) {
+          if (!params.globalLive) {
+            computerState = { ...computerState, ready: false, stopShortcutLive: false };
+            publishComputerState();
+          }
+          void refreshComputerState().catch((error: unknown) => {
+            log.write(`Computer stop shortcut check failed: ${String(error)}\n`);
+          });
+        }
         if (
           method === "stopPath.changed" &&
           typeof params === "object" &&

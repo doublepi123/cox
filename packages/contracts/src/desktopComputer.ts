@@ -34,6 +34,7 @@ export const DesktopComputerUseState = Schema.Struct({
   appPath: Schema.NullOr(Schema.String),
   macosVersion: Schema.NullOr(Schema.String),
   restartRequired: Schema.Boolean,
+  stopShortcutLive: Schema.optional(Schema.Boolean),
   stopped: Schema.Boolean,
   ready: Schema.Boolean,
 });

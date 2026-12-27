@@ -19,36 +19,42 @@ index 60f2f65..e25d399 100644
  }
 
 diff --git a/crates/senpi-desktop-backend-macos/src/ax/foreground.rs b/crates/senpi-desktop-backend-macos/src/ax/foreground.rs
-index 4537e8b..2d6dcee 100644
+index 4537e8b..ce12803 100644
 --- a/crates/senpi-desktop-backend-macos/src/ax/foreground.rs
 +++ b/crates/senpi-desktop-backend-macos/src/ax/foreground.rs
-@@ -27,6 +27,12 @@ pub(crate) fn prepare_foreground_input(window: &DesktopWindow) -> CoreResult<()>
-     let Ok(root) = tree::window_root(window) else {
-         return Ok(());
-     };
-+    if tree::is_sheet(&root) {
+@@ -24,9 +24,13 @@ const KEY_POLL: Duration = Duration::from_millis(10);
+ /// `InputFailed` when the window still reports that it is not main and
+ /// focused after [`KEY_DEADLINE`].
+ pub(crate) fn prepare_foreground_input(window: &DesktopWindow) -> CoreResult<()> {
+-    let Ok(root) = tree::window_root(window) else {
+-        return Ok(());
+-    };
++    let root = tree::window_root(window)?;
++    if tree::is_sheet(&root) || window.focused {
 +        if let (Some(pid), Ok(id)) = (window.pid, window.id.parse::<u32>()) {
-+            return crate::focus::require_key_sheet(pid, id);
++            return crate::focus::require_key_window(pid, id);
 +        }
-+        return Err(DesktopError::input_failed("Cannot verify the active sheet"));
++        return Err(DesktopError::input_failed("Cannot verify the active window"));
 +    }
      let app = window
          .pid
          .and_then(|pid| libc::pid_t::try_from(pid).ok())
 diff --git a/crates/senpi-desktop-backend-macos/src/ax/mod.rs b/crates/senpi-desktop-backend-macos/src/ax/mod.rs
-index 6998e23..06c3da9 100644
+index 6998e23..3400234 100644
 --- a/crates/senpi-desktop-backend-macos/src/ax/mod.rs
 +++ b/crates/senpi-desktop-backend-macos/src/ax/mod.rs
-@@ -85,7 +85,18 @@ impl MacAx {
+@@ -85,7 +85,20 @@ impl MacAx {
              f64::from(window.x) + f64::from(window.width) / 2.0,
              f64::from(window.y) + f64::from(window.height) / 2.0,
          );
 -        actions::perform(&*tree::window_root(window)?, "AXRaise")
 +        let root = tree::window_root(window)?;
-+        if tree::is_sheet(&root) {
-+            if window.focused {
-+                return Ok(());
++        if window.focused {
++            if let (Some(pid), Ok(id)) = (window.pid, window.id.parse::<u32>()) {
++                return crate::focus::require_key_window(pid, id);
 +            }
++        }
++        if tree::is_sheet(&root) {
 +            if let Some(parent) = element::copy_element(&root, "AXParent") {
 +                if element::copy_string(&parent, "AXRole").as_deref() == Some("AXWindow") {
 +                    return actions::perform(&parent, "AXRaise");
@@ -113,13 +119,35 @@ index 6973cdf..4c28681 100644
                  return Ok(Some(((x, y), found)));
              }
 diff --git a/crates/senpi-desktop-backend-macos/src/ax/tests.rs b/crates/senpi-desktop-backend-macos/src/ax/tests.rs
-index c2bcda1..9981906 100644
+index c2bcda1..563f9ba 100644
 --- a/crates/senpi-desktop-backend-macos/src/ax/tests.rs
 +++ b/crates/senpi-desktop-backend-macos/src/ax/tests.rs
-@@ -85,6 +85,18 @@ const fn bounds(x: f64, width: f64) -> AxBounds {
+@@ -85,6 +85,40 @@ const fn bounds(x: f64, width: f64) -> AxBounds {
      }
  }
 
++#[test]
++fn cox_sheet_nested_exact_id_wins_over_ambiguous_frames() {
++    let mut target = window("");
++    target.id = "3823".into();
++    let frame = |_: &u32| Some(bounds(100.0, 800.0));
++    let children = |n: &u32| match *n {
++        3802 => vec![3816, 1, 2],
++        3816 => vec![3823],
++        3823 => vec![3816],
++        _ => vec![],
++    };
++    let id = |n: &u32| (*n > 2).then_some(*n);
++    assert!(super::tree::exact_window(Some(3823), &target));
++    assert!(!super::tree::exact_window(Some(3816), &target));
++    assert!(!super::tree::exact_window(None, &target));
++    assert_eq!(super::tree::find_sheet(&[3802], &target, children, id, frame), Some(3823));
++    target.id = "3999".into();
++    assert_eq!(super::tree::find_sheet(&[3802], &target, children, id, frame), None);
++    target.id = "0".into();
++    assert!(!super::tree::exact_window(Some(0), &target));
++}
++
 +#[test]
 +fn cox_sheet_requires_matching_frame_and_no_conflicting_window_id() {
 +    let target = window("");
@@ -136,10 +164,26 @@ index c2bcda1..9981906 100644
  fn props_normalize_native_role_and_map_every_attribute() {
      let element = FakeElement {
 diff --git a/crates/senpi-desktop-backend-macos/src/ax/tree.rs b/crates/senpi-desktop-backend-macos/src/ax/tree.rs
-index 7b96ff1..d975c05 100644
+index 7b96ff1..98ac852 100644
 --- a/crates/senpi-desktop-backend-macos/src/ax/tree.rs
 +++ b/crates/senpi-desktop-backend-macos/src/ax/tree.rs
-@@ -43,9 +43,9 @@ pub(super) fn window_root(win: &DesktopWindow) -> CoreResult<Element> {
+@@ -34,18 +34,24 @@ pub(super) fn window_root(win: &DesktopWindow) -> CoreResult<Element> {
+     let app = element::create_application(pid)?;
+     set_timeout(&app)?;
+     enable_web_accessibility(pid, &app);
++    if let Some(focused) = element::copy_element(&app, "AXFocusedWindow") {
++        if exact_window(element::window_id(&focused), win) {
++            set_timeout(&focused)?;
++            return Ok(focused);
++        }
++    }
+     let windows = element::copy_elements(&app, "AXWindows")
+         .ok_or_else(|| DesktopError::ax_failed("copying AXWindows failed"))?;
+-    let expected_id = win.id.parse::<u32>().ok();
++    let expected_id = win.id.parse::<u32>().ok().filter(|id| *id != 0);
+     let by_id = expected_id.and_then(|expected| {
+         windows
+             .iter()
              .find(|window| element::window_id(window) == Some(expected))
              .cloned()
      });
@@ -151,7 +195,7 @@ index 7b96ff1..d975c05 100644
              let title = copy_string(&window, "AXTitle").unwrap_or_default();
              let bounds = element::bounds(&window);
              (window, title, bounds)
-@@ -62,6 +62,42 @@ pub(super) fn window_root(win: &DesktopWindow) -> CoreResult<Element> {
+@@ -62,6 +68,63 @@ pub(super) fn window_root(win: &DesktopWindow) -> CoreResult<Element> {
      Ok(found)
  }
 
@@ -159,27 +203,48 @@ index 7b96ff1..d975c05 100644
 +    copy_string(root, "AXRole").as_deref() == Some("AXSheet")
 +}
 +
++pub(super) fn exact_window(id: Option<u32>, win: &DesktopWindow) -> bool {
++    id.is_some_and(|id| id != 0 && win.id.parse::<u32>() == Ok(id))
++}
++
 +fn attached_sheet(windows: &[Element], win: &DesktopWindow) -> Option<Element> {
-+    let id = win.id.parse::<u32>().ok()?;
++    win.id.parse::<u32>().ok().filter(|id| *id != 0)?;
++    find_sheet(windows, win, |parent| {
++        element::copy_elements(parent, "AXChildren").unwrap_or_default()
++            .into_iter().filter(|child| is_sheet(child)).collect()
++    }, |node| element::window_id(node), |node| element::bounds(node))
++}
++
++pub(super) fn find_sheet<T: Clone + PartialEq>(
++    windows: &[T],
++    win: &DesktopWindow,
++    children: impl Fn(&T) -> Vec<T>,
++    id: impl Fn(&T) -> Option<u32>,
++    bounds: impl Fn(&T) -> Option<AxBounds>,
++) -> Option<T> {
 +    let mut matching = None;
-+    for parent in windows {
-+        let children = element::copy_elements(parent, "AXChildren").unwrap_or_default();
-+        for child in children {
-+            if !is_sheet(&child) {
++    let mut ambiguous = false;
++    let mut pending = windows.to_vec();
++    let mut seen = Vec::new();
++    while let Some(parent) = pending.pop() {
++        for child in children(&parent) {
++            if seen.contains(&child) {
 +                continue;
 +            }
-+            if element::window_id(&child) == Some(id) {
++            if exact_window(id(&child), win) {
 +                return Some(child);
 +            }
-+            if sheet_frame_matches(element::window_id(&child), element::window_id(parent), element::bounds(&child), win) {
-+                if matching.is_some() {
-+                    return None;
-+                }
-+                matching = Some(child);
++            if seen.len() >= 64 {
++                return None;
 +            }
++            if sheet_frame_matches(id(&child), id(&parent), bounds(&child), win) {
++                ambiguous |= matching.replace(child.clone()).is_some();
++            }
++            seen.push(child.clone());
++            pending.push(child);
 +        }
 +    }
-+    matching
++    matching.filter(|_| !ambiguous)
 +}
 +
 +pub(super) fn sheet_frame_matches(
@@ -229,10 +294,10 @@ index d43bd8c..c9e4450 100644
              eprintln!("window list cannot identify cursor helpers; hiding every title match: {error}");
              None
 diff --git a/crates/senpi-desktop-backend-macos/src/focus.rs b/crates/senpi-desktop-backend-macos/src/focus.rs
-index fbf9a8a..dcd8865 100644
+index fbf9a8a..1684f15 100644
 --- a/crates/senpi-desktop-backend-macos/src/focus.rs
 +++ b/crates/senpi-desktop-backend-macos/src/focus.rs
-@@ -35,10 +35,39 @@ unsafe extern "C" {
+@@ -35,10 +35,44 @@ unsafe extern "C" {
  fn first_front_window(windows: &[WindowInfo], pid: u32) -> Option<u32> {
      windows
          .iter()
@@ -250,24 +315,29 @@ index fbf9a8a..dcd8865 100644
 +    }
 +}
 +
-+pub(crate) fn key_window_id(windows: &[WindowInfo], pid: u32) -> Option<u32> {
++fn focused_id(pid: u32) -> Option<u32> {
 +    let process = libc::pid_t::try_from(pid).ok()?;
-+    let focused = ax::element::create_application(process).ok().and_then(|app| {
-+        ax::element::set_timeout(&app).ok()?;
-+        let window = ax::element::copy_element(&app, "AXFocusedWindow")?;
-+        ax::element::window_id(&window).filter(|id| *id != 0)
-+    });
-+    if current_front_pid() != Some(process) {
++    let app = ax::element::create_application(process).ok()?;
++    ax::element::set_timeout(&app).ok()?;
++    let window = ax::element::copy_element(&app, "AXFocusedWindow")?;
++    ax::element::window_id(&window).filter(|id| *id != 0)
++}
++
++pub(crate) fn key_window_id(windows: &[WindowInfo], pid: u32) -> Option<u32> {
++    let focused = focused_id(pid);
++    if current_front_pid() != Some(libc::pid_t::try_from(pid).ok()?) {
 +        return None;
 +    }
 +    select_key_window(windows, pid, focused)
 +}
 +
-+pub(crate) fn require_key_sheet(pid: u32, id: u32) -> CoreResult<()> {
-+    if key_window_id(&window_info()?, pid) == Some(id) {
++pub(crate) fn require_key_window(pid: u32, id: u32) -> CoreResult<()> {
++    let windows = window_info()?;
++    if focused_id(pid) == Some(id) && select_key_window(&windows, pid, Some(id)) == Some(id)
++        && current_front_pid().and_then(|p| u32::try_from(p).ok()) == Some(pid) {
 +        return Ok(());
 +    }
-+    Err(DesktopError::input_failed(format!("Sheet {id} lost keyboard focus. Nothing was sent.")))
++    Err(DesktopError::input_failed(format!("Window {id} lost keyboard focus. Nothing was sent.")))
 +}
 +
  /// Refuses once `wid` of `pid` is no longer the front window: a foreground

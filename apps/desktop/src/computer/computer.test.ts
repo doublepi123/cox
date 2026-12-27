@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { DesktopComputerUseState } from "@t3tools/contracts";
 import {
   ComputerExecutor,
+  initialComputerState,
+  inputPermissionDenied,
   permissionState,
   USER_PAUSE_LIMIT_MS,
   WINDOW_SETTLE_MS,
@@ -441,13 +443,42 @@ describe("desktop computer host", () => {
     }
   });
 
-  it("requires a live global stop listener for input permission", () => {
-    expect(
-      permissionState(
-        { capturePermission: "granted", axPermission: "granted", inputPermission: "granted" },
+  it("distinguishes permission denial from a locked screen or a stopped listener", () => {
+    const granted = { inputPermission: "granted" };
+    expect(permissionState(granted).input).toBe("granted");
+    expect(inputPermissionDenied(granted)).toBe(false);
+    expect(inputPermissionDenied({ inputPermission: "unavailable" })).toBe(false);
+    expect(inputPermissionDenied({ inputPermission: "denied", screenLocked: true })).toBe(false);
+    expect(inputPermissionDenied({ inputPermission: "denied", screenLocked: false })).toBe(true);
+  });
+
+  it("pauses control until the stop shortcut recovers without changing system grants", () => {
+    const state = (live: boolean, inputPermission = "granted") =>
+      initialComputerState(
+        true,
+        true,
+        "ready",
+        permissionState({
+          capturePermission: "granted",
+          axPermission: "granted",
+          inputPermission,
+        }),
+        null,
+        null,
         false,
-      ),
-    ).toEqual({ screenRecording: "granted", accessibility: "granted", input: "denied" });
+        live,
+      );
+    expect(state(false)).toMatchObject({
+      ready: false,
+      stopShortcutLive: false,
+      permissions: { input: "granted" },
+    });
+    expect(state(true)).toMatchObject({
+      ready: true,
+      stopShortcutLive: true,
+      restartRequired: false,
+    });
+    expect(state(true, "denied").ready).toBe(false);
   });
   it("uses fresh trusted Windows process starts instead of accepting reusable pid-only approval", async () => {
     const client = await fakeEngine(`
@@ -497,10 +528,11 @@ describe("desktop computer host", () => {
   });
   it("treats unavailable Windows input as denied", () => {
     expect(
-      permissionState(
-        { capturePermission: "granted", axPermission: "granted", inputPermission: "unavailable" },
-        true,
-      ),
+      permissionState({
+        capturePermission: "granted",
+        axPermission: "granted",
+        inputPermission: "unavailable",
+      }),
     ).toEqual({ screenRecording: "granted", accessibility: "granted", input: "denied" });
   });
   it("selects the engine build, cache file and stop chord for each platform", () => {
@@ -882,8 +914,14 @@ describe("desktop computer host", () => {
       executor.execute({ threadId: "t", threadTitle: "Thread", agent: "Codex", action });
     await run({ kind: "uiTree", windowId: "1", role: "AXTextField" });
     await run({ kind: "element", ref: "e7", action: "typeText", value: "private words" });
-    expect(entries).toHaveLength(1);
+    expect(entries).toHaveLength(2);
     expect(entries[0]).toMatchObject({
+      kind: "uiTree",
+      keyWindowBefore: null,
+      keyWindowAfter: null,
+      rpcTimings: { "ax.query": { count: 1 } },
+    });
+    expect(entries[1]).toMatchObject({
       threadId: "t",
       agent: "Codex",
       kind: "element",

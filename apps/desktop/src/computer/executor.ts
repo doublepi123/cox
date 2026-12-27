@@ -40,7 +40,11 @@ import {
   type ComputerSchedulerRequest,
 } from "./scheduler.ts";
 
-export function permissionState(capabilities: Record<string, unknown>, globalLive: boolean) {
+export function inputPermissionDenied(capabilities: Record<string, unknown>) {
+  return capabilities.screenLocked !== true && capabilities.inputPermission === "denied";
+}
+
+export function permissionState(capabilities: Record<string, unknown>) {
   const permission = (value: unknown): "granted" | "denied" | "unknown" =>
     value === "granted"
       ? "granted"
@@ -50,13 +54,7 @@ export function permissionState(capabilities: Record<string, unknown>, globalLiv
   return {
     screenRecording: permission(capabilities.capturePermission),
     accessibility: permission(capabilities.axPermission),
-    input:
-      permission(capabilities.inputPermission) === "granted" && globalLive
-        ? ("granted" as const)
-        : permission(capabilities.inputPermission) === "denied" ||
-            (permission(capabilities.inputPermission) === "granted" && !globalLive)
-          ? ("denied" as const)
-          : ("unknown" as const),
+    input: permission(capabilities.inputPermission),
   };
 }
 
@@ -134,6 +132,8 @@ export type ComputerTraceEntry = {
   delivery?: "background" | "foreground" | undefined;
   keyWindowBefore: ComputerKeyWindow;
   keyWindowAfter: ComputerKeyWindow;
+  executionMs?: number;
+  rpcTimings?: Record<string, { count: number; ms: number }>;
   durationMs: number;
   outcome: string;
 };
@@ -169,6 +169,8 @@ const AX_WINDOW_MISSING = /accessibility window for native window .* was not fou
 type ComputerFailure = Pick<DesktopComputerError, "code" | "message" | "missing" | "recovery">;
 
 type ActiveExecution = {
+  readonly startedAt: number;
+  readonly rpcTimings: Record<string, { count: number; ms: number }>;
   readonly budget: ComputerExecutionBudget;
   readonly timing: ComputerWorkflowTiming;
   readonly controller: AbortController;
@@ -978,7 +980,16 @@ export class ComputerExecutor {
     const remaining = context.budget.remainingMs();
     if (remaining <= 0) throw this.timeoutFailure();
     const limit = Math.max(1, Math.min(timeoutMs, remaining));
+    const rpcStart = performance.now();
     const rpc = this.client.request<T>(method, params, limit, threadId, cancelOnTimeout);
+    if (this.options.trace) {
+      const record = () => {
+        const stat = (context.rpcTimings[method] ??= { count: 0, ms: 0 });
+        stat.count++;
+        stat.ms += Math.round(performance.now() - rpcStart);
+      };
+      void rpc.then(record, record);
+    }
     const signal = context.controller.signal;
     return new Promise<T>((resolve, reject) => {
       let cleanup = () => {};
@@ -1207,6 +1218,8 @@ export class ComputerExecutor {
       timing.startExecution();
       const budget = new ComputerExecutionBudget(() => this.now(), COMPUTER_EXECUTION_BUDGET_MS);
       const active: ActiveExecution = {
+        startedAt: performance.now(),
+        rpcTimings: Object.create(null),
         budget,
         timing,
         controller,
@@ -1238,6 +1251,7 @@ export class ComputerExecutor {
       }
       if (!readOnlyAction && !this.options.state().ready) {
         const missing = missingPermissions(this.options.state());
+        const shortcutDown = this.options.state().stopShortcutLive === false;
         rejectOnce(
           missing.length > 0
             ? {
@@ -1246,12 +1260,18 @@ export class ComputerExecutor {
                 missing,
                 recovery: PERMISSION_RECOVERY,
               }
-            : {
-                code: "unavailable",
-                message: `Computer control is not ready (engine: ${this.options.state().engine}).`,
-                recovery:
-                  "Ask the user to choose Re-check in Cox Settings → Tools → Computer control, or to restart Cox.",
-              },
+            : shortcutDown
+              ? {
+                  code: "unavailable",
+                  message: "The global stop shortcut is temporarily unavailable. Input is paused.",
+                  recovery: "Wait for the stop shortcut to recover and re-check computer status.",
+                }
+              : {
+                  code: "unavailable",
+                  message: `Computer control is not ready (engine: ${this.options.state().engine}).`,
+                  recovery:
+                    "Ask the user to choose Re-check in Cox Settings → Tools → Computer control, or to restart Cox.",
+                },
         );
         cleanupRun();
         return;
@@ -1915,10 +1935,12 @@ export class ComputerExecutor {
   ) {
     const trace = this.options.trace;
     const action = request.action;
-    if (!trace || !tracedKinds.has(action.kind))
+    const observe = ["windows", "uiTree", "screenshot", "zoom"].includes(action.kind);
+    if (!trace || (!observe && !tracedKinds.has(action.kind)))
       return this.perform(request, target, verify, guard);
+    const context = this.executions.get(request.threadId);
     const started = performance.now();
-    const keyWindowBefore = await this.keyWindow(request.threadId);
+    const keyWindowBefore = observe ? null : await this.keyWindow(request.threadId);
     const role = action.kind === "element" ? this.elementRole(action.ref) : undefined;
     const delivery =
       action.kind === "click" ||
@@ -1936,7 +1958,13 @@ export class ComputerExecutor {
         ...(action.kind === "element" ? { elementAction: action.action, role } : {}),
         ...(delivery ? { delivery } : {}),
         keyWindowBefore,
-        keyWindowAfter: await this.keyWindow(request.threadId),
+        keyWindowAfter: observe ? null : await this.keyWindow(request.threadId),
+        ...(context
+          ? {
+              executionMs: Math.round(performance.now() - context.startedAt),
+              rpcTimings: context.rpcTimings,
+            }
+          : {}),
         durationMs: Math.round(performance.now() - started),
         outcome,
       });
@@ -2502,12 +2530,14 @@ export function initialComputerState(
   appPath: string | null,
   macosVersion: string | null,
   stopped = false,
+  stopShortcutLive?: boolean,
 ): DesktopComputerUseState {
   const restartRequired = false;
   const ready =
     supported &&
     enabled &&
     engine === "ready" &&
+    stopShortcutLive !== false &&
     Object.values(permissions).every((value) => value === "granted") &&
     !stopped;
   return {
@@ -2520,6 +2550,7 @@ export function initialComputerState(
     appPath,
     macosVersion,
     restartRequired,
+    ...(stopShortcutLive === undefined ? {} : { stopShortcutLive }),
     stopped,
     ready,
   };
