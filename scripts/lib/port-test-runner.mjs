@@ -150,6 +150,7 @@ export async function execute({ root, stateDir, input, shard, workers, run = vp 
       if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
     }
     console.error(`[failed] ${id} exit=${exit}, inspect ${report}, ${log}`);
+    if (exit === 0 && data) break;
   }
   return { id, key, exit: 1, attempts };
 }

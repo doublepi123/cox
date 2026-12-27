@@ -38,19 +38,30 @@ export function partition(suite, files, count) {
   const sensitive = files.filter((file) => isolated.has(file)).sort();
   const regular = files.filter((file) => !isolated.has(file));
   const weight = (file) => (suite === "server" ? (weights[file] ?? 0.6) : 1);
-  const groups = Array.from({ length: Math.min(count, regular.length) }, () => ({
+  const pairs = Map.groupBy(regular, (file) => file.replace(/(\.[jt]s)x$/, "$1"));
+  const groups = Array.from({ length: Math.min(count, pairs.size) }, () => ({
     load: 0,
     files: [],
   }));
-  for (const file of regular.sort((a, b) => weight(b) - weight(a) || a.localeCompare(b, "en"))) {
+  const ranked = Array.from(pairs.values(), (paths) => ({
+    paths: paths.sort(),
+    weight: paths.reduce((sum, path) => sum + weight(path), 0),
+  }));
+  for (const pair of ranked.sort(
+    (a, b) => b.weight - a.weight || a.paths[0].localeCompare(b.paths[0], "en"),
+  )) {
     const group = groups.reduce((best, entry) => (entry.load < best.load ? entry : best));
-    group.load += weight(file);
-    group.files.push(file);
+    group.load += pair.weight;
+    group.files.push(...pair.paths);
   }
   return [
     ...sensitive.map((file) => ({ files: [file], sensitive: true })),
     ...groups.map((group) => ({ files: group.files.sort(), sensitive: false })),
-  ].map((group, i) => ({ ...group, suite, id: `${suite}-${i + 1}` }));
+  ].map((group, i) => ({
+    ...group,
+    suite,
+    id: `${suite}-${i + 1}`,
+  }));
 }
 
 export function digest(value) {

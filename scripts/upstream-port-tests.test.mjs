@@ -33,6 +33,15 @@ test("plans are deterministic, exhaustive and keep sensitive and touch files alo
   assert.equal(parallelism("server", 6, 16, 16e9, 0), 4);
 });
 
+test("a ts substring filter never takes its tsx peer from another shard", () => {
+  const files = ["src/foo.test.ts", "src/foo.test.tsx"];
+  const split = partition("web-unit", files, 2);
+  assert.equal(split.length, 1);
+  assert.deepEqual(split[0].files, files);
+  assert.deepEqual(partition("web-unit", [...files, "other.test.ts"], 2)[0].files, files);
+  assert.deepEqual(partition("web-unit", files, 1)[0].files, files);
+});
+
 test("both tracked and untracked contents invalidate cached evidence", (t) => {
   const root = sandbox(t);
   const git = (...args) => execFileSync("git", args, { cwd: root });
