@@ -102,7 +102,7 @@ describe("DeepSeek Harness launch", () => {
   });
 
   it("pins the verified candidate pair and fixed-commit bridge tarball", () => {
-    assert.strictEqual(DSH_VERSION, "0.3.0-rc.4");
+    assert.strictEqual(DSH_VERSION, "0.3.0-rc.5");
     assert.strictEqual(DSH_ACP_PLUS_COMMIT, "92bbd0e788f63d15e854df91063cd0648a34115d");
     assert.strictEqual(
       DSH_ACP_PLUS_TARBALL,

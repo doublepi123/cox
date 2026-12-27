@@ -14,7 +14,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 
 export const DSH_DRIVER_KIND = ProviderDriverKind.make("dsh");
 export const DSH_PACKAGE_NAME = "@deepseek-ai/dsh";
-export const DSH_VERSION = "0.3.0-rc.4";
+export const DSH_VERSION = "0.3.0-rc.5";
 export const DSH_ACP_PLUS_PACKAGE_NAME = "dsh-acp-plus";
 export const DSH_ACP_PLUS_COMMIT = "92bbd0e788f63d15e854df91063cd0648a34115d";
 export const DSH_ACP_PLUS_TARBALL = `https://codeload.github.com/AndPuQing/dsh-acp-plus/tar.gz/${DSH_ACP_PLUS_COMMIT}`;
