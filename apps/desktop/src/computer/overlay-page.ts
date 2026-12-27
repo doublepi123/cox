@@ -379,8 +379,8 @@ export function createComputerOverlayPage(
   const environmentId = typeof value.environmentId === "string" ? value.environmentId : "";
   const threadText = threadTitle || agentText || threadId;
   const threadPath = `/${environmentId}/${threadId}`;
-  const bounds = normalizeBounds(value.bounds);
-  const point = normalizePoint(value.point);
+  const bounds = terminal ? undefined : normalizeBounds(value.bounds);
+  const point = terminal ? undefined : normalizePoint(value.point);
   const imageValue =
     typeof value.image === "string" && safeImagePattern.test(value.image) ? value.image : "";
   const hasImage = Boolean(imageValue);
@@ -734,7 +734,8 @@ export function createComputerOverlayPage(
     setTarget(value);
     setActivities(value.activities);
     setReceipt(value.receipt);
-    setPreview(typeof value.image === "string" ? value.image : "", value.bounds, value.point);
+    const ended = isTerminal(state,currentMode);
+    setPreview(typeof value.image === "string" ? value.image : "", ended ? null : value.bounds, ended ? null : value.point);
     layout();
   };
   if (thread) thread.addEventListener("click", () => {

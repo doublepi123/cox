@@ -412,6 +412,7 @@ export class ComputerExecutor {
     this.panelEpoch += 1;
     this.panelOwners.clear();
     this.panelTargets.clear();
+    this.panelWindows.clear();
     this.panelFocus.clear();
     const threads = new Set([...this.scheduler.threadIds(), ...this.activeCancels.keys()]);
     this.foregroundWindows.clear();
@@ -630,7 +631,9 @@ export class ComputerExecutor {
     identity: DesktopComputerWorkflowIdentity,
   ) {
     const target: AuthorizedWindow = { windowId, threadId, identity };
-    if (this.panelTargets.get(threadId)?.windowId !== windowId) this.panelFocus.delete(threadId);
+    const prior = this.panelTargets.get(threadId);
+    if (prior?.windowId !== windowId || !sameComputerTarget(identity, prior.identity))
+      this.panelFocus.delete(threadId);
     this.panelTargets.set(threadId, target);
     this.approvedWindows.set(windowId, target);
     this.bumpPanelRevision(threadId);
@@ -873,7 +876,7 @@ export class ComputerExecutor {
         image: `data:${image.mimeType};base64,${image.data}`,
       };
     } catch {
-      return base;
+      return this.panelSummary(threadId);
     }
   }
   async controlPanel(threadId: string, action: ComputerPanelAction): Promise<void> {
@@ -888,6 +891,7 @@ export class ComputerExecutor {
       }
       case "takeover": {
         this.panelMode = "user";
+        this.panelFocus.delete(threadId);
         this.panelEpoch += 1;
         this.panelOwners.delete(threadId);
         this.activeCancels.get(threadId)?.({
@@ -913,15 +917,12 @@ export class ComputerExecutor {
           message: "Computer control was stopped.",
         });
         this.forgetWindowTargets(threadId);
-        this.panelOwners.delete(threadId);
-        this.panelTargets.delete(threadId);
-        this.panelFocus.delete(threadId);
-        this.panelWindows.delete(threadId);
         await this.releasePanelForeground(threadId);
         this.wakePanelWaiters();
         return;
       }
       case "abandon": {
+        this.panelFocus.delete(threadId);
         this.workflowCheckpoints.abandon(threadId);
         const active = this.executions.get(threadId);
         if (active?.kind === "workflow")
@@ -1086,7 +1087,15 @@ export class ComputerExecutor {
   private delivery(requested?: DesktopComputerDelivery): DesktopComputerDelivery {
     return requested ?? "background";
   }
+  private clearPanelTarget(threadId: string) {
+    this.bumpPanelRevision(threadId);
+    this.panelTargets.delete(threadId);
+    this.panelWindows.delete(threadId);
+    this.panelFocus.delete(threadId);
+  }
   private forgetWindowTargets(threadId: string) {
+    this.clearPanelTarget(threadId);
+    this.panelOwners.delete(threadId);
     for (const [id, target] of this.approvedWindows)
       if (target.threadId === threadId) this.approvedWindows.delete(id);
     for (const [ref, target] of this.elementWindows)
@@ -1097,7 +1106,11 @@ export class ComputerExecutor {
     const context = this.executions.get(threadId);
     if (context && this.options.trace) context.observedKeyWindow = keyWindow(windows);
     this.rememberPanelWindow(threadId, windowId, windows);
-    return readComputerTarget(windows, windowId);
+    const current = readComputerTarget(windows, windowId);
+    const prior = this.panelTargets.get(threadId);
+    if (prior?.windowId === windowId && !sameComputerTarget(current, prior.identity))
+      this.clearPanelTarget(threadId);
+    return current;
   }
   private async identifyWindows(windows: unknown, onlyWindowId?: string): Promise<unknown[]> {
     if (!Array.isArray(windows)) return [];
@@ -1256,6 +1269,8 @@ export class ComputerExecutor {
       controller.abort(error);
       ticket?.cancel(error);
       if (started) {
+        this.panelFocus.delete(request.threadId);
+        this.bumpPanelRevision(request.threadId);
         this.client.cancel(request.threadId);
         if (!activeForm) release?.();
       }

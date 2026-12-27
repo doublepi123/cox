@@ -101,12 +101,16 @@ describe("computer acceptance edges", () => {
         value: "before",
         bounds: { x: -1000, y: -25, width: 400, height: 150 },
       };
+      const peer = {...window,id:"other-window",identity:{...window.identity, windowNumber:"other-window"}};
+      let open = true;
       let clickParams = null;
       let captureRegionParams = null;
       rl.on("line", (line) => {
         const m = JSON.parse(line);
         if (m.id === undefined) return;
-        if (m.method === "windows") return write(m.id, [window]);
+        if (m.method === "test.replace") {window.identity.processStart++;return write(m.id,null);}
+        if (m.method === "test.close") {open=false;return write(m.id,null);}
+        if (m.method === "windows") return write(m.id, open?[window,peer]:[peer]);
         if (m.method === "capture")
           return write(m.id, {
             mimeType: "image/png",
@@ -212,6 +216,39 @@ describe("computer acceptance edges", () => {
         frameId: "frame-1",
         caps: { maxWidth: 640, maxHeight: 480 },
       });
+      const peerRun = (action: DesktopComputerAction) =>
+        executor.execute({ threadId: "other", threadTitle: "Another", agent: "Agent", action });
+      await peerRun({ kind: "screenshot", windowId: "other-window" });
+      await peerRun({ kind: "click", windowId: "other-window", frameId: "frame-1", x: 20, y: 20 });
+      expect((await executor.panel("other", false)).point).toBeDefined();
+      await executor.threadEvent("other", "completed");
+      expect((await executor.panel("other", false)).point).toBeUndefined();
+      expect((await executor.panel("t", false)).point).toBeDefined();
+      await client.request("test.replace");
+      expect((await executor.panel("t", true)).point).toBeUndefined();
+      expect((await executor.panel("t", false)).point).toBeUndefined();
+      await executor.threadEvent("t", "completed");
+      for (const state of ["completed", "failed", "cancelled", "stopped"]) {
+        await run({ kind: "screenshot", windowId: "w" });
+        await run({ kind: "click", windowId: "w", x: 20, y: 20, frameId: "frame-1" });
+        expect((await executor.panel("t", false)).point).toBeDefined();
+        await executor.threadEvent("t", state);
+        const ended = await executor.panel("t", false);
+        expect(ended.point).toBeUndefined();
+        expect(ended.bounds).toBeUndefined();
+        expect(ended.owner).toBeNull();
+      }
+      await run({ kind: "screenshot", windowId: "w" });
+      await run({ kind: "click", windowId: "w", x: 12, y: 12, frameId: "frame-1" });
+      expect((await executor.panel("t", false)).point).toBeDefined();
+      await client.request("test.close");
+      expect((await executor.panel("t", true)).point).toBeUndefined();
+      expect((await executor.panel("t", false)).point).toBeUndefined();
+      await peerRun({ kind: "screenshot", windowId: "other-window" });
+      await peerRun({ kind: "click", windowId: "other-window", frameId: "frame-1", x: 20, y: 20 });
+      expect((await executor.panel("other", false)).point).toBeDefined();
+      executor.latchFromEngine();
+      expect((await executor.panel("other", false)).point).toBeUndefined();
     } finally {
       await client.close();
     }

@@ -82,6 +82,39 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
 
 const keys = () => mocks.sent.filter((input) => input.type === "key");
 
+it("drops the agent cursor on release, takeover, generation changes and disconnect", async () => {
+  setup();
+  const { screen, canvas } = await renderSurface("agent");
+  await using _screen = screen;
+  const handlers = mocks.createClient.mock.calls.at(-1)![1];
+  const cursor = () => canvas.parentElement!.querySelector("[data-agent-browser-cursor]");
+  const control = (controller: PreviewStreamControl["controller"], generation: number) =>
+    act(() => handlers.onControl?.({ controller, canOperate: true, generation, dialog: null }));
+  const point = () =>
+    act(() => handlers.onPointer?.({ phase: "click", x: 50, y: 30, sequence: 1 }));
+  await act(() => handlers.onViewport?.({ width: 400, height: 300 }));
+  for (const state of ["you", "another-viewer", "unclaimed"] as const) {
+    await control("agent", 1);
+    await point();
+    expect(cursor()).not.toBeNull();
+    await control(state, 2);
+    expect(cursor()).toBeNull();
+    await point();
+    await control("agent", 3);
+    expect(cursor()).toBeNull();
+  }
+  await point();
+  await control("agent", 4);
+  expect(cursor()).toBeNull();
+  await point();
+  expect(cursor()).not.toBeNull();
+  await vi.waitFor(() => expect(cursor()).toBeNull(), { timeout: 2500 });
+  await act(() => handlers.onPointer?.({ phase: "move", x: 55, y: 22, sequence: 2 }));
+  expect(cursor()).not.toBeNull();
+  await act(() => handlers.onConnectedChange?.(false));
+  expect(cursor()).toBeNull();
+});
+
 describe("ServerBrowserSurface clipboard commands", () => {
   it("forwards a long paste whole, and sends nothing beyond the shared limit or without control", async () => {
     const text = "中🐈".repeat(5_000);

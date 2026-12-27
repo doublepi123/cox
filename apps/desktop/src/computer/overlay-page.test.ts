@@ -443,6 +443,25 @@ describe("computer overlay page", () => {
     expect(overlay.visibleActions()).toEqual(new Set([...activeCompact, ...footer]));
   });
 
+  it("removes the preview pointer on every terminal update, even with a cached frame", () => {
+    const active = {
+      ...base,
+      image: "data:image/png;base64,preview",
+      point: { x: 0.3, y: 0.4, kind: "click" },
+      bounds: { x: 0, y: 0, width: 0.2, height: 0.3 },
+    };
+    const overlay = loadOverlay(createComputerOverlayPage("en", base));
+    for (const state of ["completed", "failed", "stopped"] as const) {
+      overlay.update(active);
+      expect(overlay.element("pointer").hidden).toBe(false);
+      overlay.update({ ...active, state });
+      expect(overlay.element("pointer").hidden).toBe(true);
+      expect(overlay.element("bounds").hidden).toBe(true);
+      expect(createComputerOverlayPage("en", { ...active, state })).toContain(
+        'id="pointer" hidden',
+      );
+    }
+  });
   it("updates target, ownership, details, preview highlight and pointer in place", () => {
     const overlay = loadOverlay(createComputerOverlayPage("en", base));
     const content = overlay.element("content");

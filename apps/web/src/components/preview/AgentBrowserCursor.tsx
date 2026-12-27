@@ -1,6 +1,6 @@
 import { MousePointer2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { agentBrowserCursorOpacity, type BrowserController } from "./agentBrowserCursorLogic";
+
 const CURSOR_ACTIVE_MS = 700;
 
 export function AgentCursorMark(props: {
@@ -8,23 +8,22 @@ export function AgentCursorMark(props: {
   readonly sequence: number;
   readonly left: number;
   readonly top: number;
-  readonly controller: BrowserController;
 }) {
-  const { phase, sequence, left, top, controller } = props;
+  const { phase, sequence, left, top } = props;
   const [inactiveSequence, setInactiveSequence] = useState<number | null>(null);
   const active = inactiveSequence !== sequence;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- timer fades the agent cursor after each move or click
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- timer removes the agent cursor after each move or click
   useEffect(() => {
     const timeout = window.setTimeout(() => setInactiveSequence(sequence), CURSOR_ACTIVE_MS);
     return () => window.clearTimeout(timeout);
   }, [sequence]);
 
+  if (!active) return null;
   return (
     <div
       className="pointer-events-none absolute left-0 top-0 z-40 transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none"
       style={{
-        opacity: agentBrowserCursorOpacity(active, controller),
         transform: `translate3d(${left}px, ${top}px, 0)`,
       }}
       aria-hidden="true"

@@ -599,6 +599,7 @@ export function ServerBrowserSurface(props: {
       setFramesStalled(false);
       firstFrame();
     });
+    let disposed = false;
     const client = createPreviewStreamClient(
       {
         access,
@@ -626,6 +627,8 @@ export function ServerBrowserSurface(props: {
           else inputRef.current?.blur();
         },
         onPointer: (pointer) => {
+          const controller = controlRef.current?.controller;
+          if (disposed || (controller !== "agent" && controller !== "unclaimed")) return;
           const placed = placeAgentCursor(pointer, canvasRef.current, viewportRef.current);
           if (placed) setAgentCursor(placed);
         },
@@ -640,7 +643,10 @@ export function ServerBrowserSurface(props: {
           viewportChanged(viewport);
         },
         onControl: (next) => {
+          if (disposed) return;
           const previous = controlRef.current;
+          if (next.controller !== previous?.controller || next.generation !== previous?.generation)
+            setAgentCursor(null);
           controlRef.current = next;
           setControl(next);
           controlChanged(next);
@@ -673,6 +679,8 @@ export function ServerBrowserSurface(props: {
           }
         },
         onConnectedChange: (connected) => {
+          if (disposed) return;
+          if (!connected) setAgentCursor(null);
           connectedRef.current = connected;
           if (connected) {
             syncNoFrameTimer(getDocumentHidden());
@@ -703,6 +711,8 @@ export function ServerBrowserSurface(props: {
     );
     clientRef.current = client;
     return () => {
+      disposed = true;
+      setAgentCursor(null);
       painter.stop();
       connectedRef.current = false;
       syncNoFrameTimer(true);
@@ -1074,11 +1084,11 @@ export function ServerBrowserSurface(props: {
           onContextMenu={(event) => event.preventDefault()}
         />
         {children ? <div className="visible absolute inset-0">{children}</div> : null}
-        {!pdfUrl && agentCursor && control?.controller !== "you" ? (
-          <AgentCursorMark
-            {...agentCursor}
-            controller={control?.controller === "agent" ? "agent" : "none"}
-          />
+        {visible &&
+        !pdfUrl &&
+        agentCursor &&
+        (control?.controller === "agent" || control?.controller === "unclaimed") ? (
+          <AgentCursorMark {...agentCursor} />
         ) : null}
         {/* Pin top-left to avoid focus scrolling; 16px prevents iOS focus zoom. */}
         <textarea
