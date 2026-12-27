@@ -260,41 +260,253 @@ index 7b96ff1..98ac852 100644
  /// is unique among the candidates.
  pub(super) fn pick_by_title_and_frame<T>(
 diff --git a/crates/senpi-desktop-backend-macos/src/capture/windows.rs b/crates/senpi-desktop-backend-macos/src/capture/windows.rs
-index d43bd8c..c9e4450 100644
+index d43bd8c..6bacbdf 100644
 --- a/crates/senpi-desktop-backend-macos/src/capture/windows.rs
 +++ b/crates/senpi-desktop-backend-macos/src/capture/windows.rs
-@@ -54,9 +54,7 @@ pub(crate) fn enumerate() -> CoreResult<Vec<DesktopWindow>> {
-             y,
-             width,
-             height,
+@@ -1,79 +1,180 @@
+-//! Window enumeration through `xcap::Window`.
+-
+-use std::collections::HashSet;
++use std::collections::{HashMap, HashSet};
+
++use core_graphics::window::{kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly};
++use objc2_core_foundation::{CFDictionary, CFNumber, CFString, CFType};
+ use senpi_desktop_core::error::{CoreResult, DesktopError};
+ use senpi_desktop_core::types::{DesktopWindow, WindowIdentity};
+-use xcap::Window;
++
++use crate::focus::{self, WindowInfo};
+
+ const MIN_WINDOW_EDGE: u32 = 16;
+-/// `kCGWindowOwnerName` of WindowServer's own overlays (the cursor window),
+-/// which `screencapture -l` cannot capture.
+ const WINDOW_SERVER_OWNER: &str = "Window Server";
++type Entry = CFDictionary<CFString, CFType>;
++
++fn coordinates(entry: &Entry) -> Option<(i32, i32, u32, u32)> {
++    let raw = entry
++        .get(&CFString::from_str("kCGWindowBounds"))?
++        .downcast::<CFDictionary>()
++        .ok()?;
++    // SAFETY: CoreGraphics bounds dictionaries use CFString keys and CF objects.
++    let bounds: &Entry = unsafe { raw.cast_unchecked() };
++    let number = |key| {
++        bounds
++            .get(&CFString::from_str(key))?
++            .downcast::<CFNumber>()
++            .ok()?
++            .as_f64()
++            .filter(|n| n.is_finite())
++    };
++    Some((
++        number("X")? as i32,
++        number("Y")? as i32,
++        number("Width")? as u32,
++        number("Height")? as u32,
++    ))
++}
++
++#[test]
++fn cox_sheet_snapshot_preserves_negative_origins_and_rejects_missing_bounds() {
++    let bounds = Entry::from_slices(
++        &[
++            &CFString::from_str("X"),
++            &CFString::from_str("Y"),
++            &CFString::from_str("Width"),
++            &CFString::from_str("Height"),
++        ],
++        &[
++            CFNumber::new_i32(-1920).as_ref(),
++            CFNumber::new_f64(-20.0).as_ref(),
++            CFNumber::new_f64(600.0).as_ref(),
++            CFNumber::new_i32(300).as_ref(),
++        ],
++    );
++    let entry = Entry::from_slices(
++        &[&CFString::from_str("kCGWindowBounds")],
++        &[bounds.as_ref()],
++    );
++    assert_eq!(coordinates(&entry), Some((-1920, -20, 600, 300)));
++    assert_eq!(coordinates(&bounds), None);
++}
++
++fn listable(info: WindowInfo, sharing: i32, app: &str, width: u32, height: u32) -> bool {
++    info.on_screen
++        && !info.cursor_overlay
++        && info.window_number != 0
++        && info.pid != 0
++        && sharing > 0
++        && !app.is_empty()
++        && app != WINDOW_SERVER_OWNER
++        && width >= MIN_WINDOW_EDGE
++        && height >= MIN_WINDOW_EDGE
++}
+
+-/// Visible, non-minimized, at-least-16px, titled-or-owned app windows
+-/// in front-to-back order, deduplicated by id.
+ pub(crate) fn enumerate() -> CoreResult<Vec<DesktopWindow>> {
+-    let windows = Window::all().map_err(|error| {
+-        DesktopError::capture_failed(format!("native window enumeration failed: {error}"))
+-    })?;
+     let mut result = Vec::new();
+     let mut seen = HashSet::new();
+-    for window in windows {
+-        let Ok(id) = window.id() else { continue };
+-        if !seen.insert(id) || window.is_minimized().unwrap_or(true) {
+-            continue;
++    let mut starts = HashMap::new();
++    let title_key = CFString::from_str("kCGWindowName");
++    let app_key = CFString::from_str("kCGWindowOwnerName");
++    let sharing_key = CFString::from_str("kCGWindowSharingState");
++    let info = focus::read_window_info(
++        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
++        |info, entry| {
++            let text = |key: &CFString| {
++                entry
++                    .get(key)?
++                    .downcast::<CFString>()
++                    .ok()
++                    .map(|s| s.to_string())
++            };
++            let Some(sharing) = entry
++                .get(&sharing_key)
++                .and_then(|n| n.downcast::<CFNumber>().ok()?.as_i32())
++            else {
++                return;
++            };
++            let (Some(title), Some(app), Some((x, y, width, height))) =
++                (text(&title_key), text(&app_key), coordinates(entry))
++            else {
++                return;
++            };
++            if !listable(info, sharing, &app, width, height) || !seen.insert(info.window_number) {
++                return;
++            }
++            let id = info.window_number.to_string();
++            let pid = info.pid;
++            let process_start = *starts
++                .entry(pid)
++                .or_insert_with(|| crate::input::process_started(pid));
++            result.push(DesktopWindow {
++                identity: Some(WindowIdentity {
++                    window_number: id.clone(),
++                    pid,
++                    process_start,
++                }),
++                id,
++                title,
++                app,
++                pid: Some(pid),
++                x,
++                y,
++                width,
++                height,
++                focused: false,
++                is_on_screen: None,
++                elevated: None,
++            });
++        },
++    )?;
++    if let Some(pid) = crate::front_app::current_front_pid().and_then(|p| u32::try_from(p).ok()) {
++        if let Some(id) = focus::key_window_id(&info, pid) {
++            let id = id.to_string();
++            for window in &mut result {
++                window.focused = window.pid == Some(pid) && window.id == id;
++            }
+         }
+-        let (Ok(x), Ok(y), Ok(width), Ok(height)) =
+-            (window.x(), window.y(), window.width(), window.height())
+-        else {
+-            continue;
+-        };
+-        if width < MIN_WINDOW_EDGE || height < MIN_WINDOW_EDGE {
+-            continue;
+-        }
+-        let title = window.title().unwrap_or_default();
+-        let app = window.app_name().unwrap_or_default();
+-        if (title.is_empty() && app.is_empty()) || app == WINDOW_SERVER_OWNER {
+-            continue;
+-        }
+-        let pid = window.pid().ok();
+-        result.push(DesktopWindow {
+-            // The owning process and its start time tell this window from a
+-            // later process reusing its number (object-mode frames).
+-            identity: pid.map(|pid| WindowIdentity {
+-                window_number: id.to_string(),
+-                pid,
+-                process_start: crate::input::process_started(pid),
+-            }),
+-            id: id.to_string(),
+-            title,
+-            app,
+-            pid,
+-            x,
+-            y,
+-            width,
+-            height,
 -            // xcap marks every window of the active app focused; the AX
 -            // focused window lands with the focus guard (todo 15).
 -            focused: window.is_focused().unwrap_or(false),
-+            focused: false,
-             // xcap cannot report SCWindow.isOnScreen; the SCK capture reply
-             // owns the on-Screen truth (B9).
-             is_on_screen: None,
-@@ -64,7 +62,17 @@ pub(crate) fn enumerate() -> CoreResult<Vec<DesktopWindow>> {
-         });
+-            // xcap cannot report SCWindow.isOnScreen; the SCK capture reply
+-            // owns the on-Screen truth (B9).
+-            is_on_screen: None,
+-            elevated: None,
+-        });
      }
-     let helper_ids = match crate::focus::window_info() {
+-    let helper_ids = match crate::focus::window_info() {
 -        Ok(info) => Some(info.iter().filter(|w| w.cursor_overlay).map(|w| w.window_number).collect::<Vec<_>>()),
-+        Ok(info) => {
-+            if let Some(pid) = crate::front_app::current_front_pid().and_then(|p| u32::try_from(p).ok()) {
-+                if let Some(id) = crate::focus::key_window_id(&info, pid) {
-+                    let id = id.to_string();
-+                    for window in &mut result {
-+                        window.focused = window.pid == Some(pid) && window.id == id;
-+                    }
-+                }
-+            }
-+            Some(info.iter().filter(|w| w.cursor_overlay).map(|w| w.window_number).collect::<Vec<_>>())
-+        }
-         Err(error) => {
-             eprintln!("window list cannot identify cursor helpers; hiding every title match: {error}");
-             None
+-        Err(error) => {
+-            eprintln!("window list cannot identify cursor helpers; hiding every title match: {error}");
+-            None
+-        }
+-    };
+-    super::exclude_overlay_windows(&mut result, helper_ids.as_deref());
++    let helpers = info
++        .iter()
++        .filter(|w| w.cursor_overlay)
++        .map(|w| w.window_number)
++        .collect::<Vec<_>>();
++    super::exclude_overlay_windows(&mut result, Some(&helpers));
+     Ok(result)
+ }
+
++#[test]
++fn cox_sheet_snapshot_rejects_hidden_private_tiny_and_overlay_windows() {
++    let sheet = WindowInfo {
++        pid: 42,
++        window_number: 4093,
++        layer: 3,
++        on_screen: true,
++        cursor_overlay: false,
++    };
++    assert!(listable(sheet, 1, "Chrome", 500, 300));
++    for bad in [
++        WindowInfo { pid: 0, ..sheet },
++        WindowInfo {
++            window_number: 0,
++            ..sheet
++        },
++        WindowInfo {
++            cursor_overlay: true,
++            ..sheet
++        },
++        WindowInfo {
++            on_screen: false,
++            ..sheet
++        },
++    ] {
++        assert!(!listable(bad, 1, "Chrome", 500, 300));
++    }
++    assert!(!listable(sheet, 0, "Chrome", 500, 300));
++    assert!(!listable(sheet, 1, "Window Server", 500, 300));
++    assert!(!listable(sheet, 1, "Chrome", 15, 300));
++}
++
+ /// The listed window with `id`, or `WindowNotFound`.
+ pub(crate) fn find(id: &str) -> CoreResult<DesktopWindow> {
+     enumerate()?
 diff --git a/crates/senpi-desktop-backend-macos/src/focus.rs b/crates/senpi-desktop-backend-macos/src/focus.rs
-index fbf9a8a..1684f15 100644
+index fbf9a8a..be2d598 100644
 --- a/crates/senpi-desktop-backend-macos/src/focus.rs
 +++ b/crates/senpi-desktop-backend-macos/src/focus.rs
 @@ -35,10 +35,44 @@ unsafe extern "C" {
@@ -343,6 +555,34 @@ index fbf9a8a..1684f15 100644
  /// Refuses once `wid` of `pid` is no longer the front window: a foreground
  /// key press into a remote screen posts globally, so it must not reach
  /// whatever the user brought in front since the last press.
+@@ -97,9 +131,16 @@ pub(crate) fn front_window() -> CoreResult<Option<FrontWindow>> {
+ }
+
+ pub(crate) fn window_info() -> CoreResult<Vec<WindowInfo>> {
++    read_window_info(kCGWindowListOptionAll, |_, _| {})
++}
++
++pub(crate) fn read_window_info(
++    options: u32,
++    mut visit: impl FnMut(WindowInfo, &CFDictionary<CFString, CFType>),
++) -> CoreResult<Vec<WindowInfo>> {
+     // SAFETY: CoreGraphics returns a create-rule CFArray of immutable window
+     // dictionaries; the retained wrapper owns it for the entire iteration.
+-    let raw = unsafe { CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID) };
++    let raw = unsafe { CGWindowListCopyWindowInfo(options, kCGNullWindowID) };
+     let raw = std::ptr::NonNull::new(raw).ok_or_else(|| {
+         DesktopError::input_failed("copying the WindowServer front-to-back window list failed")
+     })?;
+@@ -154,6 +195,9 @@ pub(crate) fn window_info() -> CoreResult<Vec<WindowInfo>> {
+             if cursor_overlay && window.is_none() {
+                 unidentified_overlay = true;
+             }
++            if let Some(info) = window {
++                visit(info, &entry);
++            }
+             window
+         })
+         .collect();
 diff --git a/crates/senpi-desktop-backend-macos/src/focus_tests.rs b/crates/senpi-desktop-backend-macos/src/focus_tests.rs
 index 7d37d19..c20fdd7 100644
 --- a/crates/senpi-desktop-backend-macos/src/focus_tests.rs

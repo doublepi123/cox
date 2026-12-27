@@ -920,6 +920,10 @@ describe("desktop computer host", () => {
       keyWindowBefore: null,
       keyWindowAfter: null,
       rpcTimings: { windows: { count: 2 }, "ax.query": { count: 1 } },
+      executionStartEpochMs: expect.any(Number),
+      spans: expect.arrayContaining([
+        { name: "ax.query", offsetMs: expect.any(Number), ms: expect.any(Number) },
+      ]),
     });
     expect(entries[1]).toMatchObject({
       threadId: "t",

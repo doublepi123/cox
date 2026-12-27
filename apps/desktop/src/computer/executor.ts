@@ -122,7 +122,11 @@ function nativeWindowId(command: DesktopNativeCommand): string | undefined {
 
 export type ComputerKeyWindow = { app: string; pid: number | null; windowId: string } | null;
 
+type ExecutionSpan = { name: string; offsetMs: number; ms: number };
+
 export type ComputerTraceEntry = {
+  executionStartEpochMs?: number;
+  spans?: ExecutionSpan[];
   atEpochMs: number;
   threadId: string;
   agent: string;
@@ -171,6 +175,7 @@ type ComputerFailure = Pick<DesktopComputerError, "code" | "message" | "missing"
 type ActiveExecution = {
   observedKeyWindow?: ComputerKeyWindow;
   readonly startedAt: number;
+  readonly spans: ExecutionSpan[];
   readonly rpcTimings: Record<string, { count: number; ms: number }>;
   readonly budget: ComputerExecutionBudget;
   readonly timing: ComputerWorkflowTiming;
@@ -565,6 +570,7 @@ export class ComputerExecutor {
           message: "The user has taken control of the computer.",
           recovery: "Wait for the user to hand control back before continuing.",
         };
+      const pauseStart = performance.now();
       await new Promise<void>((resolve, reject) => {
         const signal = context?.controller.signal;
         const wake = () => {
@@ -580,6 +586,7 @@ export class ComputerExecutor {
         if (signal?.aborted) abort();
         else signal?.addEventListener("abort", abort, { once: true });
       });
+      if (context) this.recordSpan(context, "wait.panel", pauseStart);
     }
   }
   private rememberPanelWindow(threadId: string, windowId: string, windows: unknown) {
@@ -914,14 +921,24 @@ export class ComputerExecutor {
   private now() {
     return this.options.now?.() ?? performance.now();
   }
+  private recordSpan(context: ActiveExecution, name: string, start: number) {
+    if (!this.options.trace || context.spans.length >= 256) return;
+    context.spans.push({
+      name,
+      offsetMs: Math.round(start - context.startedAt),
+      ms: Math.round(performance.now() - start),
+    });
+  }
   private async idleWait<A>(threadId: string, run: () => Promise<A>): Promise<A> {
     const context = this.executions.get(threadId);
     if (!context) return run();
     context.budget.pause();
+    const start = performance.now();
     try {
       return await context.timing.idle(run);
     } finally {
       context.budget.resume();
+      this.recordSpan(context, "wait.idleCheck", start);
     }
   }
   private timeoutFailure() {
@@ -988,6 +1005,7 @@ export class ComputerExecutor {
         const stat = (context.rpcTimings[method] ??= { count: 0, ms: 0 });
         stat.count++;
         stat.ms += Math.round(performance.now() - rpcStart);
+        this.recordSpan(context, method, rpcStart);
       };
       void rpc.then(record, record);
     }
@@ -1230,6 +1248,7 @@ export class ComputerExecutor {
       const budget = new ComputerExecutionBudget(() => this.now(), COMPUTER_EXECUTION_BUDGET_MS);
       const active: ActiveExecution = {
         startedAt: performance.now(),
+        spans: [],
         rpcTimings: Object.create(null),
         budget,
         timing,
@@ -1981,6 +2000,8 @@ export class ComputerExecutor {
         ...(context
           ? {
               executionMs: Math.round(performance.now() - context.startedAt),
+              executionStartEpochMs: Math.round(performance.timeOrigin + context.startedAt),
+              spans: context.spans,
               rpcTimings: context.rpcTimings,
             }
           : {}),
