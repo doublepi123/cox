@@ -855,11 +855,11 @@ describe("upstream sources", () => {
     if (!dsh || dsh.kind !== "version") throw new Error("expected dsh version upstream");
     expect(dsh.reviewedThrough).toBeNull();
     expect(dsh.sources.map((source) => `${source.type}:${reviewBase(dsh, source)}`)).toEqual([
-      "npm:0.3.0-rc.4",
+      "npm:0.3.0-rc.5",
       "git-head:92bbd0e788f63d15e854df91063cd0648a34115d",
     ]);
     expect(dsh.sources.map((source) => `${source.type}:${source.reviewedThrough}`)).toEqual([
-      "npm:0.3.0-rc.4",
+      "npm:0.3.0-rc.5",
       "git-head:92bbd0e788f63d15e854df91063cd0648a34115d",
     ]);
   });

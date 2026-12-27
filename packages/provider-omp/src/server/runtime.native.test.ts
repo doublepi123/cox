@@ -54,6 +54,7 @@ it.skipIf(!nativeOmpLauncher)(
     assert(launcher);
     const requests: string[] = [];
     const issued = new Set<string>();
+    const previewOutput = "PREVIEW_OUTPUT\n".repeat(80_000);
     const path = await Effect.runPromise(Path.Path.pipe(Effect.provide(NodeServices.layer)));
     let workspace = "";
     const held = Promise.withResolvers<void>();
@@ -174,10 +175,7 @@ it.skipIf(!nativeOmpLauncher)(
           yield* fs.makeDirectory(agent);
           yield* fs.makeDirectory(workspace);
           yield* fs.writeFileString(path.join(workspace, "fixture.txt"), "NATIVE_READ_CONTENT");
-          yield* fs.writeFileString(
-            path.join(workspace, "output.txt"),
-            "PREVIEW_OUTPUT\n".repeat(80_000),
-          );
+          yield* fs.writeFileString(path.join(workspace, "output.txt"), previewOutput);
           yield* fs.writeFileString(
             path.join(agent, "config.yml"),
             JSON.stringify({
@@ -438,6 +436,7 @@ it.skipIf(!nativeOmpLauncher)(
               "Native ask form answers must reach the model as submitted data",
             );
           }
+          const outputRequestIndex = requests.length;
           yield* start("QA_OUTPUT");
           yield* settle();
           const preview = captured
@@ -445,10 +444,34 @@ it.skipIf(!nativeOmpLauncher)(
             .join("");
           assert(preview.includes("PREVIEW_OUTPUT"));
           assert(Buffer.byteLength(preview) <= 16 * 1024);
-          assert(
-            requests.some((body) => /local:\/\/\d+\.log/.test(body)),
-            "Output was not saved",
-          );
+          const outputRequests = requests.slice(outputRequestIndex);
+          const nativeSessionFile = providerThread.nativeThreadRef?.nativeId;
+          assert(nativeSessionFile);
+          assert(nativeSessionFile.endsWith(".jsonl"));
+          const artifactsDir = nativeSessionFile.slice(0, -".jsonl".length);
+          if (compareSemverVersions(inventory.version, "19.0.0") >= 0) {
+            const saved = outputRequests
+              .map((body) => /\blocal:\/\/(\d+)\.log\b/.exec(body))
+              .find((match) => match !== null);
+            assert(saved, "Output was not saved with local://");
+            assert(
+              !outputRequests.some((body) => /\bartifact:\/\/\d+\b/.test(body)),
+              "19.0.0 and later must not reference artifact:// output",
+            );
+            const savedPath = path.join(artifactsDir, "local", `${saved[1]}.log`);
+            assert.equal(yield* fs.readFileString(savedPath), previewOutput);
+          } else {
+            const saved = outputRequests
+              .map((body) => /\bartifact:\/\/(\d+)\b/.exec(body))
+              .find((match) => match !== null);
+            assert(saved, "Output was not saved with artifact://");
+            assert(
+              !outputRequests.some((body) => /\blocal:\/\/\d+\.log\b/.test(body)),
+              "18.x must not reference local:// output",
+            );
+            const savedPath = path.join(artifactsDir, `${saved[1]}.bash.log`);
+            assert.equal(yield* fs.readFileString(savedPath), previewOutput);
+          }
           yield* start("QA_TASK");
           yield* settle();
           assert(

@@ -30,6 +30,7 @@ export default async function probe(pi) {
   pi.on("session_shutdown", () => child?.dispose());
   pi.rpc.handle("cox.assets.computer-tools", async () => ({
     names: pi.getAllTools().filter(tool => tool.name === "computer").map(tool => tool.name),
+    memory: pi.getAllTools().some(tool => tool.name === "memory"),
   }));
   pi.rpc.handle("cox.assets.child", async () => {
     const settingsManager = sdk.SettingsManager.inMemory({ enabledBuiltinExtensions: ["permission-system"], permissionPreset: "full-access" });
@@ -83,15 +84,18 @@ const record = (value: unknown): RpcRecord =>
 const decodeOmoSettings = Schema.decodeSync(OmoSettings);
 const standalone = process.env.COX_OMO_STANDALONE_TEST_BINARY;
 const npm = process.env.COX_OMO_NPM_TEST_LAUNCHER;
+const bun = process.env.COX_OMO_BUN_TEST_LAUNCHER;
 
 describe("official OMO no-model runtime layout acceptance", () => {
   for (const fixture of [
-    { kind: "standalone", executable: standalone, computerUse: false },
-    { kind: "npm", executable: npm, computerUse: false },
-    { kind: "npm", executable: npm, computerUse: true },
+    { kind: "standalone", executable: standalone, computerUse: false, runtime: "standalone" },
+    { kind: "npm", executable: npm, computerUse: false, runtime: "node" },
+    { kind: "npm", executable: npm, computerUse: true, runtime: "node" },
+    { kind: "npm", executable: bun, computerUse: false, runtime: "bun" },
   ] as const) {
+    const { runtime } = fixture;
     it.runIf(fixture.executable !== undefined)(
-      `${fixture.kind}: final extension startup, computer use ${fixture.computerUse ? "on" : "off"}, and live child write downgrades`,
+      `${fixture.kind} (${runtime}): final extension startup, computer use ${fixture.computerUse ? "on" : "off"}, and live child write downgrades`,
       async () => {
         if (fixture.executable === undefined)
           throw new Error("An isolated official OMO fixture is required.");
@@ -128,7 +132,7 @@ describe("official OMO no-model runtime layout acceptance", () => {
             JSON.stringify({ enabledBuiltinExtensions: ["permission-system"] }),
           ),
         ]);
-        const enabledMemory = process.env.COX_OMO_ASSET_TEST_MEMORY === "1";
+        const enabledMemory = runtime === "bun" || process.env.COX_OMO_ASSET_TEST_MEMORY === "1";
         const launch = buildOmoLaunch({
           launchArgs: [
             "--no-extensions",
@@ -147,7 +151,7 @@ describe("official OMO no-model runtime layout acceptance", () => {
             XDG_CACHE_HOME: home,
             OMO_CODING_AGENT_DIR: agent,
             SENPI_CODING_AGENT_DIR: agent,
-            OMO_RUNTIME: "node",
+            OMO_RUNTIME: runtime === "bun" ? "bun" : "node",
             COX_OMO_AUTOMATIC_MEMORY: enabledMemory ? "1" : "0",
             COX_OMO_MEMORY_HOME: NodePath.join(temporary, "memory"),
             COX_OMO_TASK_CONFIG: JSON.stringify(config),
@@ -166,9 +170,7 @@ describe("official OMO no-model runtime layout acceptance", () => {
             "--input-type=module",
             "-e",
             "process.umask(0o077); process.execve(process.argv[1], process.argv.slice(1), process.env);",
-            ...(fixture.kind === "npm"
-              ? [process.execPath, fixture.executable]
-              : [fixture.executable]),
+            ...(runtime === "node" ? [process.execPath, fixture.executable] : [fixture.executable]),
             ...launch.args,
           ],
           {
@@ -218,6 +220,7 @@ describe("official OMO no-model runtime layout acceptance", () => {
             name: "cox.omo.ready",
             data: {},
           });
+          if (enabledMemory) expect(ready.memory).toBeUndefined();
           expect(ready).toMatchObject({
             ready: true,
             available: true,
@@ -226,7 +229,7 @@ describe("official OMO no-model runtime layout acceptance", () => {
           });
           expect(
             await request({ type: "extension_request", name: "cox.assets.computer-tools" }),
-          ).toEqual({ names: [] });
+          ).toEqual({ names: [], memory: enabledMemory });
           expect(
             await request({ type: "set_permission_preset", permissionPreset: "ask" }),
           ).toMatchObject({
@@ -277,7 +280,7 @@ describe("official OMO no-model runtime layout acceptance", () => {
             data: {},
           });
           expect(scoped).toMatchObject(
-            fixture.kind === "standalone"
+            fixture.kind === "standalone" || runtime === "bun"
               ? {
                   available: true,
                   identity: true,
