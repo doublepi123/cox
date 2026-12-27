@@ -129,6 +129,8 @@ After **Stop**, open the cancelled run and choose **Recover from checkpoint**. T
 
 Inspect the workspace before recovering: unfinished steps start over and may repeat a side effect. Cancellation cleanup can also have removed resources that a completed step created. A retry of an agent job is not a continuation of a partially generated reply.
 
+An opted-in workflow can also finish with a blocked result before it publishes anything. Choose **Resume from checkpoint** to start a linked run with only the completed steps it explicitly kept. Check the original evidence first: other steps can run again and incur costs. See [checkpoint recovery and test shards](../workflow-recovery.md) for compatibility and safety limits.
+
 **Run again** and **Resume** do different things:
 
 |                  | Resume                                                                                                                                                  | Run again                                                                                                                                                                                 |
