@@ -18,7 +18,7 @@ import {
   UsageAggregator,
   usageTimestampFilter,
 } from "./usageAggregation.ts";
-import type { RateTable } from "./usagePricing.ts";
+import { parseRateTable, type RateTable } from "./usagePricing.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 import { createModelServiceUsagePricing } from "./modelServicePricing.ts";
 
@@ -88,6 +88,113 @@ function aggregate(
 }
 
 describe("UsageAggregator", () => {
+  it("uses the synced logical model price when reseller rates disagree", () => {
+    const id = "deepseek-v4.1-flash";
+    const serviceId = ModelServiceId.make("gateway");
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates: parseRateTable({
+        [`a/${id}`]: { input_cost_per_token: 1, output_cost_per_token: 2 },
+        [`b/${id}`]: { input_cost_per_token: 3, output_cost_per_token: 4 },
+      }),
+      modelServicePrice: createModelServiceUsagePricing(
+        {
+          modelServices: {
+            [serviceId]: decodeService({
+              name: "Gateway",
+              baseUrl: "https://models.test",
+              protocol: "openai-chat",
+              models: [
+                {
+                  id,
+                  modelsDevPrice: {
+                    inputCostPerMillionTokens: 0.15,
+                    outputCostPerMillionTokens: 0.6,
+                    cacheReadCostPerMillionTokens: 0.003,
+                  },
+                },
+              ],
+            }),
+          },
+          providerInstances: {
+            [ProviderInstanceId.make("omo")]: {
+              driver: ProviderDriverKind.make("omo"),
+              modelService: {
+                routingMode: "model",
+                modelIds: [],
+                sources: [{ serviceId, modelIds: [] }],
+              },
+            },
+          },
+        },
+        () => "omo",
+      ),
+    });
+    aggregator.add(record({ provider: "omo", model: `cox/${id}` }), "/runtime/omo");
+    expect(aggregator.finish().buckets[0]?.costUsd).toBeCloseTo(0.0000495, 10);
+  });
+
+  it("resolves logical prices per instance without guessing a failover channel", () => {
+    const service = (name: string, input?: number) =>
+      decodeService({
+        name,
+        baseUrl: "https://models.test",
+        protocol: "openai-chat",
+        models: [
+          {
+            id: "physical",
+            ...(input === undefined
+              ? {}
+              : { price: { inputCostPerMillionTokens: input, outputCostPerMillionTokens: 4 } }),
+          },
+        ],
+      });
+    const source = (name: string) => ({
+      serviceId: ModelServiceId.make(name),
+      modelIds: [],
+      modelAliases: { physical: "logical" },
+    });
+    const instance = (first: string, ...rest: string[]) => ({
+      driver: ProviderDriverKind.make("omo"),
+      modelService: {
+        routingMode: "model" as const,
+        modelIds: [],
+        sources: [source(first), ...rest.map(source)] as const,
+      },
+    });
+    const pricing = createModelServiceUsagePricing(
+      {
+        modelServices: {
+          [ModelServiceId.make("first")]: service("First", 2),
+          [ModelServiceId.make("second")]: service("Second", 2),
+          [ModelServiceId.make("third")]: service("Third", 9),
+          [ModelServiceId.make("unknown")]: service("Unknown"),
+        },
+        providerInstances: {
+          [ProviderInstanceId.make("one")]: instance("first"),
+          [ProviderInstanceId.make("equal")]: instance("first", "second"),
+          [ProviderInstanceId.make("partial")]: instance("unknown", "first"),
+          [ProviderInstanceId.make("conflict")]: instance("first", "third", "second"),
+        },
+      },
+      (source) => source,
+    );
+    expect(pricing("cox/logical", "one")).toMatchObject({
+      name: "physical · First",
+      pricing: { manual: true, rate: { inputCostPerToken: 2e-6 } },
+    });
+    for (const source of ["equal", "partial"]) {
+      expect(pricing("logical", source)).toMatchObject({
+        name: "logical",
+        pricing: { rate: { inputCostPerToken: 2e-6 } },
+      });
+    }
+    expect(pricing("cox/logical", "conflict")).toBeUndefined();
+    expect(pricing("logical")).toBeUndefined();
+  });
+
   it("keeps sessions when a file switches model and then returns", () => {
     const rows = [
       record(),

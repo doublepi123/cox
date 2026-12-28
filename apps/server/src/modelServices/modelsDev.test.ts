@@ -33,6 +33,23 @@ const enrich = (id: string) =>
   enrichModelFromModelsDev({ id, name: id, capabilities: null }, catalog, "https://proxy.test/v1");
 
 describe("models.dev model metadata", () => {
+  it("prices gateway namespaces by the final segment only after exact matches", () => {
+    const index = parseModelsDevCatalog({
+      openai: { models: { "gpt-6.2-astra": { cost: { input: 8, output: 40 } } } },
+      custom: { models: { "gpt-6.2-astra": { cost: { input: 5, output: 20 } } } },
+    });
+    const resolve = (id: string) =>
+      enrichModelFromModelsDev({ id, capabilities: null }, index, "https://api.openai.com");
+    expect(resolve("agentplan/gpt-6.2-astra")).toMatchObject({
+      id: "agentplan/gpt-6.2-astra",
+      modelsDevPrice: { inputCostPerMillionTokens: 8, outputCostPerMillionTokens: 40 },
+    });
+    expect(resolve("custom/gpt-6.2-astra").modelsDevPrice?.inputCostPerMillionTokens).toBe(5);
+    expect(resolve("models/custom/gpt-6.2-astra").modelsDevPrice?.inputCostPerMillionTokens).toBe(
+      5,
+    );
+  });
+
   it("uses provider-specific prices and averages paid prices for conflicting exact matches", () => {
     const cost = { input: 0, output: 3.5, cache_read: 0.25, cache_write: 1 };
     const index = parseModelsDevCatalog({

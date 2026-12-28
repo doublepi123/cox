@@ -12,6 +12,7 @@ import {
   modelServiceQualifiedId,
   modelServicePhysicalTargets,
 } from "@t3tools/shared/modelServices";
+import * as Equal from "effect/Equal";
 import { modelTokenRates, type ModelServiceUsageRate } from "./usagePricing.ts";
 
 const QUALIFIED_MODEL_SERVICE_ID_PATTERNS = [
@@ -47,7 +48,7 @@ export function createModelServiceUsagePricing(
 ): ModelServiceUsagePricing {
   const globalClaims = new Map<string, Map<string, ModelServiceUsagePrice>>();
   const pricesByInstance = new Map<string, Map<string, ModelServiceUsagePrice>>();
-  const logicalIds = new Set<string>();
+  const ambiguous = new Set<string>();
   const entry = (service: ModelServiceConfig, model: ModelServiceModel, name: string) => {
     const price = model.price ?? model.modelsDevPrice;
     return {
@@ -83,24 +84,42 @@ export function createModelServiceUsagePricing(
     const byInstance = new Map<string, ModelServiceUsagePrice>();
     const logical = instance.modelService.routingMode === "model";
     const targets = modelServicePhysicalTargets(settings.modelServices, instance.modelService);
-    const rawIds = new Set(logical ? targets.map((target) => target.id) : []);
-    for (const id of rawIds) logicalIds.add(id);
+    const logicalPrices = new Map<string, ModelServiceUsagePrice[]>();
+    if (logical) {
+      for (const target of targets) {
+        if (!logicalPrices.has(target.id)) logicalPrices.set(target.id, []);
+        if (isQualifiedModelServiceIdentity(target.id)) ambiguous.add(target.id);
+      }
+    }
     for (const target of targets) {
       const name = target.model.name ?? modelServiceDisplayName(target.model.id);
       const pricing = entry(target.service, target.model, name);
+      logicalPrices.get(target.id)?.push(pricing);
       const refKey = JSON.stringify([target.ref.serviceId, target.ref.modelId]);
       for (const id of logical ? target.legacyIds : [target.id, ...target.legacyIds]) {
-        if (rawIds.has(id)) continue;
+        if (logicalPrices.has(id)) continue;
         byInstance.set(id, pricing);
         claim(id, refKey, pricing);
       }
     }
+    for (const [id, candidates] of logicalPrices) {
+      if (candidates.length === 1) {
+        byInstance.set(id, candidates[0]!);
+        continue;
+      }
+      const known = candidates.flatMap(({ pricing }) => (pricing ? [pricing] : []));
+      const price = known.find((candidate) => candidate.manual) ?? known[0];
+      if (known.some((candidate) => !Equal.equals(candidate.rate, price?.rate))) {
+        ambiguous.add(id);
+        continue;
+      }
+      byInstance.set(id, { name: id, rateModel: id, pricing: price });
+    }
     if (byInstance.size) pricesByInstance.set(instanceId, byInstance);
   }
   const qualified = new Map<string, ModelServiceUsagePrice>();
-  const ambiguous = new Set(logicalIds);
   for (const [id, claims] of globalClaims) {
-    if (claims.size === 1 && !logicalIds.has(id)) {
+    if (claims.size === 1 && !ambiguous.has(id)) {
       qualified.set(id, claims.values().next().value!);
     } else {
       ambiguous.add(id);

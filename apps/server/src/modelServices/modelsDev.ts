@@ -154,13 +154,18 @@ function modelsDevCandidates(
   model: ModelServiceModel,
   catalog: ModelsDevCatalog,
   baseUrl: string,
+  allowBarePrice = false,
 ): {
   readonly direct: ReadonlyArray<CatalogEntry>;
   readonly entries: ReadonlyArray<CatalogEntry>;
   readonly sameId: boolean;
 } {
+  const bare = model.id.slice(model.id.lastIndexOf("/") + 1);
   const candidates =
-    catalog.models.get(model.id) ?? catalog.models.get(model.id.replace(/^models\//, "")) ?? [];
+    catalog.models.get(model.id) ??
+    catalog.models.get(model.id.replace(/^models\//, "")) ??
+    (allowBarePrice && bare ? catalog.models.get(bare) : undefined) ??
+    [];
   const routeUrl = model.baseUrl?.trim() ? model.baseUrl : baseUrl;
   const host = hostOf(routeUrl);
   const hosted = host ? candidates.filter((entry) => entry.apiHost === host) : [];
@@ -227,7 +232,7 @@ export function syncModelPriceFromModelsDev(
   catalog: ModelsDevCatalog,
   baseUrl: string,
 ): ModelServiceModel {
-  const { direct, entries } = modelsDevCandidates(model, catalog, baseUrl);
+  const { direct, entries } = modelsDevCandidates(model, catalog, baseUrl, true);
   const price = agreedPrice(direct) ?? agreedPrice(entries) ?? averagePaidPrice(entries);
   if (Equal.equals(price, model.modelsDevPrice)) return model;
   const { modelsDevPrice: _previous, ...rest } = model;

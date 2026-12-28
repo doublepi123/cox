@@ -484,7 +484,20 @@ function resolveRate(table: RateTable, model: string): ModelRate | null {
   const key = stripVariantSuffix(normalizeRateKey(model));
   const bareName = bareModelName(key);
   if (bareName.length === 0 || UNPRICEABLE_MODELS.has(bareName)) return null;
-  return table.get(key) ?? null;
+  const exact = table.get(key);
+  if (exact || key === bareName) return exact ?? null;
+  const upstream = key.replace(/^cox\//, "");
+  const qualified = table.get(upstream);
+  if (qualified) return qualified;
+  const bare = table.get(bareName);
+  if (!bare || isFirstParty(upstream)) return null;
+  if (key.startsWith("cox/") || key.startsWith("agentplan/")) return bare;
+  const prefix = key.slice(0, key.indexOf("/") + 1);
+  for (const [name, rate] of table) {
+    if (name.startsWith(prefix)) return null;
+    if (name.endsWith(`/${bareName}`) && !sameModelRate(rate, bare)) return null;
+  }
+  return bare;
 }
 
 export type PricedRecord = Pick<
@@ -539,7 +552,7 @@ export function priceUsageWithCacheSavings(
   overrides?: RateTable,
   serviceRate?: ModelServiceUsageRate,
 ): PricedUsageWithSavings {
-  const { model, totals, reportedCostUsd } = record;
+  const { model, reportedCostUsd } = record;
   const override = serviceRate?.manual ? serviceRate.rate : overrides?.get(model.trim());
   const reported =
     override === undefined &&

@@ -19,6 +19,22 @@ const rate = (input: number, cacheRead?: number) => ({
 });
 
 describe("usage pricing", () => {
+  it("prices gateway namespaces without replacing exact rates or inventing ambiguous prices", () => {
+    const table = parseRateTable({
+      "gpt-6.2-astra": rate(8e-6, 4e-7),
+      "agentplan/special": rate(3e-6),
+      special: rate(7e-6),
+      "a/contested": rate(1),
+      "b/contested": rate(2),
+    });
+    expect(lookupRate(table, "agentplan/gpt-6.2-astra")?.inputCostPerToken).toBe(8e-6);
+    expect(lookupRate(table, "custom/team/gpt-6.2-astra")?.inputCostPerToken).toBe(8e-6);
+    expect(lookupRate(table, "cox/agentplan/gpt-6.2-astra")?.cacheReadCostPerToken).toBe(4e-7);
+    expect(lookupRate(table, "agentplan/special")?.inputCostPerToken).toBe(3e-6);
+    expect(lookupRate(table, "cox/agentplan/special")?.inputCostPerToken).toBe(3e-6);
+    expect(lookupRate(table, "agentplan/contested")).toBeNull();
+  });
+
   it("bills the long-context tier only above its threshold, filling missing tier fields from base", () => {
     const table = parseRateTable({
       "gpt-6-sol": {
