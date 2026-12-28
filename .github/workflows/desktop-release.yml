@@ -31,6 +31,14 @@ on:
         description: Attach bundled installers to this existing Cox GitHub release (v*), using the latest desktop-v client
         default: ""
         type: string
+      expected_client_commit:
+        description: Optional source identity pinned by automatic runner recovery
+        default: ""
+        type: string
+      expected_cox_integrity:
+        description: Optional npm integrity pinned by automatic runner recovery
+        default: ""
+        type: string
 permissions:
   actions: read
   contents: read
@@ -59,6 +67,45 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node apps/desktop/scripts/release-plan.ts
+      - name: Verify optional recovery pins
+        if: github.event_name == 'workflow_dispatch' && (inputs.expected_client_commit != '' || inputs.expected_cox_integrity != '')
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_client_commit }}
+          EXPECTED_INTEGRITY: ${{ inputs.expected_cox_integrity }}
+          ACTUAL_COMMIT: ${{ steps.plan.outputs.client_commit }}
+          ACTUAL_INTEGRITY: ${{ steps.plan.outputs.cox_integrity }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          assert.ok(process.env.EXPECTED_COMMIT && process.env.EXPECTED_INTEGRITY, "Both recovery pins are required");
+          assert.equal(process.env.ACTUAL_COMMIT, process.env.EXPECTED_COMMIT);
+          assert.equal(process.env.ACTUAL_INTEGRITY, process.env.EXPECTED_INTEGRITY);
+          JS
+      - name: Record exact release inputs for runner recovery
+        if: steps.plan.outputs.skip != 'true'
+        env:
+          CLIENT_REF: ${{ steps.plan.outputs.client_ref }}
+          CLIENT_COMMIT: ${{ steps.plan.outputs.client_commit }}
+          CLIENT_VERSION: ${{ steps.plan.outputs.client_version }}
+          COX_VERSION: ${{ steps.plan.outputs.cox_version }}
+          COX_INTEGRITY: ${{ steps.plan.outputs.cox_integrity }}
+          RELEASE_TAG: ${{ steps.plan.outputs.release_tag }}
+          FLAVORS: ${{ steps.plan.outputs.flavors }}
+          PUBLISH: ${{ steps.plan.outputs.publish }}
+          CLIENT_RELEASE: ${{ steps.plan.outputs.client_release }}
+        run: |
+          node --input-type=module <<'JS'
+          import { writeFileSync } from "node:fs";
+          const keys = ["CLIENT_REF", "CLIENT_COMMIT", "CLIENT_VERSION", "COX_VERSION", "COX_INTEGRITY", "RELEASE_TAG", "FLAVORS", "PUBLISH", "CLIENT_RELEASE"];
+          writeFileSync("desktop-release-plan.json", JSON.stringify(Object.fromEntries(keys.map(key => [key, process.env[key]]))));
+          JS
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.skip != 'true'
+        with:
+          name: desktop-release-plan
+          path: desktop-release-plan.json
+          overwrite: true
+          if-no-files-found: error
   build:
     needs: resolve
     if: needs.resolve.outputs.skip != 'true'

@@ -1,0 +1,37 @@
+name: Recover desktop ARM runner capacity
+on:
+  workflow_run:
+    workflows: ["Release desktop combinations"]
+    types: [completed]
+permissions:
+  actions: write
+  checks: read
+  contents: read
+concurrency:
+  group: desktop-arm-recovery-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: >-
+      github.repository == 'doublepi123/cox' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      startsWith(github.event.workflow_run.head_branch, 'desktop-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.15.1
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-release-plan
+          path: release-recovery
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+      - name: Recover only an unallocated macOS 26 ARM runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/desktop/scripts/release-runner-fallback.ts release-recovery/desktop-release-plan.json
