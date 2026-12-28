@@ -71,11 +71,12 @@ jobs:
           - windows-2025
         flavor: ${{ fromJSON(needs.resolve.outputs.flavors) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       COX_DESKTOP_BACKEND_VERSION: ${{ needs.resolve.outputs.cox_version }}
       COX_DESKTOP_CLIENT_ONLY: ${{ matrix.flavor == 'client-only' && 'true' || 'false' }}
       HAS_MAC_CERTIFICATE: ${{ secrets.COX_MACOS_CERT_BASE64 != '' }}
+      COX_REQUIRE_MAC_DISTRIBUTION: "true"
       EXPECTED_CLIENT_VERSION: ${{ needs.resolve.outputs.client_version }}
     steps:
       - uses: actions/checkout@v4
