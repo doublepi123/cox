@@ -2528,6 +2528,94 @@ describe("UsageService", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.live("prices OMO memory sidecars and reflections but not mirrors", () =>
+    Effect.gen(function* () {
+      const { home } = yield* setup;
+      const prefix = "usage-omo-memory";
+      const instance = ProviderInstanceId.make("omo_team");
+      const serviceId = ModelServiceId.make("memory-service");
+      const agents = NodePath.join(home, prefix, "providers", "omo", instance, "memory", "agents");
+      yield* Effect.promise(async () => {
+        for (const [agent, folder, input] of [
+          ["alpha", "recall/sidecars", 10],
+          ["beta", "reflection/runs", 20],
+          ["alpha", "transcripts", 1000],
+          ["beta", "reflection/other", 2000],
+        ] as const) {
+          const dir = NodePath.join(agents, agent, "runtime", folder, "run");
+          await NodeFSP.mkdir(dir, { recursive: true });
+          const lines = [
+            { type: "session", version: 3, id: folder },
+            {
+              type: "message",
+              id: `assistant-${input}`,
+              timestamp: "2026-08-01T10:00:00Z",
+              message: {
+                role: "assistant",
+                provider: "cox",
+                model: "memory-model",
+                usage: { input, output: 1 },
+              },
+            },
+          ];
+          await NodeFSP.writeFile(
+            NodePath.join(dir, "history.jsonl"),
+            lines.map((line) => encodeUnknownJsonString(line)).join("\n") + "\n",
+          );
+        }
+      });
+      const summary = yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        return yield* service.readSummary(WINDOW);
+      }).pipe(
+        Effect.provide(
+          layerService({
+            home,
+            prefix,
+            settings: {
+              modelServices: {
+                [serviceId]: {
+                  name: "Memory",
+                  baseUrl: "https://models.test",
+                  protocols: ["openai-chat"],
+                  models: [
+                    {
+                      id: "memory-model",
+                      capabilities: null,
+                      price: {
+                        inputCostPerMillionTokens: 1_000_000,
+                        outputCostPerMillionTokens: 2_000_000,
+                      },
+                    },
+                  ],
+                },
+              },
+              providerInstances: {
+                [instance]: {
+                  driver: ProviderDriverKind.make("omo"),
+                  modelService: {
+                    routingMode: "model",
+                    modelIds: [],
+                    sources: [{ serviceId, modelIds: [] }],
+                  },
+                },
+              },
+            },
+          }),
+        ),
+      );
+      const buckets = summary.buckets.filter((bucket) => bucket.provider === "omo");
+      assert.strictEqual(
+        buckets.reduce((sum, bucket) => sum + totalTokens(bucket.totals), 0),
+        32,
+      );
+      assert.strictEqual(
+        buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
+        34,
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.live(
     "reads OMO and Pi history from model-service runtime directories with empty configs",
     () =>

@@ -1,7 +1,9 @@
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { expect } from "vite-plus/test";
@@ -10,6 +12,29 @@ import { OmoSettings } from "../settings.ts";
 import { omoUsageFormat, omoUsageReader } from "./usage.ts";
 
 const decodeSettings = Schema.decodeUnknownSync(OmoSettings);
+
+it.effect("describes memory paths before access without enumerating agents", () =>
+  Effect.gen(function* () {
+    if (omoUsageReader.kind !== "transcripts") throw new Error("Expected transcript usage");
+    const directories = yield* omoUsageReader.directories(
+      {
+        instanceId: ProviderInstanceId.make("omo_team"),
+        configured: true,
+        config: decodeSettings({ agentDir: "/custom" }),
+        environment: {},
+        baseDir: "/cox",
+      },
+      { awaitRefresh: false, pathsOnly: true },
+    );
+    expect(directories.at(-1)?.transcriptDirs).toEqual([
+      "/cox/providers/omo/omo_team/memory/agents/*/runtime/recall/sidecars",
+      "/cox/providers/omo/omo_team/memory/agents/*/runtime/reflection/runs",
+    ]);
+  }).pipe(
+    Effect.provide(Layer.mergeAll(Path.layer, NodeFileSystem.layer)),
+    Effect.provideService(HostProcess.HomeDirectory, "/home/user"),
+  ),
+);
 
 it.effect.each([
   {
@@ -59,7 +84,7 @@ it.effect.each([
       );
       expect(directories).toEqual(expected.map((dir) => ({ dir })));
     }).pipe(
-      Effect.provide(Path.layer),
+      Effect.provide(Layer.mergeAll(Path.layer, NodeFileSystem.layer)),
       Effect.provideService(HostProcess.HomeDirectory, "/home/user"),
     ),
 );

@@ -113,6 +113,7 @@ const SUMMARY_CACHE_CAPACITY = 16;
 const PERSISTED_SUMMARY_LIMIT = 6;
 const SUMMARY_DISK_CACHE_FILE_NAME = "usage-summary-cache-v1.json";
 const FILE_ROLLUP_CONTEXT_LIMIT = 2;
+const isProviderInstanceId = Schema.is(ProviderInstanceId);
 
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
@@ -816,7 +817,10 @@ export const make = Effect.gen(function* () {
       for (const instance of yield* usageInstances(driver, settings, "unasked")) {
         const paths =
           reader.kind === "transcripts"
-            ? (yield* reader.directories(instance, { awaitRefresh: false })).flatMap((entry) =>
+            ? (yield* reader.directories(instance, {
+                awaitRefresh: false,
+                pathsOnly: true,
+              })).flatMap((entry) =>
                 entry.refreshing ? [] : (entry.transcriptDirs ?? [entry.dir]),
               )
             : [];
@@ -2145,11 +2149,25 @@ export const make = Effect.gen(function* () {
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
-    const modelServiceRuntimeDir = path.join(config.baseDir, "model-services", "runtime");
+    const baseDir = yield* fileSystem
+      .realPath(config.baseDir)
+      .pipe(Effect.orElseSucceed(() => config.baseDir));
+    const modelServiceRuntimeDir = path.join(baseDir, "model-services", "runtime");
+    const providersDir = path.join(baseDir, "providers");
+    const sourceInstances = new Map<string, string>();
+    for (const { dir } of scannedDirs) {
+      if (isWithinDirectory(dir, modelServiceRuntimeDir)) {
+        const [id] = path.relative(modelServiceRuntimeDir, dir).split(path.sep);
+        if (id) sourceInstances.set(dir, id);
+      } else if (isWithinDirectory(dir, providersDir)) {
+        const [driver, id] = path.relative(providersDir, dir).split(path.sep);
+        if (isProviderInstanceId(id) && settings.providerInstances[id]?.driver === driver) {
+          sourceInstances.set(dir, id);
+        }
+      }
+    }
     const configuredPrice = createModelServiceUsagePricing(settings, (dir) =>
-      isWithinDirectory(dir, modelServiceRuntimeDir)
-        ? path.relative(modelServiceRuntimeDir, dir).split(path.sep)[0]
-        : undefined,
+      sourceInstances.get(dir),
     );
     const modelServicePrice = (model: string, sourcePath?: string) => {
       const current = configuredPrice(model, sourcePath);

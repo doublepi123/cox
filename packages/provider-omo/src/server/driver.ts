@@ -39,7 +39,7 @@ import {
 import { initialOmoSnapshot, checkOmoStatus } from "./status.ts";
 import { buildOmoLaunch, materializeOmoExtension } from "./extension.ts";
 import { makeOmoRpcConnection } from "./runtime.ts";
-import { omoUsageReader } from "./usage.ts";
+import { omoUsageReader, type OmoUsageReaderEnv } from "./usage.ts";
 const decodeOmoSettings = Schema.decodeSync(OmoSettings);
 
 export type OmoDriverEnv =
@@ -52,7 +52,7 @@ export type OmoDriverEnv =
   | ProviderLatestVersions.ProviderLatestVersions
   | ProviderHost.ProviderHost;
 
-export const OmoDriver: ProviderDriver<OmoSettings, OmoDriverEnv, Path.Path> = {
+export const OmoDriver: ProviderDriver<OmoSettings, OmoDriverEnv, OmoUsageReaderEnv> = {
   driverKind: OMO_DRIVER,
   metadata: { displayName: "OMO Native", supportsMultipleInstances: true },
   usage: omoUsageReader,
