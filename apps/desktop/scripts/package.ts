@@ -5,6 +5,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { build, Platform, Arch } from "electron-builder";
 import { desktopElectronFuses } from "./package-fuses.ts";
+import { downloadPackagingAsset } from "./package-download.ts";
 import {
   finalizeMacDiskImage,
   macDistributionRequired,
@@ -45,13 +46,8 @@ const name = `node-v${nodeVersion}-${platform}-${process.arch}`;
 const filename = `${name}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
 const cache = join(root, "release", "desktop-cache");
 await mkdir(cache, { recursive: true });
-const download = async (url: string) => {
-  const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
-  if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`);
-  return Buffer.from(await response.arrayBuffer());
-};
 const checksums = (
-  await download(`https://nodejs.org/dist/v${nodeVersion}/SHASUMS256.txt`)
+  await downloadPackagingAsset(`https://nodejs.org/dist/v${nodeVersion}/SHASUMS256.txt`)
 ).toString();
 const expected = checksums
   .split("\n")
@@ -64,7 +60,7 @@ let bytes: Buffer;
 try {
   bytes = await readFile(archive);
 } catch {
-  bytes = await download(`https://nodejs.org/dist/v${nodeVersion}/${filename}`);
+  bytes = await downloadPackagingAsset(`https://nodejs.org/dist/v${nodeVersion}/${filename}`);
 }
 if (createHash("sha256").update(bytes).digest("hex") !== expected)
   throw new Error(
@@ -242,7 +238,7 @@ execFileSync(
   [
     "--input-type=module",
     "-e",
-    "import { createRequire } from 'node:module'; import { pathToFileURL } from 'node:url'; import { resolve } from 'node:path'; const require = createRequire(process.cwd() + '/package.json'); require.resolve('electron-updater'); require.resolve('electron-updater/out/providers/Provider.js'); for (const file of ['dist/config.js', 'dist/computer/app-identity.js']) await import(pathToFileURL(resolve(file)).href);",
+    "import { createRequire } from 'node:module'; import { pathToFileURL } from 'node:url'; import { resolve } from 'node:path'; const require = createRequire(process.cwd() + '/package.json'); require.resolve('electron-updater'); require.resolve('electron-updater/out/providers/Provider.js'); for (const file of ['dist/config.js', 'dist/computer/app-identity.js', 'dist/computer/native.js']) await import(pathToFileURL(resolve(file)).href);",
   ],
   {
     cwd: application,

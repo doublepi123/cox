@@ -49,6 +49,9 @@ async function cleanSmokeDirectory() {
     },
   );
 }
+console.log(
+  `[smoke:app] Preparing ${clientOnly ? "client-only" : "bundled"} package on ${process.platform}/${process.arch}.`,
+);
 const application = await (async () => {
   if (process.platform === "darwin") {
     execFileSync("ditto", [packagedApp, smokeApp], { stdio: "inherit" });
@@ -97,7 +100,8 @@ async function waitForSettingsVisibility(visible: boolean) {
   throw new Error(`Settings window did not become ${visible ? "visible" : "hidden"}.`);
 }
 try {
-  let page = await application.firstWindow();
+  console.log("[smoke:app] Waiting for first window.");
+  let page = await application.firstWindow({ timeout: 120_000 });
   page.on("pageerror", (error) => console.error("Renderer error:", error));
   page.on("console", (message) => {
     if (message.type() === "error") console.error("Renderer console:", message.text());
@@ -108,6 +112,7 @@ try {
       : (application.windows().find((candidate) => candidate !== page) ??
         (await application.waitForEvent("window", {
           predicate: (candidate) => candidate !== page,
+          timeout: 90_000,
         })));
     await connections
       .getByRole("button", { name: /^(Use local mode|使用本地模式)$/ })
@@ -120,6 +125,7 @@ try {
       existsSync(join(temporary, ".cox", "desktop", "backend-updates", "state.json")),
       false,
     );
+    console.log("[smoke:app] Starting clean backend installation.");
     const closed = connections.waitForEvent("close", { timeout: 600_000 });
     await connections.getByRole("button", { name: /^(Use local mode|使用本地模式)$/ }).click();
     await closed;
@@ -127,6 +133,7 @@ try {
     assert.ok(main, "Local mode must open the main window, not reuse Connections.");
     page = main;
   }
+  console.log("[smoke:app] Waiting for local server and authenticated session.");
   await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//, { timeout: clientOnly ? 600_000 : 90_000 });
   await page.waitForFunction(
     async () => {
@@ -171,6 +178,7 @@ try {
       bridge.onQuitRequested(() => bridge.answerQuit(true));
       bridge.ready({ settingsWindow: true });
     });
+  console.log("[smoke:app] Verifying settings window and update controls.");
   const mainUrl = page.url();
   let settings = application
     .windows()
@@ -480,6 +488,7 @@ try {
     assert.equal((await exit)[0], 0);
   }
   assert.equal(existsSync(runtimePath), false);
+  console.log("[smoke:app] Verifying clean backend shutdown and relaunch.");
   const relaunched = JSON.parse(await readFile(relaunchMarker, "utf8")) as {
     backendStopped: boolean;
     confirmations: number;
@@ -504,6 +513,7 @@ try {
         })
       : undefined;
     if (installed) assert.ok(installed.active.version);
+    console.log("[smoke:app] Starting offline second launch.");
     const offline = await _electron.launch({
       executablePath: executable,
       env: environment,
@@ -512,7 +522,7 @@ try {
     });
     const offlineProcess = offline.process();
     try {
-      const offlinePage = await offline.firstWindow();
+      const offlinePage = await offline.firstWindow({ timeout: 120_000 });
       await offlinePage.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//, { timeout: 90_000 });
       await offlinePage.waitForFunction(
         async () => {
@@ -590,7 +600,7 @@ try {
         console.log("PASS: client-only first installation and cached offline second launch.");
     } finally {
       if (offlineProcess.exitCode === null && offlineProcess.signalCode === null) {
-        const exited = once(offlineProcess, "exit");
+        const exited = once(offlineProcess, "exit", { signal: AbortSignal.timeout(15_000) });
         offlineProcess.kill("SIGKILL");
         await exited;
       }
