@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.127 — 2026-12-29
+
+- Keep unfocused windows in the background by default. Ordinary Mac text fields can be filled without activating their app. If an action could take focus, Cox asks for an explicit foreground choice or stops.
+- Clear the desktop preview pointer and outline when an operation ends, fails or is stopped. Keep the active preview in other sessions intact.
+- Recheck the target window when macOS omits its window number during scroll verification. Cox still stops if it cannot confirm the target.
+- Improve channel usage accounting for provider instances and model routes, including OMO memory runs.
+
 ## 0.2.126 — 2026-12-27
 
 - Open Channels in Usage to compare upstream attempts, tokens, costs, success rates and first output times. Cost and Tokens now link to the monitor instead of repeating the channel table.
