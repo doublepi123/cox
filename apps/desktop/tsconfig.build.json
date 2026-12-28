@@ -8,6 +8,7 @@
   },
   "include": [
     "src",
+    "../../packages/contracts/src/nativeForegroundChoice.ts",
     "../../packages/shared/src/remoteServerAdmission.ts",
     "../../packages/shared/src/databaseMigrationLog.ts",
     "../../packages/shared/src/windowsSystem.ts"

@@ -1,4 +1,4 @@
-import { lacksNativeForegroundChoice } from "@t3tools/contracts";
+import { lacksNativeForegroundChoice } from "@t3tools/contracts/nativeForegroundChoice";
 import type {
   DesktopComputerError,
   DesktopComputerUseState,
