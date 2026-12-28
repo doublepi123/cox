@@ -5,6 +5,12 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { build, Platform, Arch } from "electron-builder";
 import { desktopElectronFuses } from "./package-fuses.ts";
+import {
+  finalizeMacDiskImage,
+  macDistributionRequired,
+  macNotaryArguments,
+  rebuildMacDiskImageBlockMap,
+} from "./mac-distribution.ts";
 import { pruneDesktopPayload } from "../src/package-payload.ts";
 import { fetchBackendRelease, installBackendRelease } from "../src/backend-install.ts";
 import { MAC_COMPUTER_ENGINE_BUILD, computerEngineFile } from "../src/computer/engine.ts";
@@ -267,6 +273,25 @@ if (
     "Automatic Windows client updates require a signing certificate and COX_DESKTOP_PUBLISHER_NAME.",
   );
 const output = join(root, "release", "desktop", flavor);
+const signedMacDiskImage =
+  process.platform === "darwin" &&
+  !unpacked &&
+  Boolean(process.env.CSC_NAME || process.env.CSC_LINK);
+if (
+  process.platform === "darwin" &&
+  !unpacked &&
+  macDistributionRequired(process.env) &&
+  !signedMacDiskImage
+)
+  throw new Error("Official macOS distributions must use a Developer ID signing identity.");
+const macNotaryCredentials =
+  signedMacDiskImage &&
+  (macDistributionRequired(process.env) ||
+    process.env.APPLE_API_KEY ||
+    process.env.APPLE_API_KEY_ID ||
+    process.env.APPLE_API_ISSUER)
+    ? macNotaryArguments(process.env)
+    : undefined;
 const artifactBaseName = clientOnly
   ? "cox-desktop-" + manifest.version + "-client-only"
   : "cox-desktop-" + manifest.version + "-cox-" + coxVersion;
@@ -373,6 +398,7 @@ const artifacts = await build({
       entitlementsInherit: join(directory, "entitlements.mac.plist"),
       binaries: ["Contents/Resources/runtime/bin/node", `Contents/Resources/${macEngine}`],
     },
+    dmg: { sign: signedMacDiskImage },
     win: {
       icon: join(root, "apps/web/public/icon-512.png"),
       ...(clientPublisherName
@@ -389,6 +415,12 @@ const artifacts = await build({
     linux: { icon: join(root, "apps/web/public/icon-512.png") },
   },
 });
+if (macNotaryCredentials) {
+  const images = artifacts.filter((artifact) => artifact.endsWith(".dmg"));
+  if (images.length !== 1) throw new Error("Expected exactly one signed macOS disk image.");
+  await finalizeMacDiskImage(images[0]!, macNotaryCredentials, rebuildMacDiskImageBlockMap);
+  if (!artifacts.includes(images[0]! + ".blockmap")) artifacts.push(images[0]! + ".blockmap");
+}
 const installers: { filename: string; size: number; sha256: string; sha512: string }[] = [];
 for (const artifact of artifacts) {
   const contents = await readFile(artifact);
