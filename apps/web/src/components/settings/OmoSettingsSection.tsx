@@ -35,6 +35,7 @@ import {
   omoNativeCategoryRoles,
   officialOmoAssignment,
   omoRoleInfo,
+  type OmoRoleInfo,
   type OmoRoleKind,
 } from "@t3tools/shared/omoRoles";
 import * as Schema from "effect/Schema";
@@ -43,7 +44,12 @@ import { useTranslation } from "../../i18n";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { SettingsRow } from "./settingsLayout";
-import { OmoLegacyRoles, OmoRoleRow, type OmoRoleModel } from "./OmoRoleRow";
+import {
+  OmoLegacyRoles,
+  OmoRoleRow,
+  type OmoAutomaticModel,
+  type OmoRoleModel,
+} from "./OmoRoleRow";
 import { Switch } from "../ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { OmoMemoryInspectorDialog } from "./OmoMemoryInspectorDialog";
@@ -236,9 +242,7 @@ function RoleGroup({
   onChange,
   onReasoningChange,
   onFallbackChange,
-  inheritedModel,
-  inheritedSlug,
-  inheritedReasoning,
+  automaticModelFor,
   routing,
   omoVersion,
 }: {
@@ -253,9 +257,7 @@ function RoleGroup({
   readonly onChange: (next: Record<string, string>) => void;
   readonly onReasoningChange: (next: Record<string, string>) => void;
   readonly onFallbackChange: (next: Record<string, OmoRoleFallbackEntry[]>) => void;
-  readonly inheritedModel: string | undefined;
-  readonly inheritedSlug: string | undefined;
-  readonly inheritedReasoning: string | undefined;
+  readonly automaticModelFor: (info: OmoRoleInfo | undefined) => OmoAutomaticModel;
   readonly routing: ReadonlyArray<OmoModelRoutingRow> | undefined;
   readonly omoVersion: string | null | undefined;
 }) {
@@ -278,14 +280,7 @@ function RoleGroup({
         {roles.map((role) => {
           const info = omoRoleInfo(kind, role, omoVersion);
           const slug = value[role] ?? "";
-          const official = managed && info ? officialOmoAssignment(info, models) : undefined;
-          const automatic = official
-            ? {
-                slug: official.model,
-                name: models.find((model) => model.slug === official.model)?.name ?? official.model,
-                reasoning: official.reasoning,
-              }
-            : { slug: inheritedSlug, name: inheritedModel, reasoning: inheritedReasoning ?? "" };
+          const automatic = automaticModelFor(info);
           return (
             <OmoRoleRow
               key={role}
@@ -558,6 +553,16 @@ export function OmoSettingsSection({
     : typeof independentDefaultReasoning === "string" && independentDefaultReasoning.trim()
       ? independentDefaultReasoning.trim()
       : undefined;
+  const automaticModelFor = (info: OmoRoleInfo | undefined): OmoAutomaticModel => {
+    const official = managed && info ? officialOmoAssignment(info, models) : undefined;
+    return official
+      ? {
+          slug: official.model,
+          name: models.find((model) => model.slug === official.model)?.name ?? official.model,
+          reasoning: official.reasoning,
+        }
+      : { slug: inheritedSlug, name: inheritedModel, reasoning: inheritedReasoning ?? "" };
+  };
   const invalid =
     managed &&
     ([...Object.values(agentModels), ...Object.values(categoryModelState)].some(
@@ -569,17 +574,18 @@ export function OmoSettingsSection({
   const invalidReasoning =
     (
       [
-        [agentModels, agentReasoning],
-        [categoryModelState, categoryReasoning],
+        ["agent", agentModels, agentReasoning],
+        ["category", categoryModelState, categoryReasoning],
       ] as const
-    ).some(([assignments, reasoning]) =>
-      Object.entries(reasoning).some(
-        ([role, level]) =>
-          level &&
-          !reasoningLevelsForRole(models, managed, assignments[role] || inheritedSlug).some(
-            (candidate) => candidate === level,
-          ),
-      ),
+    ).some(([kind, assignments, reasoning]) =>
+      Object.entries(reasoning).some(([role, level]) => {
+        if (!level) return false;
+        const slug =
+          assignments[role] || automaticModelFor(omoRoleInfo(kind, role, omoVersion)).slug;
+        return !reasoningLevelsForRole(models, managed, slug).some(
+          (candidate) => candidate === level,
+        );
+      }),
     ) ||
     [...Object.values(agentFallbacks), ...Object.values(categoryFallbackState)]
       .flat()
@@ -730,9 +736,7 @@ export function OmoSettingsSection({
                 setCategoryModels(next);
                 setSaveStatus("idle");
               }}
-              inheritedModel={inheritedModel}
-              inheritedSlug={inheritedSlug}
-              inheritedReasoning={inheritedReasoning}
+              automaticModelFor={automaticModelFor}
               onReasoningChange={(next) => {
                 setCategoryReasoning(next);
                 setSaveStatus("idle");
@@ -757,9 +761,7 @@ export function OmoSettingsSection({
                 setAgentModels(next);
                 setSaveStatus("idle");
               }}
-              inheritedModel={inheritedModel}
-              inheritedSlug={inheritedSlug}
-              inheritedReasoning={inheritedReasoning}
+              automaticModelFor={automaticModelFor}
               onReasoningChange={(next) => {
                 setAgentReasoning(next);
                 setSaveStatus("idle");

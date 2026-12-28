@@ -629,6 +629,62 @@ describe("OMO native roles", () => {
     );
   });
 
+  it("saves thinking strengths supported by automatic role models but not the main model", async () => {
+    setLanguagePreference("en");
+    const save = vi.fn();
+    const config = {
+      agentModels: {},
+      categoryModels: {},
+      agentReasoning: { "plan-consultant": "max" },
+      categoryReasoning: { "unspecified-high": "max" },
+    };
+    await using screen = await render(
+      <OmoSettingsSection
+        instance={{
+          ...instance,
+          modelService: {
+            serviceId: ModelServiceId.make("shared"),
+            modelIds: ["gemini-4-neon", "kimi-k3", "glm-5.3"],
+          },
+          config,
+        }}
+        omoVersion="5.1.164"
+        models={[
+          { slug: "cox/gemini-4-neon", name: "Gemini", reasoningLevels: ["low", "high"] },
+          { slug: "cox/kimi-k3", name: "Kimi", reasoningLevels: ["low", "high", "max"] },
+          { slug: "cox/glm-5.3", name: "GLM", reasoningLevels: ["low", "high", "max"] },
+        ]}
+        readOnly={false}
+        onUpdate={save}
+      />,
+    );
+    await screen.getByRole("switch", { name: "Subagent worktree isolation" }).click();
+    const apply = screen.getByRole("button", { name: "Apply OMO models" });
+    await expect.element(apply).toBeEnabled();
+    await apply.click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ config: expect.objectContaining(config) }),
+    );
+  });
+
+  it("blocks thinking strengths unsupported by automatic role models even when the main model supports them", async () => {
+    setLanguagePreference("en");
+    await using screen = await render(
+      <OmoSettingsSection
+        instance={{
+          ...instance,
+          config: { agentReasoning: { "plan-consultant": "max" } },
+        }}
+        models={[...models, { slug: "cox/kimi-k3", name: "Kimi", reasoningLevels: ["high"] }]}
+        readOnly={false}
+        onUpdate={vi.fn()}
+      />,
+    );
+    await screen.getByRole("switch", { name: "Subagent worktree isolation" }).click();
+    await expect.element(screen.getByRole("button", { name: "Apply OMO models" })).toBeDisabled();
+    await expect.element(screen.getByText("Some roles need attention")).toBeVisible();
+  });
+
   it("saves agent and category thinking strengths and rejects an incompatible model change", async () => {
     setLanguagePreference("en");
     let echoed = instance;
