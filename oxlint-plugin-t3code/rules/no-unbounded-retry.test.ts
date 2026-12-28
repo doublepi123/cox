@@ -6,6 +6,68 @@ const rule = createOxlintRuleHarness("t3code/no-unbounded-retry");
 
 describe("t3code/no-unbounded-retry", () => {
   rule.invalid(
+    "reports an unbounded stream without a subscription owner",
+    `
+      import { Stream, Schedule } from "effect";
+      source.pipe(Stream.retry(Schedule.exponential("1 second")));
+    `,
+  );
+
+  rule.valid(
+    "allows a stream whose lifetime is controlled by subscription replacement",
+    `
+      import { Stream, Schedule, SubscriptionRef } from "effect";
+      SubscriptionRef.changes(active).pipe(
+        Stream.switchMap(s => s.pipe(Stream.retry(Schedule.exponential("1 second")))),
+      );
+    `,
+  );
+
+  rule.invalid(
+    "requires the limit to be applied, not merely referenced",
+    `
+      import { Effect, Schedule } from "effect";
+      Effect.retry(Schedule.spaced("1 second").pipe(Schedule.upTo));
+    `,
+  );
+
+  rule.invalid(
+    "resolves aliased imports and chained policies without mistaking strings for limits",
+    `
+      import { Effect as E, Schedule as S } from "effect";
+      const delay = S.exponential("1 second");
+      const policy = { schedule: delay, while: () => Boolean("Schedule.recurs(1)") };
+      E.retry(policy);
+    `,
+  );
+
+  rule.invalid(
+    "inspects the policy before the fallback handler",
+    `
+      import { Effect, Schedule } from "effect";
+      Effect.retryOrElse(Schedule.forever, () => Effect.void);
+    `,
+  );
+
+  rule.valid(
+    "ignores unrelated objects and shadowed bindings",
+    `
+      import { Effect } from "effect";
+      const Schedule = { spaced: () => ({}) };
+      Effect.retry(Schedule.spaced());
+    `,
+  );
+
+  rule.valid(
+    "recognizes a bounded schedule step stored in a constant",
+    `
+      import { Effect, Schedule } from "effect";
+      const cap = Schedule.recurs(2);
+      Effect.retry(Schedule.spaced("1 second").pipe(Schedule.both(cap)));
+    `,
+  );
+
+  rule.invalid(
     "reports a schedule that recurs forever",
     `
       import * as Effect from "effect/Effect";
