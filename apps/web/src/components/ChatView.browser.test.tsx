@@ -2404,6 +2404,7 @@ it("a failed send leaves an open queued-message edit alone", async () => {
 
 // regression: #65493
 it("opening the sidebar sheet with its shortcut closes the composer model picker", async () => {
+  using _styles = withAppStyles();
   await using _viewport = await withTestViewport(700, 800);
   returningUserSettings();
   const thread = threadWithHistory("thread-65493", 1);
