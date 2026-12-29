@@ -215,7 +215,7 @@ export function usePlanFollowUpSend(input: PlanFollowUpSendInput) {
     if (failure === null) {
       sendInFlightRef.current = false;
       resetLocalDispatch();
-      return true;
+      return messageIdForSend;
     }
 
     setOptimisticUserMessages((existing) =>

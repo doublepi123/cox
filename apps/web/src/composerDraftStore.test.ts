@@ -1516,6 +1516,18 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(store.getComposerDraft(existing)?.knowledgeExecution).toBeUndefined();
   });
 
+  it("keeps an explicit task while editing but does not copy it into a later turn", () => {
+    const store = useComposerDraftStore.getState();
+    const ref = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+    const taskId = "9a470c0c-7cf2-4215-8351-e646a2a8ee9e";
+    store.setPrompt(ref, "A", { ...projectRef, threadId, entries: [], taskId });
+    store.setPrompt(ref, "A with context");
+    expect(store.getComposerDraft(ref)?.knowledgeExecution?.taskId).toBe(taskId);
+    store.clearComposerContent(ref);
+    store.setPrompt(ref, "B");
+    expect(store.getComposerDraft(ref)?.knowledgeExecution).toBeUndefined();
+  });
+
   it("retains a custom worktree name when other draft settings change and after hydration", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, localDraftId, { threadId, envMode: "worktree" });

@@ -10,6 +10,12 @@ import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { isDesktopPageWindow } from "../lib/desktopSettingsNavigation";
+import { lazy, Suspense } from "react";
+import { useAttention } from "../components/attention/attentionEvents";
+
+const AttentionSheet = lazy(() =>
+  import("../components/attention/AttentionSheet").then((m) => ({ default: m.AttentionSheet })),
+);
 
 function ChatRouteLayout() {
   if (isDesktopPageWindow(window.coxDesktop)) return <Outlet />;
@@ -20,6 +26,7 @@ function MainChatRouteLayout() {
   useServerPreviewSessions(usePrimaryEnvironmentId());
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  const attentionOpen = useAttention((state) => state.open);
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (
@@ -35,6 +42,11 @@ function MainChatRouteLayout() {
         <Outlet />
       )}
       {modalOpen ? <Outlet /> : null}
+      {attentionOpen && (
+        <Suspense fallback={null}>
+          <AttentionSheet />
+        </Suspense>
+      )}
     </>
   );
 }

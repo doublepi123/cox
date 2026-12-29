@@ -14,6 +14,7 @@ import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
+import { runtimeModeConfig } from "./runtimeModeConfig";
 
 export const CompactComposerControlsMenu = memo(function CompactComposerControlsMenu(props: {
   interactionMode: ProviderInteractionMode;
@@ -32,6 +33,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
   const size = props.size ?? "sm";
   const [open, setOpen] = useComposerMenuState(props.hidden);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const fullAccess = props.showPermissions && props.runtimeMode === "full-access";
 
   return (
     <Menu
@@ -46,11 +48,15 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
             size={size}
             className="shrink-0"
             aria-label={t("More composer controls")}
+            aria-description={fullAccess ? t("Full access") : undefined}
             data-composer-shortcut={props.showPermissions !== false ? "composer.mode" : undefined}
           />
         }
       >
-        <ComposerControlIcon icon={EllipsisIcon} size={size} />
+        <ComposerControlIcon
+          icon={fullAccess ? runtimeModeConfig["full-access"].icon : EllipsisIcon}
+          size={size}
+        />
       </MenuTrigger>
       <MenuPopup align="start" {...composerFloatingLayerProps}>
         {props.showInteractionModeToggle ? (

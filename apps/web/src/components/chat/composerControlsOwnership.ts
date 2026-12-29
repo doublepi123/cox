@@ -22,10 +22,10 @@ export function resolveComposerControlsOwnership(input: {
   const showModeBlock = accessDisplay !== "hidden" || input.planModeUiEnabled;
   const modeHidden = showModeBlock && input.measuredHiddenBlockCount > 0;
   const hiddenBlockIds = modeHidden ? (["mode"] as const) : ([] as const);
-  // An overflowed chip needs a home for Permissions only when the Plan toggle is not there to fill
-  // the overflow menu; otherwise Permissions stay in the model picker.
   const overflowShowsPermissions =
-    modeHidden && accessDisplay !== "hidden" && !input.planModeUiEnabled;
+    modeHidden &&
+    accessDisplay !== "hidden" &&
+    (!input.planModeUiEnabled || input.indicateFullAccess === true);
   return {
     accessDisplay,
     showModeBlock,

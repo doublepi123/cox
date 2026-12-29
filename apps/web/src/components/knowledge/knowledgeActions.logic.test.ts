@@ -115,6 +115,25 @@ describe("Execution thread links", () => {
   const target = { ...project, threadId: execution.threadId };
   const prompt = knowledgePrompt(plan, "implement", project.environmentId, t).text;
 
+  it("attributes only this turn even when continuing the main thread of a reviewed todo", () => {
+    const todo: KnowledgeEntry = {
+      ...plan,
+      kind: "todo",
+      threadId: target.threadId,
+      task: { acceptance: "user" },
+    };
+    const request = knowledgePrompt(todo, "implement", target.environmentId, t).text;
+    expect(request).toContain("Leave completion to the user");
+    const draft = prepareKnowledgeDraft(null, target, todo, "implement", request);
+    expect(knowledgeExecutionForSend(draft, target, request)).toMatchObject({
+      taskId: todo.id,
+      entries: [],
+    });
+    expect(
+      knowledgeExecutionForSend(draft, { ...target, threadId: ThreadId.make("other") }, request),
+    ).toBeUndefined();
+  });
+
   it("rejects copied prompts, discarded drafts, replacements retaining the ID and moved drafts", () => {
     const draft = prepareKnowledgeDraft(null, target, plan, "implement", prompt);
     expect(knowledgeExecutionForSend(null, target, prompt)).toBeUndefined();

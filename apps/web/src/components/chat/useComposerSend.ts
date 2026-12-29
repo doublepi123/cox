@@ -1040,7 +1040,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
         interactionMode: followUp.interactionMode,
       });
-      if (followUpSent && execution) void linkKnowledgeExecution(execution);
+      if (followUpSent && execution) void linkKnowledgeExecution(execution, followUpSent);
       if (!followUpSent) {
         restorePlanFollowUpComposer({
           snapshot: {
@@ -1533,6 +1533,10 @@ export function useComposerSend(input: ComposerSendInput) {
     });
     if (multipleModelSelections !== null) {
       await sendToMultipleModels({
+        onStarted: (threadId, messageId) => {
+          if (execution?.taskId)
+            void linkKnowledgeExecution({ ...execution, threadId, entries: [] }, messageId);
+        },
         threadId: threadIdForSend,
         project: activeProject,
         branch: activeThreadBranch!,
@@ -1778,7 +1782,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
-        if (execution) void linkKnowledgeExecution(execution);
+        if (execution) void linkKnowledgeExecution(execution, messageIdForSend);
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

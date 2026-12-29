@@ -10,6 +10,19 @@ const base = {
 };
 
 describe("resolveComposerControlsOwnership", () => {
+  it("keeps one full access shortcut in the overflow menu even with Plan enabled", () => {
+    expect(
+      resolveComposerControlsOwnership({
+        ...base,
+        indicateFullAccess: true,
+        planModeUiEnabled: true,
+        measuredHiddenBlockCount: 1,
+      }),
+    ).toMatchObject({
+      overflowShowsPermissions: true,
+      pickerOwnsModeShortcut: false,
+    });
+  });
   it("keeps the default full-access indicator discoverable with one shortcut owner", () => {
     const input = { ...base, indicateFullAccess: true };
     expect(resolveComposerControlsOwnership(input)).toMatchObject({

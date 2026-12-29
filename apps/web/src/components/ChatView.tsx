@@ -216,6 +216,7 @@ import {
   useActiveCopyReferenceTarget,
 } from "../hooks/useActiveCopyReferenceTarget";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { downloadBlob } from "./media/mediaContent";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { PopoverCreateHandle } from "./ui/popover";
@@ -614,7 +615,10 @@ export default function ChatView(props: ChatViewProps) {
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
-  const routeThreadRef = scopeThreadRef(environmentId, threadId);
+  const routeThreadRef = useMemo(
+    () => scopeThreadRef(environmentId, threadId),
+    [environmentId, threadId],
+  );
   const routeThreadKey = scopedThreadKey(routeThreadRef);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
@@ -1419,10 +1423,10 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelOpen = rightPanelState.isOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
-  const rightPanelPresenceValue = {
-    activeSurface: activeRightPanelSurface,
-    surfaces: rightPanelState.surfaces,
-  };
+  const rightPanelPresenceValue = useMemo(
+    () => ({ activeSurface: activeRightPanelSurface, surfaces: rightPanelState.surfaces }),
+    [activeRightPanelSurface, rightPanelState.surfaces],
+  );
   const rightPanelPresence = usePanelPresence(
     rightPanelOpen && activeThreadRef !== null,
     rightPanelPresenceValue,
@@ -1906,15 +1910,14 @@ export default function ChatView(props: ChatViewProps) {
         httpBaseUrl: connection.httpBaseUrl,
         createAssetUrl: createAttachmentAssetUrl,
       });
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = attachment.name;
-      anchor.click();
+      const response = await fetch(url, { redirect: "error" });
+      if (!response.ok) throw new Error(t("The attachment is unavailable."));
+      downloadBlob(await response.blob(), attachment.name);
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Could not download " + attachment.name,
-        description: error instanceof Error ? error.message : "The attachment is unavailable.",
+        title: t("Could not download {name}", { name: attachment.name }),
+        description: error instanceof Error ? error.message : t("The attachment is unavailable."),
       });
     }
   };

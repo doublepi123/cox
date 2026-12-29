@@ -46,7 +46,9 @@ export function knowledgePrompt(
     mode === "improve"
       ? t("Improve the saved plan using the review comments. Update the plan, not the code.")
       : entry.kind === "todo"
-        ? t("Complete this todo, verify the result, and mark it done in project knowledge.")
+        ? entry.task?.acceptance === "user"
+          ? t("Verify this todo and report the evidence. Leave completion to the user.")
+          : t("Complete this todo, verify the result, and mark it done in project knowledge.")
         : t(
             "Implement this plan, address the review comments, and check off the steps as you finish them.",
           );
@@ -133,7 +135,12 @@ export function prepareKnowledgeDraft(
   if (entry.threadId !== target.threadId) {
     entries.push({ id: entry.id, kind: entry.kind, threadId: entry.threadId });
   }
-  return { prompt, knowledgeExecution: entries.length ? { ...target, entries } : undefined };
+  const taskId = entry.kind === "todo" ? entry.id : execution?.taskId;
+  return {
+    prompt,
+    knowledgeExecution:
+      entries.length || taskId ? { ...target, entries, ...(taskId ? { taskId } : {}) } : undefined,
+  };
 }
 
 export function knowledgeExecutionChange(

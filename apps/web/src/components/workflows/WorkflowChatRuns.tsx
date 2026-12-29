@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { requestConfirmDialog } from "../../confirmDialog";
 import {
   readWorkflowQuestion,
   workflowOutcomeLabel,
@@ -790,7 +791,18 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
 
   const resumeRun = async (run: WorkflowRun) => {
     const key = `resume:${run.runId}`;
-    if (busy.has(key)) return;
+    if (busy.has(key) || run.retired || !canResume || run.status !== "paused") return;
+    if (
+      (run.progress?.failed || run.pauses > 0) &&
+      !(await requestConfirmDialog(
+        gt(
+          "Resume {title}? Completed steps are kept. Failed steps may repeat changes and incur costs.",
+          { title: run.title },
+        ),
+      ))
+    )
+      return;
+    if (!mountedRef.current) return;
     setRunErrors((current) => {
       if (!(run.runId in current)) return current;
       const next = { ...current };

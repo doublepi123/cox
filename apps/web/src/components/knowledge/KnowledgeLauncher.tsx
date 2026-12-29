@@ -66,6 +66,12 @@ export function KnowledgeMenuItems({ environmentId, projectId, threadId }: Launc
           {t("Project knowledge")}
         </span>
       </MenuItem>
+      <MenuItem
+        aria-haspopup="dialog"
+        onClick={() => openKnowledge({ environmentId, projectId, initialKind: "todo" })}
+      >
+        {t("Project tasks")}
+      </MenuItem>
       {threadId !== null && pins.length > 0 ? (
         <MenuGroup>
           <MenuGroupLabel>
@@ -207,7 +213,8 @@ export function KnowledgeLauncher({ environmentId, projectId, threadId }: Launch
               }
             >
               <KnowledgePanel
-                key={request.entryId}
+                key={request.entryId ?? request.initialKind}
+                initialKind={request.initialKind}
                 environmentId={environmentId}
                 projectId={projectId}
                 threadId={threadId}

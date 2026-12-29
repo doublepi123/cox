@@ -320,6 +320,7 @@ import {
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
 import { WorkflowChatBadge } from "./workflows/WorkflowChatBadge";
+import { TaskAttentionButton } from "./attention/TaskAttentionButton";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 
 function sameSidebarProviderEntries(
@@ -1942,7 +1943,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const nextCardKey =
       currentIndex === -1
         ? null
-        : ([...orderedKeys.slice(currentIndex + 1), ...orderedKeys.slice(0, currentIndex)].find(
+        : ([
+            ...orderedKeys.slice(currentIndex + 1),
+            ...(wrap ? orderedKeys.slice(0, currentIndex) : []),
+          ].find(
             (key) => !settledKeys.has(key) && !snoozedKeys.has(key) && !coParkingKeys?.has(key),
           ) ?? null);
     const nextThread = nextCardKey ? threadByKeyRef.current.get(nextCardKey) : null;
@@ -3892,6 +3896,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             />
             <div className="mt-1 pointer-coarse:mt-2.5 pointer-coarse:[&_button]:min-h-11">
               <SidebarMenu>
+                <TaskAttentionButton
+                  environmentId={
+                    routeThreadRef?.environmentId ??
+                    routeDraftThread?.environmentId ??
+                    primaryEnvironmentId
+                  }
+                  closeDrawer={() => {
+                    if (isMobile) setOpenMobile(false);
+                  }}
+                />
                 <SidebarMenuItem>
                   <SidebarMenuButton
                     type="button"

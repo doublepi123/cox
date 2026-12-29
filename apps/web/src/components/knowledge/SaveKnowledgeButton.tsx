@@ -28,6 +28,7 @@ import { MenuItem } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
 import { openKnowledge } from "./knowledgeEvents";
+import { openTodoDetails } from "./taskViewEvents";
 import { useProjectKnowledge } from "./useProjectKnowledge";
 
 type SaveRequest = {
@@ -268,7 +269,9 @@ export function SaveKnowledgeDialogView({
   knowledge,
 }: SaveDialogProps & { knowledge: SaveDialogKnowledge }) {
   const { t } = useTranslation();
-  const { threadRef, projectId, kind, messageId } = draft;
+  const { threadRef, projectId, messageId } = draft;
+  const [asTodo, setAsTodo] = useState(false);
+  const kind = asTodo ? "todo" : draft.kind;
   const { environmentId, threadId } = threadRef;
   const { data, error, saving, canWrite, mutate, refresh } = knowledge;
   const [title, setTitle] = useState(draft.title);
@@ -280,7 +283,10 @@ export function SaveKnowledgeDialogView({
     const source: KnowledgeSource = { threadId, messageId };
     try {
       const next = await mutate(
-        { type: "create", fields: { kind, title: title.trim(), body, source } },
+        {
+          type: "create",
+          fields: { kind, title: title.trim(), body, source, ...(asTodo ? { threadId } : {}) },
+        },
         data.revision,
       );
       const created = next.entries.find(
@@ -291,6 +297,7 @@ export function SaveKnowledgeDialogView({
           !data.entries.some((previous) => previous.id === entry.id),
       );
       onClose();
+      if (asTodo && created) openTodoDetails({ environmentId, projectId, entryId: created.id });
       openKnowledge({ environmentId, projectId, ...(created ? { entryId: created.id } : {}) });
     } catch (cause) {
       setFailure(cause instanceof Error ? cause.message : t("Could not save to project"));
@@ -299,11 +306,32 @@ export function SaveKnowledgeDialogView({
 
   return (
     <KnowledgeNoteDialog
-      heading={kind === "plan" ? t("Save plan to project") : t("Save as project note")}
+      beforeFields={
+        draft.kind === "note" && (
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={asTodo}
+              disabled={saving}
+              onChange={(e) => setAsTodo(e.target.checked)}
+            />
+            {t("Save as project todo")}
+          </label>
+        )
+      }
+      heading={
+        kind === "plan"
+          ? t("Save plan to project")
+          : asTodo
+            ? t("Save as project todo")
+            : t("Save as project note")
+      }
       description={
-        kind === "note" && data?.repositoryEnabled
-          ? t("This note will be saved in the repository. The link to this message stays local.")
-          : t("Includes a link back to this message.")
+        asTodo && data?.repositoryEnabled
+          ? t("The todo is shared in the repository. Conversation links stay local.")
+          : kind === "note" && data?.repositoryEnabled
+            ? t("This note will be saved in the repository. The link to this message stays local.")
+            : t("Includes a link back to this message.")
       }
       title={title}
       body={body}

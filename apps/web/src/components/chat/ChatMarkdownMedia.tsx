@@ -13,7 +13,7 @@ import {
   normalizeProjectPathForComparison,
   resolveWorkspaceFilePath,
 } from "@t3tools/shared/path";
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon, DownloadIcon } from "lucide-react";
 import {
   createContext,
   memo,
@@ -34,8 +34,11 @@ import { cn } from "../../lib/utils";
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
 import { readProject, readThreadShell } from "../../state/entities";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
-import { MediaActions, type MediaActionSource } from "../media/MediaActions";
+import { MediaActions, useMediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
+import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { markdownImageGallery, markdownImageItems } from "./markdownImageGallery";
 
@@ -202,6 +205,20 @@ export function ChatMarkdownImageFallback(props: {
   readonly actionsSource?: MediaActionSource | undefined;
   readonly detail?: string | undefined;
 }) {
+  const { t } = useTranslation();
+  const { save, canReadMedia } = useMediaActions(
+    props.actionsSource ?? {
+      kind: props.kind === "video" ? "video" : "image",
+      name: props.alt,
+      src: null,
+    },
+  );
+  const [saving, setSaving] = useState(false);
+  const canSave =
+    canReadMedia &&
+    props.actionsSource !== undefined &&
+    (props.actionsSource.src !== null || props.actionsSource.asset !== undefined);
+  const saveLabel = t("Save {name}", { name: props.alt || (props.kind ?? "image") });
   const content = (
     <span
       data-markdown-copy={props.copyMarkdown}
@@ -211,6 +228,33 @@ export function ChatMarkdownImageFallback(props: {
       )}
     >
       <ChatMarkdownMediaUnavailableLabel alt={props.alt} kind={props.kind} detail={props.detail} />
+      {canSave ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              aria-label={saveLabel}
+              disabled={saving}
+              onClick={() => {
+                setSaving(true);
+                void save()
+                  .catch((cause: unknown) =>
+                    toastManager.add({
+                      type: "error",
+                      title: t("Could not save media"),
+                      description: cause instanceof Error ? cause.message : t("Please try again."),
+                    }),
+                  )
+                  .finally(() => setSaving(false));
+              }}
+              size="icon-xs-touch"
+              variant="ghost-muted"
+            />
+          }
+          label={saveLabel}
+        >
+          <DownloadIcon aria-hidden className="size-3.5" />
+        </SharedTooltipTrigger>
+      ) : null}
     </span>
   );
   return props.actionsSource ? (

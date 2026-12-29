@@ -5,12 +5,11 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 
+const longLived = vi.hoisted((): { state: import("~/assets/assetUrls").AssetUrlState } => ({
+  state: { _tag: "Success", url: "about:blank", expiresAt: Number.MAX_SAFE_INTEGER },
+}));
 vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
-  useLongLivedAssetUrl: () => ({
-    _tag: "Success",
-    url: "about:blank",
-    expiresAt: Date.now() + 60 * 60_000,
-  }),
+  useLongLivedAssetUrl: () => longLived.state,
 }));
 vi.mock(import("~/assets/assetUrls"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -20,6 +19,36 @@ vi.mock(import("~/assets/assetUrls"), async (importOriginal) => ({
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 
 describe("HtmlRenderFrame", () => {
+  it("downloads the rendered HTML without navigating the chat", async () => {
+    await using screen = await render(
+      <HtmlRenderFrame
+        environmentId={EnvironmentId.make("environment")}
+        htmlRender={{ attachmentId: "attachment", title: "Report", height: 200 }}
+        threadRef={undefined}
+      />,
+    );
+    const href = location.href;
+    const fetchOriginal = window.fetch;
+    using _fetch = vi
+      .spyOn(window, "fetch")
+      .mockImplementation((url, init) =>
+        url === "about:blank"
+          ? Promise.resolve(
+              new Response("<p>Report</p>", { headers: { "Content-Type": "text/html" } }),
+            )
+          : fetchOriginal(url, init),
+      );
+    const names: string[] = [];
+    using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      names.push(this.download);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Download" }));
+    await expect.poll(() => names).toEqual(["Report.html"]);
+    expect(location.href).toBe(href);
+  });
+
   it("reloads the document on demand without changing its sandbox permissions", async () => {
     await using screen = await render(
       <HtmlRenderFrame
@@ -108,5 +137,42 @@ describe("HtmlRenderFrame", () => {
 
     await screen.unmount();
     expect(onFullscreenChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("shows retry and download actions when the page cannot be loaded", async () => {
+    const restore = longLived.state;
+    longLived.state = { _tag: "Failure" };
+    const names: string[] = [];
+    using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      names.push(this.download);
+    });
+    const html = new Blob(["<p>Report</p>"], { type: "text/html" });
+    using _fetch = vi
+      .spyOn(window, "fetch")
+      .mockImplementation((url) =>
+        url === "about:blank"
+          ? Promise.resolve(new Response(html))
+          : Promise.reject(new Error("offline")),
+      );
+    try {
+      await using screen = await render(
+        <HtmlRenderFrame
+          environmentId={EnvironmentId.make("environment")}
+          htmlRender={{ attachmentId: "attachment", title: "Report", height: 200 }}
+          threadRef={undefined}
+        />,
+      );
+
+      await expect.element(screen.getByRole("alert")).toBeInTheDocument();
+      await expect.element(screen.getByText("Unable to load Report")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Download" }));
+      await expect.poll(() => names).toEqual(["Report.html"]);
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await expect.element(screen.getByTitle("Report")).toBeInTheDocument();
+    } finally {
+      longLived.state = restore;
+    }
   });
 });

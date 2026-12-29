@@ -19,7 +19,7 @@ import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
-import { downloadMedia } from "../media/mediaContent";
+import { downloadBlob } from "../media/mediaContent";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
@@ -106,8 +106,11 @@ export function HtmlRenderFrame(props: {
     try {
       const url = await (download ? downloadUrl() : refresh());
       if (!url) throw new Error(t("Reconnect to the environment and try again."));
-      if (download) await downloadMedia(url, fileName);
-      else {
+      if (download) {
+        const response = await fetch(url, { redirect: "error" });
+        if (!response.ok) throw new Error(t("Page unavailable"));
+        downloadBlob(await response.blob(), fileName);
+      } else {
         setLoaded({ src: url, expiresAt: 0 });
         setGeneration((value) => value + 1);
       }
@@ -139,26 +142,28 @@ export function HtmlRenderFrame(props: {
         <span className="min-w-0 flex-1 truncate" dir="auto">
           {fileName}
         </span>
-        <Button
-          disabled={busy}
-          aria-label={t("Download")}
-          variant="ghost"
-          size="icon-xs"
-          className="max-sm:size-11"
-          onClick={() => void recover(true)}
-        >
-          <DownloadIcon />
-        </Button>
-        <Button
-          disabled={busy}
-          aria-label={failed ? t("Retry") : t("Reload")}
-          variant="ghost"
-          size="icon-xs"
-          className="max-sm:size-11"
-          onClick={() => void recover(false)}
-        >
-          <RefreshCwIcon />
-        </Button>
+        {failed ? null : (
+          <Button
+            disabled={busy}
+            aria-label={t("Download")}
+            variant="ghost"
+            size="icon-xs-touch"
+            onClick={() => void recover(true)}
+          >
+            <DownloadIcon />
+          </Button>
+        )}
+        {failed ? null : (
+          <Button
+            disabled={busy}
+            aria-label={t("Reload")}
+            variant="ghost"
+            size="icon-xs-touch"
+            onClick={() => void recover(false)}
+          >
+            <RefreshCwIcon />
+          </Button>
+        )}
       </div>
       <div className="relative" style={{ height: failed ? "auto" : height }}>
         {src !== null ? (
@@ -189,8 +194,7 @@ export function HtmlRenderFrame(props: {
                 render={
                   <Button
                     aria-label={t("Open full screen")}
-                    className="max-sm:size-11"
-                    size="icon-xs"
+                    size="icon-xs-touch"
                     variant="glass"
                     onClick={async () => {
                       const url =
@@ -230,9 +234,36 @@ export function HtmlRenderFrame(props: {
             ) : null}
           </>
         ) : failed ? (
-          <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
-            {t("Unable to load {title}", { title })}
-          </p>
+          <div
+            role="alert"
+            className="flex size-full flex-col items-center justify-center gap-2 rounded-lg border border-border/40 bg-muted/40 p-4 text-center"
+          >
+            <p className="text-xs text-muted-foreground">
+              {t("Unable to load {title}", { title })}
+            </p>
+            <div className="flex items-center gap-1">
+              <Button
+                disabled={busy}
+                aria-label={t("Retry")}
+                variant="outline"
+                size="sm-touch"
+                onClick={() => void recover(false)}
+              >
+                <RefreshCwIcon aria-hidden className="size-3.5" />
+                {t("Retry")}
+              </Button>
+              <Button
+                disabled={busy}
+                aria-label={t("Download")}
+                variant="outline"
+                size="sm-touch"
+                onClick={() => void recover(true)}
+              >
+                <DownloadIcon aria-hidden className="size-3.5" />
+                {t("Download")}
+              </Button>
+            </div>
+          </div>
         ) : (
           <p role="status" className="text-xs text-muted-foreground">
             {t("Loading...")}

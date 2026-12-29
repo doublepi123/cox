@@ -41,6 +41,28 @@ function setup(overrides: Partial<ComponentProps<typeof ComposerPrimaryActions>>
 }
 
 describe("composer follow-up actions", () => {
+  it.each([true, false])(
+    "blocks answering when the send path is unavailable (compact: %s)",
+    async (compact) => {
+      const props = {
+        compact,
+        canInterrupt: false,
+        pendingAction: {
+          questionIndex: 0,
+          isLastQuestion: true,
+          isComplete: true,
+          canAdvance: true,
+          isResponding: false,
+        },
+      };
+      await using screen = await render(
+        setup({ ...props, sendDisabledReason: "No provider available" }).ui,
+      );
+      await expect.element(screen.getByRole("button")).toBeDisabled();
+      await screen.rerender(setup(props).ui);
+      await expect.element(screen.getByRole("button")).toBeEnabled();
+    },
+  );
   it("previews Steer only for the macOS command modifier", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     const { ui } = setup({ followUpBehavior: "queue" });

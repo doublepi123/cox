@@ -87,6 +87,7 @@ import {
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { openKnowledge } from "./knowledge/knowledgeEvents";
+import { openAttention } from "./attention/attentionEvents";
 import { useKnowledgeReadPermission } from "./knowledge/useProjectKnowledge";
 import {
   useDeferredValue,
@@ -1623,8 +1624,25 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(...currentThreadActionItems);
 
+  actionItems.push({
+    kind: "action",
+    value: "action:attention",
+    searchTerms: ["inbox", "approvals", t("Awaiting approval"), t("Awaiting review")],
+    title: t("Action inbox"),
+    icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
+    run: async () => openAttention(),
+  });
+
   if (projectKnowledgeTarget !== null) {
     const target = projectKnowledgeTarget;
+    actionItems.push({
+      kind: "action",
+      value: "action:project-tasks",
+      searchTerms: [t("Todos"), t("Board")],
+      title: t("Project tasks"),
+      icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openKnowledge({ ...target, initialKind: "todo" }),
+    });
     actionItems.push({
       kind: "action",
       value: "action:project-knowledge",

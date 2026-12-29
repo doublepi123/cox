@@ -424,6 +424,7 @@ const PersistedTerminalContextDraft = Schema.Struct({
 });
 type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
 const KnowledgeExecution = Schema.Struct({
+  taskId: Schema.optionalKey(KnowledgeEntry.fields.id),
   environmentId: EnvironmentId,
   projectId: ProjectId,
   threadId: ThreadId,
@@ -3293,7 +3294,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const draft = current.draftsByThreadKey[threadKey];
           if (
             (draft?.prompt ?? "") === prompt &&
-            (!knowledgeExecution || draft?.knowledgeExecution === knowledgeExecution)
+            (knowledgeExecution === undefined || draft?.knowledgeExecution === knowledgeExecution)
           ) {
             return;
           }
@@ -3301,7 +3302,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...(draft ?? createEmptyThreadDraft()),
               prompt,
-              knowledgeExecution,
+              knowledgeExecution:
+                knowledgeExecution ??
+                (prompt.trim() && draft?.knowledgeExecution?.taskId
+                  ? { ...draft.knowledgeExecution, entries: [] }
+                  : undefined),
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {

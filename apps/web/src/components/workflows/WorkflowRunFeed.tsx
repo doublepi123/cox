@@ -393,8 +393,23 @@ export function WorkflowRunFeed({
       }),
   };
   const resumeRun = async () => {
-    if (busy) return;
+    if (busy || !canResume || run.retired || run.status !== "paused") return;
     setBusy(true);
+    if (
+      (run.progress?.failed ||
+        run.pauses > 0 ||
+        detailData?.steps.some((step) => step.status === "failed")) &&
+      !(await requestConfirmDialog(
+        gt(
+          "Resume {title}? Completed steps are kept. Failed steps may repeat changes and incur costs.",
+          { title: run.title },
+        ),
+      ))
+    ) {
+      setBusy(false);
+      return;
+    }
+    if (!mounted.current) return;
     const result = await resume(target);
     setBusy(false);
     reportFailure(gt("Could not resume the run"), result);
@@ -2298,7 +2313,7 @@ function DecisionLink({
   );
 }
 
-function WorkflowQuestionCard({
+export function WorkflowQuestionCard({
   environmentId,
   question,
   onOpenThread,

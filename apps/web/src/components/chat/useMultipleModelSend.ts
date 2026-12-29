@@ -100,6 +100,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readFileBlockReason,
     buildOutgoingMessageContext,
     isCurrentSend,
+    onStarted,
   }: {
     readonly threadId: ThreadId;
     readonly project: EnvironmentProject;
@@ -116,6 +117,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     ) => ReturnType<typeof buildMessageContext>;
     /** False once a newer send from this composer started. */
     readonly isCurrentSend: () => boolean;
+    readonly onStarted: (threadId: ThreadId, messageId: string) => void;
   }) => {
     const { attachments: attachmentsSnapshot, messageText } = sendSnapshot;
     const worktreeName = draftId
@@ -164,13 +166,14 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
             ]),
             model: target.selection.model,
             uncertainSubmissions: uncertainSubmissionsRef.current,
-            start: (targetThreadId) => {
-              return startThreadTurn({
+            start: async (targetThreadId) => {
+              const messageId = newMessageId();
+              const result = await startThreadTurn({
                 environmentId,
                 input: {
                   threadId: targetThreadId,
                   message: {
-                    messageId: newMessageId(),
+                    messageId,
                     role: "user",
                     attachments,
                     ...withMessageContext({
@@ -210,6 +213,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   createdAt: createdAt,
                 },
               });
+              if (result._tag === "Success") onStarted(targetThreadId, messageId);
+              return result;
             },
             openThread: (threadId) =>
               void navigate({

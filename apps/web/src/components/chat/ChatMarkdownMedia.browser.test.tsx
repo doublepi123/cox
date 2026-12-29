@@ -4,7 +4,13 @@ import { markdownTree } from "~/markdown/wordsHast";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-import { ChatMarkdownAssetImage, markdownImageCopy } from "./ChatMarkdownMedia";
+import {
+  ChatMarkdownAssetImage,
+  ChatMarkdownImageFallback,
+  markdownImageCopy,
+} from "./ChatMarkdownMedia";
+
+import { toastManager } from "../ui/toast";
 
 // Every evaluation of the URL query is one mint: the first read, then one per refresh.
 const assetQuery = vi.hoisted(() => ({ mints: 0 }));
@@ -50,6 +56,7 @@ vi.mock(import("~/state/session"), async (original) => {
   return {
     ...(await original()),
     usePreparedConnection: () => Option.some(prepared),
+    readPreparedConnection: () => prepared,
   };
 });
 vi.mock(import("~/state/filesystem"), async (original) => ({
@@ -98,5 +105,54 @@ describe("markdownImageCopy", () => {
     expect(
       images.map((image) => image.type === "element" && decodeURI(String(image.properties.src))),
     ).toEqual(["/work/my shot.png"]);
+  });
+});
+
+describe("ChatMarkdownImageFallback", () => {
+  it("offers a working save button for an unavailable image with an asset", async () => {
+    using toast = vi.spyOn(toastManager, "add");
+    const names: string[] = [];
+    using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      names.push(this.download);
+    });
+
+    await using screen = await render(
+      <ChatMarkdownImageFallback
+        alt="chart"
+        copyMarkdown="![chart](chart.png)"
+        detail="detail"
+        actionsSource={{
+          kind: "image",
+          name: "chart.png",
+          src: null,
+          asset: {
+            environmentId: EnvironmentId.make("environment-1"),
+            resource: {
+              _tag: "attachment",
+              attachmentId: "chart",
+              fileName: "chart.png",
+              mimeType: "image/png",
+              disposition: "attachment",
+            },
+          },
+        }}
+      />,
+    );
+
+    await expect.element(screen.getByRole("button", { name: "Save chart" })).toBeInTheDocument();
+    await screen.getByRole("button", { name: "Save chart" }).click();
+    await expect.poll(() => names).toEqual(["chart.png"]);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("keeps the fallback inert when the media has no source to save", async () => {
+    await using screen = await render(
+      <ChatMarkdownImageFallback alt="chart" copyMarkdown="![chart](chart.png)" />,
+    );
+
+    await expect.element(screen.getByText("Image unavailable · chart")).toBeInTheDocument();
+    expect(screen.container.querySelector("button[aria-label^='Save']")).toBeNull();
   });
 });

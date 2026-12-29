@@ -21,6 +21,8 @@ import {
   EllipsisIcon,
   FileTextIcon,
   GripVerticalIcon,
+  KanbanIcon,
+  ListIcon,
   LockKeyholeIcon,
   MessageSquareIcon,
   SendIcon,
@@ -31,13 +33,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
+import { useQuietThreadShells } from "~/state/entities";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
+import { TodoBoardView } from "./TodoBoardView";
+import { TodoTaskDetails } from "./TodoTaskDetails";
+import { closeTodoDetails, useTodoDetailsRequest } from "./taskViewEvents";
+import { executionKeys, useTaskActivity } from "./useTaskActivity";
 import { type KnowledgeActions, useKnowledgeActions } from "./useKnowledgeActions";
 
 const Draft = Schema.Struct({
@@ -50,6 +58,8 @@ const Draft = Schema.Struct({
   updatedAt: Schema.String,
 });
 const StoredDraft = Schema.NullOr(Draft);
+const View = Schema.Literals(["list", "board"]);
+const StoredView = Schema.NullOr(View);
 type TodoDraft = Omit<typeof Draft.Type, "version">;
 type RunAction = (action: () => Promise<unknown>) => Promise<boolean>;
 type TodoFilter = "all" | "ready" | "blocked" | "done";
@@ -156,13 +166,23 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
     Boolean(entry || draft.body || draft.planId || draft.priority !== "normal"),
   );
   const titleRef = useRef<HTMLInputElement>(null);
+  const currentThread = useQuietThreadShells().find(
+    (thread) =>
+      thread.environmentId === section.environmentId &&
+      thread.projectId === section.projectId &&
+      thread.id === section.threadId &&
+      !thread.archivedAt &&
+      !thread.deletedAt,
+  );
   const entryId = entry?.id;
   useEffect(() => {
     if (entryId) titleRef.current?.focus();
   }, [entryId]);
   const update = (change: Partial<TodoDraft>) => {
     const next = { ...draft, ...change, version: (stored?.version ?? 0) + 1 };
-    writeLocalStorageValue(key, next, null, StoredDraft, { keepRejected: true });
+    writeLocalStorageValue(key, next, null, StoredDraft, {
+      keepRejected: true,
+    });
   };
   const cancel = () => {
     setStored((latest) => (latest?.version === stored?.version ? null : latest));
@@ -248,6 +268,34 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
           {stale ? t("Overwrite") : entry ? t("Save") : t("Add")}
         </Button>
       </div>
+      {!entry &&
+        currentThread &&
+        !title &&
+        !expanded &&
+        !todos.some((todo) => todo.threadId === currentThread.id) && (
+          <Button
+            size="sm-touch"
+            variant="ghost-muted"
+            disabled={busy}
+            onClick={() =>
+              void run(() =>
+                section.mutate(
+                  {
+                    type: "create",
+                    fields: {
+                      kind: "todo",
+                      title: currentThread.title.trim().slice(0, 240) || t("Current thread"),
+                      threadId: currentThread.id,
+                    },
+                  },
+                  section.data.revision,
+                ),
+              )
+            }
+          >
+            {t("Save current thread as task")}
+          </Button>
+        )}
       {stale && (
         <p role="alert" className="text-xs text-warning-foreground">
           {t("This todo changed while you were editing. Cancel to see the latest version.")}
@@ -286,7 +334,10 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
                 value={draft.planId && plans.has(draft.planId) ? draft.planId : ""}
                 options={[
                   { value: "", label: t("No plan") },
-                  ...Array.from(plans.values(), (plan) => ({ value: plan.id, label: plan.title })),
+                  ...Array.from(plans.values(), (plan) => ({
+                    value: plan.id,
+                    label: plan.title,
+                  })),
                 ]}
                 disabled={busy}
                 onChange={(planId) => {
@@ -332,14 +383,18 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
 
 function TodoRow({
   todo,
+  inFlight,
   blockers,
   context,
   actions,
+  onDetails,
 }: {
   todo: KnowledgeEntry;
+  inFlight: boolean;
   blockers: string[];
   context: TodoContext;
   actions: KnowledgeActions;
+  onDetails: () => void;
 }) {
   const { t } = useTranslation();
   const { section, plans, busy, run, todos } = context;
@@ -409,7 +464,7 @@ function TodoRow({
             <Checkbox
               aria-label={todo.title}
               checked={todo.done}
-              disabled={!canWrite || busy || blocked}
+              disabled={!canWrite || busy || blocked || inFlight || Boolean(todo.task?.acceptance)}
               onCheckedChange={(done) => {
                 void run(() =>
                   mutate(
@@ -490,13 +545,18 @@ function TodoRow({
               )}
             </div>
           </div>
+          <Button size="sm-touch" variant="ghost" onClick={onDetails}>
+            {todo.task?.submittedAt ? t("Awaiting review") : t("Task details")}
+          </Button>
           {canWrite && (
             <>
               <Menu>
                 <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
                   <MenuTrigger
                     render={<Button size="icon-sm" variant="ghost-muted" />}
-                    aria-label={t("Draft from todo: {title}", { title: todo.title })}
+                    aria-label={t("Draft from todo: {title}", {
+                      title: todo.title,
+                    })}
                     disabled={busy || blocked || todo.done}
                   >
                     <SendIcon />
@@ -516,7 +576,9 @@ function TodoRow({
                 <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
                   <MenuTrigger
                     render={<Button size="icon-sm" variant="ghost-muted" />}
-                    aria-label={t("Todo actions: {title}", { title: todo.title })}
+                    aria-label={t("Todo actions: {title}", {
+                      title: todo.title,
+                    })}
                     disabled={busy}
                   >
                     <EllipsisIcon />
@@ -532,7 +594,9 @@ function TodoRow({
                     <MenuItem
                       variant="destructive"
                       onClick={() => {
-                        for (const item of todos) if (item.done) remove(item);
+                        for (const item of todos)
+                          if (item.done && !item.task && !item.threadId && !item.source)
+                            remove(item);
                       }}
                     >
                       {t("Clear completed")}
@@ -566,7 +630,9 @@ export function KnowledgeTodosView({
   const [error, setError] = useState<string | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
   );
   const { data, query, canWrite, saving, mutate } = section;
   const { todos, plans, byId, blockers, completed } = useMemo(() => {
@@ -620,27 +686,94 @@ export function KnowledgeTodosView({
   const context = { section, todos, plans, busy, run };
   const visibleIds = useMemo(() => visible.map((todo) => todo.id), [visible]);
   const title = (id: string | number) => byId.get(String(id))?.title ?? "";
+  const detailsRequest = useTodoDetailsRequest(({ request }) =>
+    request &&
+    request.environmentId === section.environmentId &&
+    request.projectId === section.projectId
+      ? request
+      : null,
+  );
+  const detailsTodo = detailsRequest ? byId.get(detailsRequest.entryId) : undefined;
+  const [storedView, setView] = useLocalStorage(
+    `cox.knowledge.todoView.${JSON.stringify([section.environmentId, section.projectId])}`,
+    null,
+    StoredView,
+  );
+  const view = storedView ?? "list";
+  const shells = useTaskActivity(section.environmentId, section.projectId, todos);
+  const [detailTarget, setDetailTarget] = useState<string | null>(null);
+  const detail = detailsTodo ?? byId.get(detailTarget ?? "");
+  useEffect(() => {
+    if (detailsRequest && !byId.has(detailsRequest.entryId)) closeTodoDetails(detailsRequest);
+  }, [detailsRequest, byId]);
+  if (detail) {
+    return (
+      <TodoTaskDetails
+        key={detail.id}
+        section={section}
+        todo={detail}
+        actions={actions}
+        onBack={() => {
+          if (detailsRequest) closeTodoDetails(detailsRequest);
+          setDetailTarget(null);
+        }}
+      />
+    );
+  }
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 px-3 py-2">
       <div className="max-h-[50%] shrink-0 space-y-2 overflow-y-auto">
         {canWrite && <TodoEditor context={context} />}
         <div className="flex items-center justify-between gap-2">
           <div className="w-36 max-w-full">
-            <Picker<TodoFilter>
-              label={t("Filter todos")}
-              value={filter}
-              options={[
-                { value: "all", label: t("All todos") },
-                { value: "ready", label: t("Ready") },
-                { value: "blocked", label: t("Blocked") },
-                { value: "done", label: t("Completed") },
-              ]}
-              onChange={setFilter}
-            />
+            {view === "list" ? (
+              <Picker<TodoFilter>
+                label={t("Filter todos")}
+                value={filter}
+                options={[
+                  { value: "all", label: t("All todos") },
+                  { value: "ready", label: t("Ready") },
+                  { value: "blocked", label: t("Blocked") },
+                  { value: "done", label: t("Completed") },
+                ]}
+                onChange={setFilter}
+              />
+            ) : (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {t("{done} of {total} completed", {
+                  done: completed,
+                  total: todos.length,
+                })}
+              </span>
+            )}
           </div>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {t("{done} of {total} completed", { done: completed, total: todos.length })}
-          </span>
+          <div className="flex items-center gap-2">
+            <ToggleGroup
+              size="sm"
+              aria-label={t("Todo view")}
+              value={[view]}
+              onValueChange={([value]) => {
+                if (value === "board" || value === "list") setView(value);
+              }}
+            >
+              <Toggle value="list">
+                <ListIcon aria-hidden className="size-3.5" />
+                <span className="sr-only">{t("List")}</span>
+              </Toggle>
+              <Toggle value="board">
+                <KanbanIcon aria-hidden className="size-3.5" />
+                <span className="sr-only">{t("Board")}</span>
+              </Toggle>
+            </ToggleGroup>
+            {view === "list" && (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {t("{done} of {total} completed", {
+                  done: completed,
+                  total: todos.length,
+                })}
+              </span>
+            )}
+          </div>
         </div>
       </div>
       {error && (
@@ -648,55 +781,74 @@ export function KnowledgeTodosView({
           {error}
         </p>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        {visible.length === 0 ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">
-            {term || filter !== "all" ? t("No matching todos") : t("No todos yet")}
-          </p>
-        ) : (
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
-            accessibility={{
-              screenReaderInstructions: {
-                draggable: t(
-                  "Press Space to pick up a todo, use the arrow keys to move it, then Space to drop or Escape to cancel.",
-                ),
-              },
-              announcements: {
-                onDragStart: ({ active }) => t("Picked up {title}", { title: title(active.id) }),
-                onDragOver: ({ over }) =>
-                  over ? t("Over {title}", { title: title(over.id) }) : undefined,
-                onDragEnd: ({ active }) => t("Dropped {title}", { title: title(active.id) }),
-                onDragCancel: () => t("Reorder canceled"),
-              },
-            }}
-            onDragEnd={({ active, over }) => {
-              if (!over || active.id === over.id) return;
-              const from = visibleIds.indexOf(String(active.id));
-              const to = visibleIds.indexOf(String(over.id));
-              if (from < 0 || to < 0) return;
-              const ids = reorderTodos(todos, visibleIds, from, to);
-              void run(() => mutate({ type: "reorder", ids }, data.revision));
-            }}
-          >
-            <SortableContext items={visibleIds} strategy={verticalListSortingStrategy}>
-              <ul className="divide-y divide-border/60" aria-label={t("Todos")}>
-                {visible.map((todo) => (
-                  <TodoRow
-                    key={todo.id}
-                    todo={todo}
-                    context={context}
-                    blockers={blockers.get(todo.id) ?? []}
-                    actions={actions}
-                  />
-                ))}
-              </ul>
-            </SortableContext>
-          </DndContext>
-        )}
-      </div>
+      {view === "board" ? (
+        <TodoBoardView
+          section={section}
+          actions={actions}
+          todos={term ? visible : todos}
+          blockers={blockers}
+          executionThreads={executionKeys}
+          threadStatus={(id) => shells.get(id) ?? null}
+          busy={busy}
+          run={run}
+          onOpenDetails={(todo) => setDetailTarget(todo.id)}
+        />
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {visible.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              {term || filter !== "all" ? t("No matching todos") : t("No todos yet")}
+            </p>
+          ) : (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+              accessibility={{
+                screenReaderInstructions: {
+                  draggable: t(
+                    "Press Space to pick up a todo, use the arrow keys to move it, then Space to drop or Escape to cancel.",
+                  ),
+                },
+                announcements: {
+                  onDragStart: ({ active }) => t("Picked up {title}", { title: title(active.id) }),
+                  onDragOver: ({ over }) =>
+                    over ? t("Over {title}", { title: title(over.id) }) : undefined,
+                  onDragEnd: ({ active }) => t("Dropped {title}", { title: title(active.id) }),
+                  onDragCancel: () => t("Reorder canceled"),
+                },
+              }}
+              onDragEnd={({ active, over }) => {
+                if (!over || active.id === over.id) return;
+                const from = visibleIds.indexOf(String(active.id));
+                const to = visibleIds.indexOf(String(over.id));
+                if (from < 0 || to < 0) return;
+                const ids = reorderTodos(todos, visibleIds, from, to);
+                void run(() => mutate({ type: "reorder", ids }, data.revision));
+              }}
+            >
+              <SortableContext items={visibleIds} strategy={verticalListSortingStrategy}>
+                <ul className="divide-y divide-border/60" aria-label={t("Todos")}>
+                  {visible.map((todo) => (
+                    <TodoRow
+                      inFlight={executionKeys(todo).some((key) => {
+                        const thread = shells.get(key);
+                        return thread && thread.runtime?.status !== "failed";
+                      })}
+                      onDetails={() => setDetailTarget(todo.id)}
+                      key={todo.id}
+                      todo={todo}
+                      context={context}
+                      blockers={blockers.get(todo.id) ?? []}
+                      actions={actions}
+                    />
+                  ))}
+                </ul>
+              </SortableContext>
+            </DndContext>
+          )}
+        </div>
+      )}
     </div>
   );
 }

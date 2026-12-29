@@ -1,7 +1,10 @@
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { create } from "zustand";
 
-type KnowledgeRequest = ScopedProjectRef & { readonly entryId?: string };
+type KnowledgeRequest = ScopedProjectRef & {
+  readonly entryId?: string;
+  readonly initialKind?: "todo";
+};
 
 export const useKnowledgeRequest = create<{ readonly request: KnowledgeRequest | null }>(() => ({
   request: null,

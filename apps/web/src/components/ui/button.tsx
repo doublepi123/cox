@@ -33,6 +33,8 @@ const buttonVariants = cva(
         "icon-xs":
           "size-7 sm:size-6 not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-4 sm:not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-3.5",
         "icon-fixed-xs": "size-6",
+        "icon-xs-touch":
+          "size-11 sm:size-6 [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
         "icon-fixed-sm": "size-7",
         "icon-fixed": "size-9",
         "responsive-action":

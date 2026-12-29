@@ -86,6 +86,7 @@ type KnowledgePanelProps = {
   threadId: ThreadId | null;
   onClose: () => void;
   initialEntryId?: string;
+  initialKind?: "todo" | undefined;
   fromWorkflow?: boolean | undefined;
 };
 
@@ -523,7 +524,7 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
   }
   const requested = selection ? selection.id : initialEntryId;
   const selected = requested ? entries.get(requested) : undefined;
-  const current = selected?.kind ?? selection?.kind ?? "note";
+  const current = selected?.kind ?? selection?.kind ?? props.initialKind ?? "note";
   const kind = current === "memory" && !visible?.memoryEnabled ? "note" : current;
   const pins: KnowledgeEntry[] = [];
   if (threadId && visible) {

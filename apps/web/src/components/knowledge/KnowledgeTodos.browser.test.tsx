@@ -88,6 +88,43 @@ function setupTodos(entries: KnowledgeEntry[], query = "", selectedId: string | 
   };
 }
 
+it("follows the live todo revision from the board into review and budget settings", async () => {
+  const todo = entry("evaluate", { task: { acceptance: "user" } });
+  using fixture = setupTodos([todo]);
+  const { section } = fixture;
+  await using screen = await render(<KnowledgeTodosView {...fixture} />);
+  await screen.getByRole("button", { name: "Board" }).click();
+  await screen.getByRole("button", { name: "evaluate", exact: true }).click();
+  await screen.getByRole("button", { name: "Submit for acceptance" }).click();
+  expect(section.mutate).toHaveBeenCalledWith(
+    { type: "task", id: todo.id, action: "submit" },
+    "initial",
+  );
+  const data = {
+    ...section.data,
+    revision: "updated",
+    entries: [{ ...todo, task: { ...todo.task, submittedAt: timestamp } }],
+  };
+  await screen.rerender(<KnowledgeTodosView {...fixture} section={{ ...section, data }} />);
+  await screen.getByRole("button", { name: "Return for changes" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Return without sending" }))
+    .toBeDisabled();
+  await screen.getByLabelText("Reason for returning").fill("Check small screens");
+  await screen.getByRole("button", { name: "Return without sending" }).click();
+  expect(section.mutate).toHaveBeenLastCalledWith(
+    { type: "task", id: todo.id, action: "reject", reason: "Check small screens" },
+    "updated",
+  );
+  await screen.getByRole("button", { name: "Usage", exact: true }).click();
+  await screen.getByLabelText("Token reminder").fill("150000");
+  await screen.getByRole("button", { name: "Save", exact: true }).click();
+  expect(section.mutate).toHaveBeenLastCalledWith(
+    { type: "task", id: todo.id, action: "budget", limit: 150000 },
+    "updated",
+  );
+});
+
 it("preserves a rejected draft across project switches and skips IME confirmation", async () => {
   using todos = setupTodos([]);
   const { section } = todos;

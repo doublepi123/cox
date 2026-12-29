@@ -1,0 +1,515 @@
+import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  AuthOrchestrationReadScope,
+  type KnowledgeChange,
+  type KnowledgeEntry,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { useState } from "react";
+import { useTranslation } from "~/i18n";
+import { useQuietThreadProjection, useQuietThreadShells } from "~/state/entities";
+import { serverEnvironment } from "~/state/server";
+import { useEnvironmentScope } from "~/state/session";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
+import { knowledgeTodoBlocked } from "./knowledgeActions.logic";
+import type { KnowledgeSectionProps } from "./KnowledgePanel";
+import { TaskUsage } from "./TaskUsage";
+import type { KnowledgeActions } from "./useKnowledgeActions";
+import { executionKeys, useTaskActivity } from "./useTaskActivity";
+
+type Props = {
+  section: KnowledgeSectionProps;
+  todo: KnowledgeEntry;
+  actions: KnowledgeActions;
+  onBack: () => void;
+};
+
+const field =
+  "min-h-9 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm max-sm:min-h-11";
+const row = "flex flex-wrap items-center gap-2";
+
+export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { environmentId, projectId, canWrite, data, mutate } = section;
+  const task = todo.task;
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const available = useQuietThreadShells().filter(
+    (thread) =>
+      canRead &&
+      thread.environmentId === environmentId &&
+      thread.projectId === projectId &&
+      !thread.deletedAt &&
+      !thread.archivedAt,
+  );
+  const workflowIds = useWorkflowEnvironmentIds();
+  const enabled = canRead && workflowIds.includes(environmentId);
+  const live = useAtomValue(
+    serverEnvironment.workflowsLiveAcross(JSON.stringify(enabled ? [environmentId] : [])),
+  );
+  const workflows = live.flatMap(
+    ({ result }) => AsyncResult.getOrElse(result, () => null)?.runs ?? [],
+  );
+  const [reason, setReason] = useState("");
+  const [returning, setReturning] = useState(false);
+  const [limit, setLimit] = useState(String(task?.budget?.softTokenLimit ?? ""));
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [correction, setCorrection] = useState<{ threadId: ThreadId; messageId: string } | null>(
+    null,
+  );
+  const [destination, setDestination] = useState("");
+  const [candidate, setCandidate] = useState("");
+  const [historical, setHistorical] = useState("");
+  const [tab, setTab] = useState(0);
+  const links = task?.references ?? [];
+  const executions = task?.executions ?? [];
+  const blocked = knowledgeTodoBlocked(todo, data.entries);
+  const busy = !canWrite || pending || section.saving;
+  const main = available.find((thread) => thread.id === todo.threadId);
+  const sourceThread = available.find((thread) => thread.id === historical);
+  const source = useQuietThreadProjection(
+    sourceThread ? scopeThreadRef(environmentId, sourceThread.id) : null,
+  );
+  const save = async (change: KnowledgeChange) => {
+    if (busy) return;
+    setPending(true);
+    setError("");
+    try {
+      await mutate(change, data.revision);
+      setReturning(false);
+      setReason("");
+      setCorrection(null);
+      setCandidate("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("Could not update todo."));
+    } finally {
+      setPending(false);
+    }
+  };
+  const setMain = (threadId: ThreadId | null) =>
+    save({
+      type: "update",
+      id: todo.id,
+      fields: { kind: "todo", title: todo.title, threadId },
+    });
+  const base = { type: "task", id: todo.id } as const;
+  const options = available.map((thread) => (
+    <option key={thread.id} value={thread.id}>
+      {thread.title}
+    </option>
+  ));
+  const choices = [
+    ...available.map(({ id, title }) => ({ kind: "thread" as const, id, threadId: id, title })),
+    ...workflows.map(({ runId, title, workflow }) => ({
+      kind: "workflowRun" as const,
+      id: runId,
+      title: title || workflow,
+    })),
+  ].filter((item) => !links.some((link) => link.kind === item.kind && link.id === item.id));
+  const selected = choices.find((item) => `${item.kind}:${item.id}` === candidate);
+  const needsReview = task?.acceptance === "user";
+  const activity = useTaskActivity(environmentId, projectId, data.entries);
+  const inFlight = executionKeys(todo).some((key) => {
+    const thread = activity.get(key);
+    return thread && thread.runtime?.status !== "failed";
+  });
+  const submitting = Boolean(task?.submittedAt);
+  const open = (threadId: ThreadId, messageId?: string) => actions.openThread(threadId, messageId);
+  return (
+    <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3 text-sm">
+      <div className={row}>
+        <Button variant="ghost" size="sm" onClick={onBack}>
+          {t("Back")}
+        </Button>
+        <h2 className="min-w-0 flex-1 font-medium wrap-anywhere">{todo.title}</h2>
+        {main && (
+          <Button size="sm" onClick={() => open(main.id)}>
+            {t("Continue")}
+          </Button>
+        )}
+      </div>
+      <div className="my-3 flex flex-wrap gap-1 border-b pb-2">
+        {[t("Task details"), t("Linked conversations"), t("Usage")].map((label, index) => (
+          <Button
+            key={label}
+            size="sm"
+            variant={tab === index ? "secondary" : "ghost"}
+            aria-pressed={tab === index}
+            onClick={() => setTab(index)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      {error && (
+        <p role="alert" className="py-2 text-destructive wrap-anywhere">
+          {error}
+        </p>
+      )}
+      {tab === 0 && (
+        <div className="grid gap-4">
+          {todo.body && <p className="whitespace-pre-wrap wrap-anywhere">{todo.body}</p>}
+          {todo.source && (
+            <Button
+              size="sm-touch"
+              variant="outline"
+              onClick={() => todo.source && open(todo.source.threadId, todo.source.messageId)}
+            >
+              {t("Source thread")}
+            </Button>
+          )}
+          {task?.rejectReason && (
+            <p className="wrap-anywhere">
+              {t("Returned for changes")}: {task.rejectReason}
+            </p>
+          )}
+          {blocked && (
+            <p className="text-muted-foreground">
+              {t("Only unfinished todos with completed dependencies can be started.")}
+            </p>
+          )}
+          {!todo.done && (
+            <label className={`${row} min-h-11`}>
+              <input
+                type="checkbox"
+                checked={needsReview}
+                disabled={busy || submitting}
+                onChange={(e) =>
+                  void save({ ...base, action: "acceptance", enabled: e.target.checked })
+                }
+              />
+              {t("Require my acceptance")}
+            </label>
+          )}
+          <div className={row}>
+            {todo.done ? (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => void save({ ...base, action: "reopen" })}
+              >
+                {t("Reopen")}
+              </Button>
+            ) : submitting ? (
+              <>
+                <Button
+                  disabled={busy || blocked || inFlight}
+                  onClick={() => void save({ ...base, action: "approve" })}
+                >
+                  {t("Accept result")}
+                </Button>
+                <Button disabled={busy} variant="outline" onClick={() => setReturning(true)}>
+                  {t("Return for changes")}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  disabled={busy || blocked}
+                  onClick={() => void actions.launch(todo, section.threadId ? "current" : "new")}
+                >
+                  {section.threadId ? t("Add to current draft") : t("Draft in a new thread")}
+                </Button>
+                {needsReview && (
+                  <Button
+                    variant="outline"
+                    disabled={busy || blocked || inFlight}
+                    onClick={() => void save({ ...base, action: "submit" })}
+                  >
+                    {t("Submit for acceptance")}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+          {returning && (
+            <>
+              <Textarea
+                aria-label={t("Reason for returning")}
+                placeholder={t("Reason for returning")}
+                value={reason}
+                maxLength={4000}
+                onChange={(e) => setReason(e.currentTarget.value)}
+              />
+              <div className={row}>
+                <Button variant="outline" onClick={() => setReturning(false)}>
+                  {t("Cancel")}
+                </Button>
+                <Button
+                  disabled={busy || !reason.trim()}
+                  onClick={() => void save({ ...base, action: "reject", reason: reason.trim() })}
+                >
+                  {t("Return without sending")}
+                </Button>
+              </div>
+            </>
+          )}
+          {inFlight && (
+            <p className="text-muted-foreground">{t("Wait for active work before accepting.")}</p>
+          )}
+          <h3 className="border-t pt-3 font-medium">{t("Execution evidence")}</h3>
+          {!executions.length && <p className="text-muted-foreground">{t("No recorded turns")}</p>}
+          {executions.map(({ threadId, messageId }) => (
+            <button
+              key={JSON.stringify([threadId, messageId])}
+              className="min-w-0 text-start wrap-anywhere hover:underline"
+              onClick={() => open(threadId, messageId)}
+            >
+              {available.find((a) => a.id === threadId)?.title ?? t("This thread is unavailable.")}{" "}
+              <span className="font-mono text-xs text-muted-foreground">
+                {messageId.slice(-10)}
+              </span>
+            </button>
+          ))}
+          {task?.history?.length ? (
+            <details>
+              <summary className="cursor-pointer text-muted-foreground">{t("History")}</summary>
+              <ol className="mt-2 divide-y">
+                {task.history.toReversed().map((item) => (
+                  <li key={JSON.stringify(item)} className="flex flex-wrap gap-2 py-2 text-xs">
+                    <time dateTime={item.at}>{new Date(item.at).toLocaleString()}</time>
+                    {
+                      {
+                        approve: t("Accept result"),
+                        reject: t("Returned for changes"),
+                        reopen: t("Reopen"),
+                        submit: t("Submit for acceptance"),
+                        assign: t("Assign turn"),
+                        unassign: t("Unassigned"),
+                      }[item.action]
+                    }
+                    {item.messageId?.slice(-10)}
+                    {item.otherId && data.entries.find((e) => e.id === item.otherId)?.title}
+                    {item.reason && <span className="wrap-anywhere">{item.reason}</span>}
+                  </li>
+                ))}
+              </ol>
+            </details>
+          ) : null}
+        </div>
+      )}
+      {tab === 1 && (
+        <div className="grid min-w-0 gap-3">
+          <label className="grid min-w-0 gap-1">
+            {t("Primary conversation")}
+            <select
+              className={field}
+              disabled={busy}
+              value={main?.id ?? ""}
+              onChange={(e) =>
+                void setMain(available.find((item) => item.id === e.target.value)?.id ?? null)
+              }
+            >
+              <option value="">
+                {todo.threadId && !main ? t("This thread is unavailable.") : t("Unassigned")}
+              </option>
+              {options}
+            </select>
+          </label>
+          <p className="text-xs text-muted-foreground">
+            {t("Links do not move usage or send messages.")}
+          </p>
+          {links.map((link) => (
+            <div className={row} key={`${link.kind}:${link.id}`}>
+              <button
+                className="min-w-0 flex-1 text-start wrap-anywhere hover:underline"
+                onClick={() => {
+                  if (link.kind === "workflowRun")
+                    void navigate({
+                      to: "/workflows",
+                      search: { env: environmentId, run: link.id },
+                    }).then(section.onClose);
+                  else if (link.threadId) open(link.threadId, link.messageId);
+                }}
+              >
+                {link.title || link.id}
+              </button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() =>
+                  void save({
+                    ...base,
+                    action: "references",
+                    links: links.filter((l) => l !== link),
+                  })
+                }
+              >
+                {t("Remove")}
+              </Button>
+            </div>
+          ))}
+          <div className={row}>
+            <select
+              aria-label={t("Link conversation or workflow")}
+              className={`${field} flex-1`}
+              value={candidate}
+              onChange={(e) => setCandidate(e.currentTarget.value)}
+            >
+              <option value="">{t("Link conversation or workflow")}</option>
+              {choices.map((c) => (
+                <option key={`${c.kind}:${c.id}`} value={`${c.kind}:${c.id}`}>
+                  {c.kind === "workflowRun" ? t("Workflow") + ": " : ""}
+                  {c.title}
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="outline"
+              disabled={busy || !selected}
+              onClick={() =>
+                selected &&
+                void save({ ...base, action: "references", links: [...links, selected] })
+              }
+            >
+              {t("Add")}
+            </Button>
+          </div>
+        </div>
+      )}
+      {tab === 2 && (
+        <div className="grid min-w-0 gap-4">
+          <TaskUsage
+            environmentId={environmentId}
+            projectId={projectId}
+            executions={executions}
+            budget={task?.budget?.softTokenLimit ?? null}
+            onCorrect={(threadId, messageId) => {
+              setCorrection({ threadId, messageId });
+              setDestination("");
+            }}
+            onOpen={open}
+          />
+          {correction && (
+            <div className="grid gap-2 rounded-lg border p-3">
+              <label className="grid gap-1">
+                {t("Move this turn to")} · {correction.messageId.slice(-10)}
+                <select
+                  className={field}
+                  value={destination}
+                  onChange={(e) => setDestination(e.target.value)}
+                >
+                  <option value="">{t("Unassigned")}</option>
+                  {data.entries
+                    .filter((e) => e.kind === "todo" && e.id !== todo.id)
+                    .map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.title}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <div className={row}>
+                <Button variant="outline" onClick={() => setCorrection(null)}>
+                  {t("Cancel")}
+                </Button>
+                <Button
+                  disabled={busy}
+                  onClick={() =>
+                    void save(
+                      destination
+                        ? {
+                            type: "task",
+                            id: destination,
+                            action: "assign",
+                            fromId: todo.id,
+                            ...correction,
+                          }
+                        : { ...base, action: "unassign", ...correction },
+                    )
+                  }
+                >
+                  {t("Confirm transfer")}
+                </Button>
+              </div>
+            </div>
+          )}
+          <div className={row}>
+            <label htmlFor="todo-limit">{t("Token reminder")}</label>
+            <div className="w-36">
+              <Input
+                id="todo-limit"
+                type="number"
+                min={1}
+                max={1000000000}
+                placeholder={t("Off")}
+                value={limit}
+                onChange={(e) => setLimit(e.target.value)}
+              />
+            </div>
+            <Button
+              variant="outline"
+              disabled={
+                busy ||
+                Boolean(
+                  limit &&
+                  (!Number.isSafeInteger(Number(limit)) ||
+                    Number(limit) < 1 ||
+                    Number(limit) > 1e9),
+                )
+              }
+              onClick={() =>
+                void save({ ...base, action: "budget", limit: limit ? Number(limit) : null })
+              }
+            >
+              {t("Save")}
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {t("Clear to disable. Reminders never stop a run.")}
+          </p>
+          <select
+            className={field}
+            value={historical}
+            aria-label={t("Assign past turns")}
+            onChange={(e) => setHistorical(e.target.value)}
+          >
+            <option value="">{t("Assign past turns")}</option>
+            {options}
+          </select>
+          {historical && !source && <p>{t("Open the conversation to load its history.")}</p>}
+          {sourceThread &&
+            source?.projection.runs.map((run) => {
+              const owner = data.entries.find((e) =>
+                e.task?.executions?.some(
+                  (x) => x.threadId === sourceThread.id && x.messageId === run.userMessageId,
+                ),
+              );
+              return (
+                <div className={row} key={run.id}>
+                  <span className="min-w-0 flex-1 truncate">
+                    #{run.ordinal} · {run.modelSelection.model} · {owner?.title ?? t("Unassigned")}
+                  </span>
+                  {!owner && (
+                    <Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() =>
+                        void save({
+                          ...base,
+                          action: "assign",
+                          threadId: sourceThread.id,
+                          messageId: run.userMessageId,
+                          fromId: null,
+                        })
+                      }
+                    >
+                      {t("Assign turn")}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+        </div>
+      )}
+    </div>
+  );
+}

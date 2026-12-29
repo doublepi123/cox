@@ -231,7 +231,7 @@ function UserFileCard({
           <SharedTooltipTrigger
             render={
               <Button
-                size="icon-xs"
+                size="icon-xs-touch"
                 variant="ghost-muted"
                 aria-label={t("Download {name}", { name: label })}
                 onClick={() => ctx.onFileDownload(file)}
@@ -1105,7 +1105,7 @@ function UserTimelineRow({
                           <SharedTooltipTrigger
                             render={
                               <Button
-                                size="icon-xs"
+                                size="icon-xs-touch"
                                 variant="ghost-muted"
                                 aria-label={t("Download {name}", { name: label })}
                                 onClick={() => ctx.onFileDownload(file)}

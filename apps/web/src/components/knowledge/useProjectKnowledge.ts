@@ -25,12 +25,20 @@ import {
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { toastManager } from "../ui/toast";
 import { knowledgeExecutionChange } from "./knowledgeActions.logic";
+import { invalidateReviews } from "./pendingReviews";
 
 const knowledge = createProjectKnowledgeAtoms(connectionAtomRuntime);
 export const maintenance = knowledge.maintenance;
 export const projectKnowledgeQuery = knowledge.query;
 
-export async function linkKnowledgeExecution(execution: KnowledgeExecution) {
+let linking = Promise.resolve();
+
+export function linkKnowledgeExecution(execution: KnowledgeExecution, messageId: string) {
+  linking = linking.then(() => recordExecution(execution, messageId));
+  return linking;
+}
+
+async function recordExecution(execution: KnowledgeExecution, messageId: string) {
   const { environmentId, projectId, threadId, entries } = execution;
   if (
     isGuestPage() ||
@@ -41,7 +49,17 @@ export async function linkKnowledgeExecution(execution: KnowledgeExecution) {
   }
   try {
     let snapshot = await knowledge.refresh(appAtomRegistry, environmentId, projectId);
+    if (execution.taskId) {
+      snapshot = await knowledge.mutate(
+        appAtomRegistry,
+        environmentId,
+        projectId,
+        { type: "task", id: execution.taskId, action: "assign", threadId, messageId, fromId: null },
+        snapshot.revision,
+      );
+    }
     for (const original of entries) {
+      if (original.kind === "todo" && original.threadId !== null) continue;
       const change = knowledgeExecutionChange(original, snapshot.entries, threadId);
       if (!change) continue;
       snapshot = await knowledge.mutate(
@@ -117,7 +135,11 @@ export function useProjectKnowledge(
   const mutate = useCallback(
     async (change: KnowledgeChange, expected = revision) => {
       if (expected === undefined) throw new Error(t("Project knowledge is not loaded."));
-      return knowledge.mutate(registry, environmentId, projectId, change, expected);
+      const snapshot = await knowledge.mutate(registry, environmentId, projectId, change, expected);
+      if (change.type === "task" || change.type === "delete" || change.type === "settings") {
+        invalidateReviews(environmentId);
+      }
+      return snapshot;
     },
     [environmentId, projectId, registry, revision, t],
   );

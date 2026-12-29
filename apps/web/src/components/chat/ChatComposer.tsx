@@ -155,6 +155,7 @@ import {
 } from "./composerContextUndo";
 import type { ThreadSyncPhase } from "../../threadSync";
 import { ComposerBanner } from "./ComposerBanner";
+import { ComposerTaskTarget } from "../knowledge/ComposerTaskTarget";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import {
@@ -2710,8 +2711,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !isComposerApprovalState &&
     !(showPlanFollowUpPrompt && activeProposedPlan) &&
     !activePendingProgress &&
-    !projectSelectionRequired &&
-    !showProviderUnavailable
+    environmentUnavailable === null &&
+    unavailableReason === null
       ? promptSuggestion
       : null;
 
@@ -4243,6 +4244,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   />
                 </div>
               ) : null}
+              {prompt.trim() &&
+              activeProjectId &&
+              activeThread &&
+              activeThread.environmentId === environmentId &&
+              activeThread.projectId === activeProjectId &&
+              !activePendingProgress &&
+              !isComposerApprovalState &&
+              !isEditingQueuedMessage ? (
+                <ComposerTaskTarget
+                  scope={{ environmentId, projectId: activeProjectId, threadId: activeThread.id }}
+                  execution={composerDraft.knowledgeExecution}
+                  target={composerDraftTarget}
+                />
+              ) : null}
               <div data-composer-entry="" className="relative">
                 {compactPhone && !showMobilePendingAnswerActions && composerAttachButton ? (
                   <div data-composer-attach="">{composerAttachButton}</div>
@@ -4261,7 +4276,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     // Switching threads lands focus here, so the label names the thread.
                     ariaLabel={
                       activeThread
-                        ? t("Message {title}", { title: activeThread.title })
+                        ? t("Message {title}", {
+                            title:
+                              routeKind === "draft" && activeThread.title === "New thread"
+                                ? t("New thread")
+                                : activeThread.title,
+                          })
                         : t("Message")
                     }
                     suggestionListId={composerSuggestionListId}
