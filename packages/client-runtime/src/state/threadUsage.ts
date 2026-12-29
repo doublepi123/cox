@@ -395,7 +395,7 @@ function summarizeProjection(
   projection: UsageProjection,
   settings: Prices | null | undefined,
   scope: "thread" | "run",
-  record?: (model:string, amount:ThreadUsageAmount)=>void,
+  record?: (model: string, amount: ThreadUsageAmount, attemptId?: string | null) => void,
 ) {
   const byAgent = new Map<string, ThreadUsageAmount>();
   const children: ThreadUsageAmount[] = [];
@@ -427,8 +427,8 @@ function summarizeProjection(
     children.push(row);
     if (record && workflow && workflow.totalTokens === undefined && usage === undefined) {
       for (const member of workflow.agents) {
-        const memberUsage=byAgent.get(`${agent.id}:agent:${member.index}`);
-        if (!member.cached && memberUsage) record(member.model ?? "",memberUsage);
+        const memberUsage = byAgent.get(`${agent.id}:agent:${member.index}`);
+        if (!member.cached && memberUsage) record(member.model ?? "", memberUsage);
       }
     } else record?.(agent.model ?? "", row);
   }
@@ -443,7 +443,9 @@ function summarizeProjection(
     const usage = turn.turnTokenUsage;
     if (usage?.localCommand || turn.promptDropped) continue;
     if (!usage || usage.usageStatus === "unavailable") {
-      turns.push({ ...empty, partial: true });
+      const unavailable = { ...empty, partial: true };
+      turns.push(unavailable);
+      record?.(turn.model ?? "", unavailable, turn.runAttemptId);
       continue;
     }
     const { inputTokens, cachedInputTokens, cacheCreationTokens = 0 } = usage;
@@ -460,9 +462,9 @@ function summarizeProjection(
         ? usage.models[0]!
         : null
       : (turn.model ?? (turn.runAttemptId ? attempts.get(turn.runAttemptId) : null) ?? null);
-    const row=turnAmount(usage,model,settings);
+    const row = turnAmount(usage, model, settings);
     turns.push(row);
-    record?.(model ?? usage.models?.join(" / ") ?? "",row);
+    record?.(model ?? usage.models?.join(" / ") ?? "", row, turn.runAttemptId);
   }
   if (
     scope === "thread" &&
@@ -510,7 +512,7 @@ export function summarizeRunUsage(
     children.set(agent.id, agent);
   }
   const providerTurns = [...turns.values()];
-  const charges: {model:string;amount:ThreadUsageAmount}[]=[];
+  const charges: { model: string; amount: ThreadUsageAmount; attemptId: string | null }[] = [];
   const summary = summarizeProjection(
     {
       runs,
@@ -520,7 +522,7 @@ export function summarizeRunUsage(
     },
     settings,
     "run",
-    (model,amount)=>charges.push({model,amount}),
+    (model, amount, attemptId) => charges.push({ model, amount, attemptId: attemptId ?? null }),
   );
   const incomplete =
     !runs.length ||
@@ -530,6 +532,6 @@ export function summarizeRunUsage(
   return {
     ...summary,
     charges,
-    total:incomplete ? { ...summary.total, partial: true } : summary.total,
+    total: incomplete ? { ...summary.total, partial: true } : summary.total,
   };
 }
