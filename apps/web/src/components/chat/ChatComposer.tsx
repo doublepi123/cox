@@ -1161,6 +1161,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : (attachmentBlockReason ??
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
+  const unavailableReason = projectSelectionRequired
+    ? t("Choose a project above to start a thread")
+    : providerCatalogPending
+      ? t("Checking provider status")
+      : noProviderAvailable
+        ? t("No provider available")
+        : null;
+  const providerHint = providerSetupInstanceId
+    ? t("Open provider settings")
+    : canAddProvider
+      ? t("Add provider")
+      : t("No provider available");
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const compactCommandAvailable = providerSupportsManualCompaction(selectedProviderEntry);
   const selectedProviderSkills = selectedProviderStatus
@@ -1502,11 +1514,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !showResumeAction);
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? t("Sending when ready")
-    : showResumeAction
-      ? t("Resume thread")
-      : props.resumeCompactionTokens !== null && !props.keepFullHistory
-        ? t("Open composer to compact and send")
-        : t("Send message");
+    : environmentUnavailable !== null
+      ? t("Environment disconnected")
+      : (unavailableReason ??
+        sendDisabledReason ??
+        (showResumeAction
+          ? t("Resume thread")
+          : props.resumeCompactionTokens !== null && !props.keepFullHistory
+            ? t("Open composer to compact and send")
+            : t("Send message")));
   const showCollapsedComposerStopAction =
     canInterrupt && !composerSendState.hasSendableContent && !isEditingQueuedMessage;
   const showMobilePendingAnswerActions =
@@ -3872,10 +3888,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       promptHasText={prompt.trim().length > 0}
       isSendBusy={isSendBusy}
       isSendHeld={composerSendHeld}
-      sendDisabledReason={sendDisabledReason}
-      isEnvironmentUnavailable={
-        environmentUnavailable !== null || noProviderAvailable || projectSelectionRequired
-      }
+      sendDisabledReason={unavailableReason ?? sendDisabledReason}
+      isEnvironmentUnavailable={environmentUnavailable !== null}
       isPreparingWorktree={isPreparingWorktree}
       hasSendableContent={
         composerSendState.hasSendableContent || preparingComposerImages.length > 0
@@ -4053,8 +4067,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <span className="block truncate">
                     {prompt.trim() ||
                       (showProviderUnavailable
-                        ? t("Enable a provider in Settings")
-                        : t("Ask anything..."))}
+                        ? providerHint
+                        : (unavailableReason ?? t("Ask anything...")))}
                   </span>
                 </button>
                 {collapsedComposerImagePreviews}
@@ -4299,14 +4313,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? t(
                                 "Add feedback to refine the plan, or leave this blank to implement it",
                               )
-                            : projectSelectionRequired
-                              ? t("Choose a project above to start a thread")
-                              : showProviderUnavailable
-                                ? t("Enable a provider in Settings to send a message")
-                                : (offeredPromptSuggestion ??
-                                  (compactPhone
-                                    ? t("Ask anything...")
-                                    : t(DEFAULT_COMPOSER_PLACEHOLDER)))
+                            : environmentUnavailable !== null
+                              ? t("Environment disconnected")
+                              : (unavailableReason ??
+                                offeredPromptSuggestion ??
+                                (compactPhone
+                                  ? t("Ask anything...")
+                                  : t(DEFAULT_COMPOSER_PLACEHOLDER)))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
@@ -4365,12 +4378,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     showPlanFollowUpPrompt={false}
                     promptHasText={false}
                     isSendBusy={isSendBusy}
-                    sendDisabledReason={sendDisabledReason}
-                    isEnvironmentUnavailable={
-                      environmentUnavailable !== null ||
-                      noProviderAvailable ||
-                      projectSelectionRequired
-                    }
+                    sendDisabledReason={unavailableReason ?? sendDisabledReason}
+                    isEnvironmentUnavailable={environmentUnavailable !== null}
                     isPreparingWorktree={false}
                     hasSendableContent={false}
                     preserveComposerFocusOnPointerDown

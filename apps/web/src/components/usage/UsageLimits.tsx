@@ -1,4 +1,5 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Link } from "@tanstack/react-router";
 import { translateCurrent, useTranslation } from "../../i18n";
 import {
   AuthProvidersManageScope,
@@ -423,7 +424,9 @@ export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
   now,
+  onShowTokens,
 }: {
+  readonly onShowTokens?: () => void;
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly now: number;
@@ -458,5 +461,45 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  const target = selected.size === 1 ? selected.keys().next().value : undefined;
+  return (
+    <UsageLimitsPooled
+      presentations={selected}
+      now={now}
+      emptyActions={<LimitActions environmentId={target} onShowTokens={onShowTokens} />}
+    />
+  );
+}
+
+function LimitActions({
+  environmentId,
+  onShowTokens,
+}: {
+  environmentId: EnvironmentId | undefined;
+  onShowTokens: (() => void) | undefined;
+}) {
+  const { t } = useTranslation();
+  const canManage = useEnvironmentScope(environmentId ?? null, AuthProvidersManageScope);
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+      {onShowTokens && (
+        <button
+          type="button"
+          className="min-h-11 underline-offset-4 hover:underline"
+          onClick={onShowTokens}
+        >
+          {t("View token usage")}
+        </button>
+      )}
+      {environmentId && canManage && window.coxDesktop?.windowKind !== "usage" ? (
+        <Link
+          className="inline-flex min-h-11 items-center underline-offset-4 hover:underline"
+          to="/settings/providers"
+          search={{ environmentId }}
+        >
+          {t("Configure usage sources")}
+        </Link>
+      ) : null}
+    </div>
+  );
 }

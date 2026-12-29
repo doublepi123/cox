@@ -10,6 +10,20 @@ const base = {
 };
 
 describe("resolveComposerControlsOwnership", () => {
+  it("keeps the default full-access indicator discoverable with one shortcut owner", () => {
+    const input = { ...base, indicateFullAccess: true };
+    expect(resolveComposerControlsOwnership(input)).toMatchObject({
+      accessDisplay: "icon",
+      showModeBlock: true,
+      pickerOwnsModeShortcut: false,
+    });
+    expect(
+      resolveComposerControlsOwnership({ ...input, measuredHiddenBlockCount: 1 }),
+    ).toMatchObject({
+      overflowShowsPermissions: true,
+      pickerOwnsModeShortcut: false,
+    });
+  });
   it("hides the chip at the default and lets the model picker answer composer.mode", () => {
     const result = resolveComposerControlsOwnership(base);
     expect(result).toMatchObject({

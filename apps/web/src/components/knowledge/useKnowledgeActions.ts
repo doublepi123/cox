@@ -12,6 +12,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import type { AsyncResult } from "effect/reactivity";
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { useWorktreeRepositoryChoices } from "~/hooks/useWorktreeRepositoryChoices";
@@ -164,6 +165,17 @@ export function useKnowledgeActions(props: KnowledgeSectionProps): KnowledgeActi
         const target = draftId ?? ref;
         const id = draft?.threadId ?? threadId;
         if (!target || !id) return;
+        const previous = store.getComposerDraft(target)?.prompt;
+        if (previous?.trim()) {
+          if (
+            !(await requestConfirmDialog(t("Append to your existing draft? Nothing will be sent.")))
+          )
+            return;
+          if (store.getComposerDraft(target)?.prompt !== previous) {
+            warn(t("The draft changed. Review it before appending."));
+            return;
+          }
+        }
         prepare(target, id);
       } else {
         const opened = await newThread(projectRef, {

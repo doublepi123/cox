@@ -152,6 +152,7 @@ export function ComposerControlsBar(props: {
     pickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
     matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
+    indicateFullAccess: compatibleRuntimeMode === "full-access" && !props.permissionsShownInStrip,
     planModeUiEnabled,
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
@@ -261,17 +262,23 @@ export function ComposerControlsBar(props: {
   return showProviderUnavailable ? (
     <ComposerControl
       type="button"
-      disabled={!providerSetupInstanceId}
+      disabled={isSendBusy || (!providerSetupInstanceId && !onAddProvider)}
       onClick={() => {
         if (providerSetupInstanceId) {
           onOpenProviderSetup(providerSetupInstanceId);
+        } else {
+          onAddProvider?.();
         }
       }}
       data-chat-provider-unavailable="true"
       className="shrink-0"
     >
       <CircleAlertIcon className="size-4" />
-      {providerSetupInstanceId ? t("Open provider settings") : t("No provider available")}
+      {providerSetupInstanceId
+        ? t("Open provider settings")
+        : onAddProvider
+          ? t("Add provider")
+          : t("No provider available")}
     </ComposerControl>
   ) : (
     <>

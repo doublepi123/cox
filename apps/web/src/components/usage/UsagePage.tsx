@@ -179,10 +179,17 @@ function UsageModelDialogHost({
   );
 }
 
-export function UsagePage() {
+export function UsagePage({
+  initialEnvironmentId,
+}: {
+  initialEnvironmentId?: EnvironmentId | undefined;
+}) {
   const { t } = useTranslation();
   const locale = useFormattingLocale() ?? new Intl.DateTimeFormat().resolvedOptions().locale;
-  const [preferences, setPreferences] = useState(readUsagePagePreferences);
+  const [preferences, setPreferences] = useState(() => {
+    const saved = readUsagePagePreferences();
+    return initialEnvironmentId ? { ...saved, metric: "tokens" as const } : saved;
+  });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
   const shortcutTitle = (
@@ -211,7 +218,9 @@ export function UsagePage() {
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+    useState<ReadonlySet<EnvironmentId> | null>(() =>
+      initialEnvironmentId ? new Set([initialEnvironmentId]) : null,
+    );
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
@@ -571,6 +580,7 @@ export function UsagePage() {
               </p>
             ) : showingLimits ? (
               <UsageLimitsSection
+                onShowTokens={() => selectMetric("tokens")}
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
                 now={limitsNow}

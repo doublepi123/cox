@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Link } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { summarizeThreadUsage } from "@t3tools/client-runtime/state/thread-usage";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -162,6 +163,13 @@ export function ThreadSessionOverview({
                 )}
               </span>
             ))}
+            <Link
+              to="/usage"
+              search={{ environmentId }}
+              className="inline-flex items-center text-foreground underline-offset-4 hover:underline max-sm:min-h-11"
+            >
+              {t("View environment usage")}
+            </Link>
           </div>
         </details>
       ) : null}

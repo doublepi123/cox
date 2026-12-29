@@ -496,17 +496,19 @@ function TodoRow({
                 <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
                   <MenuTrigger
                     render={<Button size="icon-sm" variant="ghost-muted" />}
-                    aria-label={t("Send todo: {title}", { title: todo.title })}
+                    aria-label={t("Draft from todo: {title}", { title: todo.title })}
                     disabled={busy || blocked || todo.done}
                   >
                     <SendIcon />
                   </MenuTrigger>
                 </div>
                 <MenuPopup align="end">
-                  <MenuItem onClick={() => send("current")}>{t("Send to current thread")}</MenuItem>
-                  <MenuItem onClick={() => send("new")}>{t("New thread")}</MenuItem>
+                  <MenuItem onClick={() => send("current")}>{t("Add to current draft")}</MenuItem>
+                  <MenuItem onClick={() => send("new")}>{t("Draft in a new thread")}</MenuItem>
                   {actions.canWorktree && (
-                    <MenuItem onClick={() => send("worktree")}>{t("New worktree thread")}</MenuItem>
+                    <MenuItem onClick={() => send("worktree")}>
+                      {t("Draft in a new worktree")}
+                    </MenuItem>
                   )}
                 </MenuPopup>
               </Menu>

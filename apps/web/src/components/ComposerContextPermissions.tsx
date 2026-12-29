@@ -26,7 +26,7 @@ export function ComposerContextPermissions(props: {
       render={
         <ComposerControl
           size="xs"
-          className="ms-auto min-w-0 shrink-0"
+          className="ms-auto min-w-0 shrink-0 max-sm:min-h-11"
           aria-label={t("Permissions: {mode}", { mode: label })}
           aria-haspopup="menu"
           data-composer-context-control

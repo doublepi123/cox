@@ -897,7 +897,9 @@ export function UsageLimitsPooled({
   presentations,
   now,
   cursorPrompt,
+  emptyActions,
 }: {
+  readonly emptyActions?: ReactNode;
   readonly presentations: LimitPresentations;
   readonly now: number;
   readonly cursorPrompt?: ReactNode;
@@ -922,9 +924,12 @@ export function UsageLimitsPooled({
       !cursorPrompt &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {t("No provider on the selected environments reports subscription limits.")}
-        </p>
+        <div>
+          <p className="text-sm text-muted-foreground">
+            {t("No provider on the selected environments reports subscription limits.")}
+          </p>
+          {emptyActions}
+        </div>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool, index) => (

@@ -1,4 +1,21 @@
 export const en = {
+  "View token usage": "View token usage",
+  "View environment usage": "View environment usage",
+  "Configure usage sources": "Configure usage sources",
+  "Providers run your conversations. Model services supply the models and channels they use.":
+    "Providers run your conversations. Model services supply the models and channels they use.",
+  "Search commands, projects, and threads...": "Search commands, projects, and threads...",
+  "Search...": "Search...",
+  "Enter project path (e.g. ~/projects/my-app)": "Enter project path (e.g. ~/projects/my-app)",
+  "Enter path (e.g. ~/projects/my-app)": "Enter path (e.g. ~/projects/my-app)",
+  "Draft from todo: {title}": "Draft from todo: {title}",
+  "Add to current draft": "Add to current draft",
+  "Draft in a new thread": "Draft in a new thread",
+  "Draft in a new worktree": "Draft in a new worktree",
+  "Append to your existing draft? Nothing will be sent.":
+    "Append to your existing draft? Nothing will be sent.",
+  "The draft changed. Review it before appending.":
+    "The draft changed. Review it before appending.",
   "Add static key": "Add static key",
   "Advanced scheduling": "Advanced scheduling",
   "Apply tier": "Apply tier",

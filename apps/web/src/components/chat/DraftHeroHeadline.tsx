@@ -344,8 +344,8 @@ export function DraftHeroHeadline({
             <InlineButton
               tone="muted"
               interactive
+              className="max-sm:min-h-11"
               onClick={() => {
-                console.info("DraftHero scratch click");
                 focusProjectTriggerOnScratch = true;
                 void startScratch().then((started) => {
                   if (!started) focusProjectTriggerOnScratch = false;

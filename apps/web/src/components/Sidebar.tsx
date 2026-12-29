@@ -1343,7 +1343,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   // Pinning from a row keeps rows in place while the menu is open.
   const projectScopeItems = useOrderWhileOpen(
-    lookupProjectScopeItems,
+    lookupProjectScopeItems.map((item) => {
+      if (item.value === "all") return { ...item, label: t("All projects") };
+      if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) return { ...item, label: t("Add project") };
+      return item;
+    }),
     (item) => item.value,
     projectScopeMenuState.open,
   );

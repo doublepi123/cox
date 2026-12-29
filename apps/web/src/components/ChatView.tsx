@@ -4374,7 +4374,7 @@ export default function ChatView(props: ChatViewProps) {
                 activeThreadEnvironmentId={activeThread.environmentId}
                 activeThreadId={activeThread.id}
                 isServerThread={isServerThread}
-                activeThreadTitle={activeThread.title}
+                activeThreadTitle={isLocalDraftThread ? t("New thread") : activeThread.title}
                 activeThreadLinkOrigin={
                   activeThreadShell?.linkOrigin == null
                     ? null

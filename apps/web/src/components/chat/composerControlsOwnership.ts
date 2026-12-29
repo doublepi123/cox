@@ -6,13 +6,16 @@
 export function resolveComposerControlsOwnership(input: {
   /** Permissions hide while the mode is the default, or while the new-thread strip names it. */
   readonly matchesDefault: boolean;
+  readonly indicateFullAccess?: boolean;
   readonly planModeUiEnabled: boolean;
   readonly collapsed: boolean;
   /** How many trailing blocks the width measurement moved into the overflow menu. */
   readonly measuredHiddenBlockCount: number;
 }) {
   const accessDisplay = input.matchesDefault
-    ? ("hidden" as const)
+    ? input.indicateFullAccess
+      ? ("icon" as const)
+      : ("hidden" as const)
     : input.collapsed
       ? ("icon" as const)
       : ("label" as const);

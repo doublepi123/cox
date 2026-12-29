@@ -218,7 +218,7 @@ it("resolves blockers outside search results and enables handoff only after comp
   const { section, actions } = todos;
   await using screen = await render(<KnowledgeTodosView {...todos} />);
   await expect.element(screen.getByText("Blocked by design")).toBeVisible();
-  const send = screen.getByRole("button", { name: "Send todo: write" });
+  const send = screen.getByRole("button", { name: "Draft from todo: write" });
   await expect.element(send).toBeDisabled();
   await screen.getByRole("button", { name: "release", exact: true }).click();
   expect(section.openEntry).toHaveBeenCalledWith(plan.id);
@@ -228,8 +228,10 @@ it("resolves blockers outside search results and enables handoff only after comp
   await screen.rerender(<KnowledgeTodosView {...todos} section={{ ...section, data }} />);
   await expect.element(screen.getByText("Ready", { exact: true })).toBeVisible();
   await send.click();
-  expect(page.getByRole("menuitem", { name: "New worktree thread" }).elements()).toHaveLength(0);
-  await page.getByRole("menuitem", { name: "New thread", exact: true }).click();
+  expect(page.getByRole("menuitem", { name: "Draft in a new worktree" }).elements()).toHaveLength(
+    0,
+  );
+  await page.getByRole("menuitem", { name: "Draft in a new thread", exact: true }).click();
   expect(actions.launch).toHaveBeenCalledWith(task, "new");
 });
 

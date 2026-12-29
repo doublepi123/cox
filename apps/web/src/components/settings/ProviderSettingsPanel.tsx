@@ -1128,11 +1128,20 @@ export function EnvironmentProviderSettings({
                 </div>
               </ScrollArea>
             ) : (
-              <p className="p-6 text-sm text-muted-foreground">
-                {openInstanceMissing
-                  ? t("This provider is no longer available on this device.")
-                  : t("No providers configured.")}
-              </p>
+              <div className="space-y-1 p-6 text-sm text-muted-foreground">
+                <p>
+                  {openInstanceMissing
+                    ? t("This provider is no longer available on this device.")
+                    : t("No providers configured.")}
+                </p>
+                {!openInstanceMissing && (
+                  <p>
+                    {t(
+                      "Providers run your conversations. Model services supply the models and channels they use.",
+                    )}
+                  </p>
+                )}
+              </div>
             )}
           </div>
         </SettingsGroup>
