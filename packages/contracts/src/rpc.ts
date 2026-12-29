@@ -466,6 +466,7 @@ export const WS_METHODS = {
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
   projectsKnowledgeRead: "projects.knowledgeRead",
+  projectsPendingReviews: "projects.pendingReviews",
   projectsKnowledgeWrite: "projects.knowledgeWrite",
   projectsMemoryMaintenance: "projects.memoryMaintenance",
   projectsMutate: "projects.mutate",
@@ -1437,6 +1438,25 @@ const WsProjectsMemoryMaintenanceRpc = Rpc.make(WS_METHODS.projectsMemoryMainten
 const WsProjectsKnowledgeReadRpc = Rpc.make(WS_METHODS.projectsKnowledgeRead, {
   payload: KnowledgeReadInput,
   success: KnowledgeSnapshot,
+  error: KnowledgeRpcError,
+});
+
+const WsProjectsPendingReviewsRpc = Rpc.make(WS_METHODS.projectsPendingReviews, {
+  payload: Schema.Struct({ projectIds: Schema.Array(ProjectId).check(Schema.isMaxLength(64)) }),
+  success: Schema.Array(
+    Schema.Struct({
+      projectId: ProjectId,
+      reviews: Schema.NullOr(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            title: Schema.String,
+            submittedAt: Schema.String,
+          }),
+        ),
+      ),
+    }),
+  ),
   error: KnowledgeRpcError,
 });
 
@@ -2482,6 +2502,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsKnowledgeReadRpc,
+  WsProjectsPendingReviewsRpc,
   WsProjectsKnowledgeWriteRpc,
   WsProjectsMemoryMaintenanceRpc,
   WsProjectsMutateRpc,

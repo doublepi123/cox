@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import {
   readKnowledge,
+  readPendingReviews,
   readKnowledgeForTurn,
   writeKnowledge,
   type KnowledgeScope,
@@ -45,6 +46,28 @@ function find(snapshot: KnowledgeSnapshot, title: string) {
 }
 
 describe("Project knowledge", () => {
+  it("lists only unresolved reviews without exposing task bodies or unrelated entries", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    await save(scope, { type: "settings", repositoryEnabled: true });
+    const todo = find(
+      await save(scope, {
+        type: "create",
+        fields: { kind: "todo", title: "Check", body: "private" },
+      }),
+      "Check",
+    );
+    const key = { id: todo.id, type: "task" } as const;
+    await save(scope, { ...key, action: "acceptance", enabled: true });
+    expect(await readPendingReviews(scope)).toEqual([]);
+    await save(scope, { ...key, action: "submit" });
+    expect(await readPendingReviews(scope)).toEqual([
+      { id: todo.id, title: "Check", submittedAt: expect.any(String) },
+    ]);
+    await save(scope, { ...key, action: "approve" });
+    expect(await readPendingReviews(scope)).toEqual([]);
+  });
   it("keeps execution attribution local across repository sync and guards stale transfers", async ({
     onTestFinished,
   }) => {

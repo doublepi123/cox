@@ -795,6 +795,18 @@ export function readKnowledge(scope: KnowledgeScope): Promise<KnowledgeSnapshot>
   return serialize(async () => (await load(scope)).snapshot);
 }
 
+export async function readPendingReviews(scope: KnowledgeScope) {
+  const local = await loadLocal(locations(scope).local);
+  const selected = local.snapshot.repositoryEnabled ? local.links : local.snapshot.entries;
+  if (!selected.some((entry) => entry.task?.submittedAt)) return [];
+  const snapshot = await readKnowledge(scope);
+  return snapshot.entries.flatMap((entry) =>
+    entry.kind === "todo" && !entry.done && entry.task?.submittedAt
+      ? [{ id: entry.id, title: entry.title, submittedAt: entry.task.submittedAt }]
+      : [],
+  );
+}
+
 function revisionOf(scope: KnowledgeScope, local: Local) {
   return digest({
     scope: [scope.projectId, scope.workspaceRoot],

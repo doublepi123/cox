@@ -286,7 +286,7 @@ import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import { resolveKnowledgeScope, validateKnowledgeChange } from "./project/KnowledgeAccess.ts";
-import { readKnowledge, writeKnowledge } from "./project/ProjectKnowledge.ts";
+import { readKnowledge, readPendingReviews, writeKnowledge } from "./project/ProjectKnowledge.ts";
 import { maintainProject, memoryRuntimeFor } from "./project/MemoryMaintenance.ts";
 import { ModelServiceGateway } from "./modelServices/ModelServiceGateway.ts";
 import * as ModelServicePlugins from "./modelServices/plugins.ts";
@@ -3890,6 +3890,22 @@ export const layerWsRpc = (
               yield* maintenanceTime,
             );
           }).pipe(Effect.provide(knowledgeContext)),
+        [WS_METHODS.projectsPendingReviews]: ({ projectIds }) =>
+          Effect.forEach(
+            [...new Set(projectIds)],
+            (projectId) =>
+              resolveKnowledgeScope(projectId).pipe(
+                Effect.flatMap((scope) =>
+                  Effect.tryPromise({
+                    try: () => readPendingReviews(scope),
+                    catch: knowledgeStoreError,
+                  }),
+                ),
+                Effect.map((reviews) => ({ projectId, reviews })),
+                Effect.orElseSucceed(() => ({ projectId, reviews: null })),
+              ),
+            { concurrency: 4 },
+          ).pipe(Effect.provide(knowledgeContext)),
         [WS_METHODS.projectsKnowledgeRead]: ({ projectId }) =>
           Effect.gen(function* () {
             const scope = yield* resolveKnowledgeScope(projectId);
