@@ -7002,6 +7002,7 @@ export const en = {
   "Match whole word": "Match whole word",
   "Use regular expression": "Use regular expression",
   "Searching…": "Searching…",
+  "Search failed": "Search failed",
   "Invalid regular expression": "Invalid regular expression",
   "Loading diff…": "Loading diff…",
   "Delete comment": "Delete comment",

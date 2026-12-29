@@ -27,7 +27,13 @@ export const THREAD_FIND_BAR_RESERVED_HEIGHT = 36 + THREAD_DETAILS_CARD_GAP;
 export function ThreadFindBar(props: ThreadFindBarProps) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement | null>(null);
-  useImperativeHandle(props.open ? props.stepRef : null, () => props.onStep, [props.onStep]);
+  const navigationDisabled =
+    props.matchCount === 0 || props.status !== null || props.counting === true;
+  useImperativeHandle(
+    props.open && !navigationDisabled ? props.stepRef : null,
+    () => props.onStep,
+    [props.onStep],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses and selects the input DOM node when the bar opens or a find shortcut fires
   useEffect(() => {
@@ -48,16 +54,18 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   if (hasQuery) {
     label = props.counting ? "1/…" : formatThreadFindCount(props.activeIndex, props.matchCount);
   }
-  if (props.status === "loading") label = "Searching…";
-  if (props.status === "error") label = "Search failed";
-  const navigationDisabled =
-    props.matchCount === 0 || props.status === "loading" || props.counting === true;
+  if (props.status === "loading") label = t("Searching…");
+  if (props.status === "error") label = t("Search failed");
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key !== "Enter") return;
     event.preventDefault();
     event.stopPropagation();
-    props.onStep(event.shiftKey ? -1 : 1);
+    if (props.status === "error") {
+      if (!event.repeat) props.onRetry();
+    } else if (!navigationDisabled) {
+      props.onStep(event.shiftKey ? -1 : 1);
+    }
   };
 
   return (
@@ -92,7 +100,9 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
               aria-live="polite"
               className={cn(
                 "min-w-10 text-center text-xs tabular-nums",
-                noResults ? "text-destructive" : "text-muted-foreground",
+                noResults || props.status === "error"
+                  ? "text-destructive"
+                  : "text-muted-foreground",
               )}
             >
               {label}

@@ -697,6 +697,33 @@ function ChatWithFindBar(props: { branchOpens: string[]; steps: number[]; closed
   );
 }
 
+it("retries a failed thread search on Enter without stepping through stale matches", async () => {
+  const retry = vi.fn();
+  const step = vi.fn();
+  const stepRef = { current: null };
+  await using screen = await render(
+    <ThreadFindBar
+      open
+      stepRef={stepRef}
+      query="clamp"
+      matchCount={4}
+      status="error"
+      onRetry={retry}
+      activeIndex={0}
+      focusRequestId={0}
+      onQueryChange={() => {}}
+      onStep={step}
+      onClose={() => {}}
+    />,
+    options,
+  );
+  await expect.element(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
+  await userEvent.keyboard("{Enter}");
+  expect(retry).toHaveBeenCalledOnce();
+  expect(step).not.toHaveBeenCalled();
+  expect(stepRef.current).toBeNull();
+});
+
 function ChatWithTimelineSelection() {
   useChatShortcuts({
     enabled: true,

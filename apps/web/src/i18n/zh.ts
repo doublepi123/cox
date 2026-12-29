@@ -6624,6 +6624,7 @@ export const zh = {
   "Match whole word": "全字匹配",
   "Use regular expression": "使用正则表达式",
   "Searching…": "正在搜索…",
+  "Search failed": "搜索失败",
   "Invalid regular expression": "无效的正则表达式",
   "Loading diff…": "正在加载差异…",
   "Delete comment": "删除评论",
