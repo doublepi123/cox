@@ -1,12 +1,15 @@
+import * as NodeURL from "node:url";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ChatAttachmentId, ChatImageAttachment, ProviderInstanceId } from "@t3tools/contracts";
+import * as FileSystem from "effect/FileSystem";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { TestClock } from "effect/testing";
 
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as OpenCode2AdapterV2Testkit from "../orchestration-v2/Adapters/OpenCode2AdapterV2.testkit.ts";
 import * as OpenCode2Server from "@t3tools/provider-opencode/server/v2/OpenCode2Server";
@@ -124,6 +127,103 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
       );
       assert.notInclude(failure.detail, refusal.message);
       assert.deepEqual(failure.cause, refusal);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("generates text without an image OpenCode cannot decode", () =>
+    Effect.gen(function* () {
+      const host = yield* ProviderHost.ProviderHost;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const image = (id: string, name: string) =>
+        ChatImageAttachment.make({
+          type: "image",
+          id: ChatAttachmentId.make(
+            `thread-opencode2-generation-${id}-1234-1234-1234-123456789abc`,
+          ),
+          name,
+          mimeType: "image/png",
+          sizeBytes: 4,
+        });
+      const good = image("12345678", "good.png");
+      const damaged = image("abcdefab", "damaged.png");
+      for (const attachment of [good, damaged]) {
+        const path = host.resolveAttachmentPath(attachment);
+        assert.isNotNull(path);
+        yield* fileSystem.writeFileString(path!, "data");
+      }
+      const [subscribe, connected, create, created] = OPENCODE2_TITLE_GENERATION;
+      const sessionId = "ses_f0ec85cf6ffebfalpvV2E9nocu";
+      const prompts: Array<unknown> = [];
+      const server = yield* OpenCode2AdapterV2Testkit.replayServer(
+        {
+          provider: "opencode",
+          protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
+          version: "2.0.18",
+          scenario: "opencode2_title_generation_damaged_image",
+          entries: [
+            subscribe!,
+            connected!,
+            create!,
+            created!,
+            OPENCODE2_TITLE_GENERATION[5]!,
+            {
+              type: "expect_outbound",
+              frame: {
+                type: "session.prompt",
+                input: { sessionID: sessionId, text: "<any>" },
+              },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                type: "sdk.response",
+                operation: "session.prompt",
+                data: {
+                  status: 400,
+                  body: {
+                    _tag: "InvalidRequestError",
+                    message: "Image could not be decoded: damaged.png",
+                    field: "files",
+                  },
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: {
+                type: "session.prompt",
+                input: { sessionID: sessionId, text: "<any>" },
+              },
+            },
+            OPENCODE2_TITLE_GENERATION[7]!,
+            ...OPENCODE2_TITLE_GENERATION.slice(8),
+            { type: "runtime_exit", status: "success" },
+          ],
+        },
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
+        Effect.provideService(OpenCode2Server.OpenCode2Server, server),
+      );
+      const title = yield* textGeneration.generateThreadTitle({
+        cwd: process.cwd(),
+        message: "fix the login redirect loop after oauth",
+        attachments: [good, damaged],
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("opencode"),
+          model: "opencode/big-pickle",
+        },
+      });
+      assert.equal(title.title, "Fix OAuth Login Redirect Loop");
+      assert.equal(prompts.length, 2);
+      assert.deepInclude(prompts[1], {
+        files: [
+          {
+            uri: NodeURL.pathToFileURL(host.resolveAttachmentPath(good)!).href,
+            name: "good.png",
+          },
+        ],
+      });
     }).pipe(Effect.scoped),
   );
 

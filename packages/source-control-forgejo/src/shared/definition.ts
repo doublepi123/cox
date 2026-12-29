@@ -25,9 +25,14 @@ const CHANGE_REQUEST_PATH = /^\/([^/]+(?:\/[^/]+)+)\/pulls\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH =
   /^\/([^/]+(?:\/[^/]+)*\/(?!-\/)[^/]+)\/(?:commit|pulls\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
 const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u;
-// Codeberg has no mount path, so a repository is exactly two segments here.
-const CODEBERG_PAGE_PATH =
-  /^\/(?!(?:org|user|-)\/)([^/]+\/[^/]+)\/(?:src|raw|blame|commits?|issues|pulls|compare|releases|tags|branches|labels|milestones|activity|actions|wiki)(?:\/|$)/u;
+// These public servers have no mount path, so a repository is exactly two segments here.
+const ROOT_MOUNTED_HOSTS = new Set(["codeberg.org", "gitea.com"]);
+// An owner's own boards are at `/owner/-/projects`, which names no repository.
+const ROOT_MOUNTED_PAGE_PATH =
+  /^\/(?!(?:org|user|-)\/)([^/]+\/(?!-\/)[^/]+)\/(?:src|raw|blame|commits?|issues|pulls|compare|releases|tags|branches|labels|milestones|activity|actions|projects|packages|settings|wiki)(?:\/|$)/u;
+// The repository's own page, which a README heading's link opens with a fragment.
+const REPOSITORY_HOME_PATH =
+  /^\/(?!(?:explore|notifications|org|repo|user|-)\/)([^/]+\/[^/]+)\/?$/u;
 
 const KIND = SourceControlProviderKind.make("forgejo");
 
@@ -95,8 +100,12 @@ export const definition = defineSourceControl({
   parseCommitUrl: (url) => parseCommitPath(url, COMMIT_PATH),
   repositoryUrlFromPage: (url, known) => {
     if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
-    const route = url.hostname === "codeberg.org" ? CODEBERG_PAGE_PATH : REPOSITORY_PAGE_PATH;
-    const repositoryUrl = repositoryUrlFromPagePath(url, route);
+    const route = ROOT_MOUNTED_HOSTS.has(url.hostname)
+      ? ROOT_MOUNTED_PAGE_PATH
+      : REPOSITORY_PAGE_PATH;
+    const repositoryUrl =
+      repositoryUrlFromPagePath(url, route) ??
+      (known ? repositoryUrlFromPagePath(url, REPOSITORY_HOME_PATH) : null);
     return repositoryUrl === null || known ? repositoryUrl : url.href;
   },
   changeRequestActions: new Set([

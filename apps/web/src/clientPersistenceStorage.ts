@@ -3,6 +3,7 @@ import {
   type ClientSettings,
   type ClientSettingsPatch,
 } from "@t3tools/contracts";
+import { SavedClientSettings } from "@t3tools/shared/clientSettingsFile";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 
@@ -19,7 +20,7 @@ export function readBrowserClientSettings(): ClientSettings | null {
     return null;
   }
 
-  observed = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
+  observed = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, SavedClientSettings);
   return observed;
 }
 
@@ -37,7 +38,7 @@ export async function writeBrowserClientSettings(settings: ClientSettings): Prom
     ),
   ) as ClientSettingsPatch;
   const write = () => {
-    const latest = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
+    const latest = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, SavedClientSettings);
     setLocalStorageItem(
       CLIENT_SETTINGS_STORAGE_KEY,
       { ...(latest ?? settings), ...patch },

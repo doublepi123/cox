@@ -1,4 +1,5 @@
 import { resolvePullRequestAuthorFilter, SourceControlProviderKind } from "@t3tools/contracts";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
@@ -653,10 +654,25 @@ export const make = Effect.gen(function* () {
           commentCount: timeline.length,
           commentsTruncated:
             comments.truncated || reviews.truncated || allInline.length > inline.length,
-          reviewThreads: inline.map((comment) => ({
-            ...forgejoReviewThread(comment),
-            comments: [byId.get(String(comment.id)) ?? forgejoComment(comment)],
-          })),
+          // Forgejo groups a review's comments by side and last line, and resolves only the first.
+          reviewThreads: reviewComments.flatMap((review) =>
+            Object.values(
+              Arr.groupBy(
+                review.filter((comment) => byId.has(String(comment.id))),
+                (comment) =>
+                  JSON.stringify([
+                    comment.path,
+                    comment.position === 0,
+                    comment.position + comment.original_position + (comment.extra_lines_count ?? 0),
+                  ]),
+              ),
+            ).map((conversation) => ({
+              ...forgejoReviewThread(conversation[0]),
+              comments: conversation.map(
+                (comment) => byId.get(String(comment.id)) ?? forgejoComment(comment),
+              ),
+            })),
+          ),
           commits: commits.items.map(forgejoCommit),
           reactions: forgejoReactions(reactions.items, viewer),
         };

@@ -145,6 +145,7 @@ import {
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
+import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { useComposerMenuItems } from "./useComposerMenuItems";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
@@ -211,6 +212,7 @@ import {
   inlineContextReferenceReplacement,
   leadingBoundary,
 } from "~/lib/composerContextReferences";
+import { endsWithDividerOrClosedCodeBlock } from "~/composer-rich-text-doc";
 import {
   attachmentContextRecord,
   copyableAttachmentContextRecord,
@@ -1391,6 +1393,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     questionAttachmentTarget,
+    modelMentions: {
+      instanceEntries: providerInstanceEntries,
+      modelOptionsByInstance,
+    },
   });
   useLayoutEffect(() => {
     if (settledComposerTrigger !== composerTrigger) {
@@ -2328,6 +2334,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
+    if (item.type === "model") {
+      if (trigger.kind !== "path") return;
+      const replacement = `${formatComposerModelMention(item.instanceId, item.model)} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) {
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
+
     if (item.type === "pull-request") {
       if (
         trigger.kind !== "pull-request" ||
@@ -2922,7 +2945,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     const prompt = promptRef.current;
     const cursor = position === "cursor" ? readComposerSnapshot().expandedCursor : prompt.length;
-    const boundary = options?.ensureLeadingBoundary ? leadingBoundary(prompt, cursor) : "";
+    const continuesOnNewLine =
+      cursor === prompt.length &&
+      settings.composerRichTextEnabled &&
+      !isLiteralPendingAnswer &&
+      !/^\r?\n/.test(text) &&
+      endsWithDividerOrClosedCodeBlock(prompt);
+    const boundary = options?.ensureLeadingBoundary
+      ? leadingBoundary(prompt, cursor)
+      : continuesOnNewLine
+        ? "\n"
+        : "";
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
     return applyPromptReplacement(
       cursor,

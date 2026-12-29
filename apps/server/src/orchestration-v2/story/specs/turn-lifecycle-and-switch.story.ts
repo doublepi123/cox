@@ -65,4 +65,42 @@ describe("Spec: Turn Lifecycle, Runtime Requests & Provider Switch", () => {
       Story.runs(t1, ["completed", "completed"]),
     );
   });
+
+  it.effect(
+    "[#66816] archiving a thread with a running turn stops it as Stop does and leaves no active turn on unarchive",
+    () => {
+      const t1 = Thread.ref("archive-running-turn");
+      return story(
+        Story.runningTurn(t1, "keep working"),
+        Story.when(Thread.archive(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t1)),
+        Story.call(Provider.unloadThread, { threadId: t1 }),
+        Story.succeed(Provider.unloadThread),
+        Story.runs(t1, ["interrupted"]),
+        Story.when(Thread.unarchive(t1)),
+        Story.shell(t1, (shell) => assert.isNull(shell.activeRunId)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66816] archiving a thread while its turn is starting never starts the provider turn",
+    () => {
+      const parent = Thread.ref("archive-starting-parent");
+      const fork = Thread.ref("archive-starting-fork");
+      return story(
+        Story.runningTurn(parent, "seed thread"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, fork)),
+        Story.when(Thread.send(fork, "start on fork")),
+        Story.call(Provider.forkThread, { threadId: fork }),
+        Story.when(Thread.archive(fork)),
+        Story.runs(fork, ["interrupted"]),
+        Story.when(Thread.unarchive(fork)),
+        Story.shell(fork, (shell) => assert.isNull(shell.activeRunId)),
+      );
+    },
+  );
 });

@@ -2518,7 +2518,10 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
             })
           : Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId })),
       answer: (runId, name, value, answeredBy) =>
-        Effect.sync(() => calls.push({ answer: [runId, name], value, answeredBy })),
+        Effect.gen(function* () {
+          const identity = answeredBy ? yield* answeredBy : undefined;
+          calls.push({ answer: [runId, name], value, answeredBy: identity });
+        }),
       resume: (runId) => Effect.sync(() => calls.push({ resume: runId })),
       cancel: (runId, reason) => Effect.sync(() => calls.push({ cancel: runId, reason })),
     }),

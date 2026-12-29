@@ -1689,6 +1689,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   );
   const answer: Workflows["Service"]["answer"] = Effect.fn("Workflows.answer")(
     function* (runId, name, value, answeredBy) {
+      const by = answeredBy === undefined ? undefined : yield* answeredBy;
       const wait = yield* store.waitAt({ runId, wait: name });
       // Answered already, or never asked: kept, it would answer whatever asks there next.
       if (wait === undefined || wait.request_json === null) return;
@@ -1698,8 +1699,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         value,
         {
           id: `answer:${wait.token}`,
-          answeredBy: answeredBy?.label,
-          answeredBySession: answeredBy?.sessionId,
+          answeredBy: by?.label,
+          answeredBySession: by?.sessionId,
         },
         { questionToken: wait.token },
       );

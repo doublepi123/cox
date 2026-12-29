@@ -333,7 +333,7 @@ export function SourceControlAccountSettings({
           choice?.account !== undefined && !group.selectable.includes(choice.account);
         const pinned = choice?.account !== undefined && !stalePin ? choice.account : ACTIVE_ACCOUNT;
         const disabled = saving || !enabled || !writable;
-        const overrides = accountOverrides(choice);
+        const overrides = accountOverrides(choice, definition.kind, group.host, identities);
         // Overrides only matter where there is more than one login; saved ones stay visible.
         const showOverrides =
           credentials.accountRules === true &&
@@ -597,7 +597,7 @@ export function ProjectSourceControlAccountRow({
     return null;
   }
   const choice = settings.hosts[target.host];
-  const rule = choice?.repositories?.[target.repository];
+  const rule = choice?.repositories?.[target.repository.toLowerCase()];
   if (group.selectable.length < 2 && rule === undefined) return null;
   const stale = rule !== undefined && !group.selectable.includes(rule);
   const owner = target.repository.split("/")[0]!;

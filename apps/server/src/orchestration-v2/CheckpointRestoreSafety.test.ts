@@ -111,7 +111,11 @@ it.effect.each([
           ThreadCommandExecutor.layer,
           IdAllocator.layer,
           layerNoTaskFolders,
-          Layer.mock(GitWorkflowService.GitWorkflowService)({}),
+          Layer.mock(GitWorkflowService.GitWorkflowService)({
+            removeKeepingHead: (_input, removal) => removal,
+            findSavedWorktreeHead: () => Effect.succeed(null),
+            forgetWorktreeHead: () => Effect.void,
+          }),
           Layer.mock(ProjectStore.ProjectStoreV2)({
             get: () => Effect.succeedSome({ workspaceRoot: parent } as never),
           }),
@@ -158,6 +162,7 @@ it.effect.each([
               }),
           }),
           Layer.mock(CheckpointServiceV2)({
+            validateRestore: () => Effect.void,
             discardRepositorySnapshots: () => Effect.void,
             restore: () =>
               Effect.gen(function* () {
@@ -570,6 +575,9 @@ it.effect(
             IdAllocator.layer,
             layerNoTaskFolders,
             Layer.mock(GitWorkflowService.GitWorkflowService)({
+              removeKeepingHead: (_input: unknown, removal: Effect.Effect<void>) => removal,
+              findSavedWorktreeHead: () => Effect.succeed(null),
+              forgetWorktreeHead: () => Effect.void,
               pruneWorktrees: () => Effect.void,
               createWorktree: (input: { path: string }) =>
                 fs
@@ -601,6 +609,7 @@ it.effect(
                 }),
             }),
             Layer.mock(CheckpointServiceV2)({
+              validateRestore: () => Effect.void,
               discardRepositorySnapshots: () => Effect.void,
               // A real restore leaves ignored files alone.
               restore: () => Effect.void,

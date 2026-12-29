@@ -5,7 +5,7 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { normalizeSelectionOptions } from "@t3tools/shared/model";
+import { normalizeSelectionOptions, readCustomModelEntries } from "@t3tools/shared/model";
 import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
@@ -54,8 +54,18 @@ export function scheduledTaskDefaultModel(
     const model = findModel(provider, selection.model);
     if (model?.isLegacy || (!model && provider.driver === "antigravity")) continue;
     if (!model?.isCustom && hiddenModels(provider).has(model?.slug ?? selection.model)) {
-      hiddenDefaultInstanceId ??= provider.instanceId;
-      continue;
+      const config = settings.providerInstances[provider.instanceId]?.config as
+        | { customModels?: unknown }
+        | undefined;
+      if (
+        model ||
+        !readCustomModelEntries(config?.customModels).some(
+          (entry) => entry.slug === selection.model,
+        )
+      ) {
+        hiddenDefaultInstanceId ??= provider.instanceId;
+        continue;
+      }
     }
     return normalizeSelectionOptions(selection, provider.driver, model?.capabilities);
   }

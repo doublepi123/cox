@@ -392,6 +392,15 @@ export function useComposerAttachmentIntake(input: {
       inheritComposerImageThumbnail(file, result.file);
       compressed.push({ id, file: result.file });
     }
+    if (
+      imageAttachmentsGetChips &&
+      compressed.some(({ id }) => isPreparingComposerImage(attachmentTargetKey, id))
+    ) {
+      await composerEditorRef.current?.waitForComposition?.(
+        AbortSignal.timeout(10_000),
+        attachmentTargetKey,
+      );
+    }
     pendingInsertion?.dispose();
     const movedThread = preparingImages.map(movedPreparingImageThread).find(Boolean);
     const completionKey = movedThread ? composerTargetKey(movedThread) : attachmentTargetKey;

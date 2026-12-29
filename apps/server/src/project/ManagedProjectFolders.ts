@@ -126,6 +126,7 @@ export class ManagedProjectFolders extends Context.Service<
 const folderWords = (text: string) =>
   text
     .toLowerCase()
+    .replace(/['‘’]/g, "")
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
     .slice(0, 5)

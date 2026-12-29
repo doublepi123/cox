@@ -31,10 +31,16 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
   WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
     AND target.deleted_at IS NULL
   UNION
-  SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+  SELECT CASE WHEN json_valid(fork.payload_json)
+    THEN CASE WHEN json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+      THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
+    ELSE (
+      SELECT transfer.source_thread_id
+      FROM orchestration_v2_projection_context_transfers AS transfer
+      WHERE transfer.type = 'fork' AND transfer.target_thread_id = fork.thread_id
+    ) END
   FROM shown
   JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
-  WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
 )`;
 
 function shorten(text: string) {
@@ -98,7 +104,8 @@ const eventHistory = Effect.fnUntraced(function* (
       id: string;
       commanded: number;
     }>`
-      SELECT sequence, event_type, json_extract(payload_json, '$.id') AS id,
+      SELECT sequence, event_type, CASE WHEN json_valid(payload_json)
+        THEN json_extract(payload_json, '$.id') END AS id,
         command_id IS NOT NULL AS commanded
       FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
       WHERE application_event_version = 2 AND aggregate_kind = 'thread'
@@ -126,7 +133,9 @@ export const pruneSteps = Effect.fn("StepRetention.pruneSteps")(function* (
   const now = yield* DateTime.now;
   const cutoff = (days: number) => DateTime.formatIso(DateTime.subtract(now, { days }));
   const eligible = sql`thread.deleted_at IS NULL
-    AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
+    AND (CASE WHEN json_valid(thread.payload_json)
+      THEN json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
+      ELSE 0 END)
     AND thread.thread_id NOT IN (
       WITH RECURSIVE ${shownThreads(sql)} SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
     )
@@ -139,8 +148,9 @@ export const pruneSteps = Effect.fn("StepRetention.pruneSteps")(function* (
       WHERE thread_id = thread.thread_id AND status IN ('pending','starting','running','waiting')
     )`;
   const idle = sql`thread.updated_at <= CASE
-    WHEN json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-      OR json_type(thread.payload_json, '$.delegatedFrom') = 'object'
+    WHEN CASE WHEN json_valid(thread.payload_json)
+      THEN json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+        OR json_type(thread.payload_json, '$.delegatedFrom') = 'object' END
     THEN ${cutoff(2)} ELSE ${cutoff(30)} END`;
   const head = sql`(SELECT COALESCE(MAX(sequence), 0)
     FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
@@ -199,8 +209,9 @@ export const pruneSteps = Effect.fn("StepRetention.pruneSteps")(function* (
           FROM orchestration_v2_projection_turn_items AS item
           WHERE thread_id = ${id} AND rowid > ${after} AND ${filter}
             AND status IN ('completed','interrupted','cancelled') AND inline_work_output = 0
-            AND NOT (type = 'dynamic_tool' AND COALESCE(json_extract(payload_json, '$.toolName'), '')
-              LIKE '%preview_recording_stop')
+            AND NOT (type = 'dynamic_tool' AND CASE WHEN json_valid(payload_json)
+              THEN COALESCE(json_extract(payload_json, '$.toolName'), '') LIKE '%preview_recording_stop'
+              ELSE 0 END)
           ORDER BY rowid LIMIT 10
         `.pipe(NodeSqliteClient.readOnly);
         if (!rows.length) break;
@@ -241,6 +252,8 @@ export const pruneSteps = Effect.fn("StepRetention.pruneSteps")(function* (
                   AND status IN ('completed','interrupted','cancelled')
                   AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items
                     WHERE node_id = node.node_id)
+                  AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes AS child
+                    WHERE child.thread_id = node.thread_id AND child.parent_node_id = node.node_id)
                 RETURNING node_id
               `;
               const sequences = [

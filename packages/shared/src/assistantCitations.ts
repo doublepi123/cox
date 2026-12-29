@@ -140,6 +140,27 @@ export function assistantCitationsToPlainText(prompt: string): string {
   });
 }
 
+const decodeCitationComments = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({
+        citation: Schema.Struct({ comment: Schema.optional(Schema.String) }),
+      }),
+    ),
+  ),
+);
+
+export function userTextOfExpandedCitations(prompt: string): string {
+  return expandAssistantCitationsForProvider(prompt).replace(
+    /\n\n<assistant_citations>\n[^<[]*(\[[^<]*)<\/assistant_citations>/g,
+    (source: string, data: string) =>
+      Option.match(decodeCitationComments(data), {
+        onNone: () => source,
+        onSome: (rows) => rows.map(({ citation }) => `\n\n${citation.comment ?? ""}`).join(""),
+      }),
+  );
+}
+
 export function expandAssistantCitationsForProvider(prompt: string): string {
   const matches = collectAssistantCitations(prompt);
   if (matches.length === 0) return prompt;
@@ -159,6 +180,12 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
   }
   text += prompt.slice(cursor);
   const data = JSON.stringify(citations, null, 2)
+    .replace(/\p{Sc}/gu, (symbol) =>
+      symbol
+        .split("")
+        .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+        .join(""),
+    )
     .replace(/</g, "\\u003c")
     .replace(/>/g, "\\u003e")
     .replace(/&/g, "\\u0026");

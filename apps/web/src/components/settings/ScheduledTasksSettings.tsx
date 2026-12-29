@@ -29,7 +29,7 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type {
   EnvironmentId,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -119,6 +119,7 @@ import {
   matchesScheduledTaskScope,
   scheduleFromDraft,
   isFutureRunAt,
+  rebaseTaskDraft,
   taskToDraft,
   type DraftState,
   type ScheduleMode,
@@ -431,6 +432,17 @@ export function ScheduledTasksSettings(target: {
       linkedEnvironmentId !== undefined &&
       matchesScheduledTaskScope(scope, linkedEnvironmentId, task.projectId),
   );
+  useEffect(() => {
+    if (
+      editor !== null &&
+      editor.task !== null &&
+      linkedTask !== undefined &&
+      editor.task.id === linkedTask.id &&
+      editor.task !== linkedTask
+    ) {
+      setEditor({ ...editor, task: linkedTask });
+    }
+  }, [editor, linkedTask]);
   // A `taskId` link opens its editor once, the first time the task loads. The editor then owns
   // the session until close, so a disconnect that disables the query cannot drop unsaved edits.
   // An editor the user already opened wins: a late-loading link must not replace its draft.
@@ -1587,22 +1599,32 @@ function ScheduledTaskEditorForm({
   const upsertTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
     label: "scheduled task upsert",
   });
-  const [draft, setDraft] = useState<DraftState>(() =>
-    task
+  const [session, setSession] = useState(() => {
+    const opened: DraftState = task
       ? taskToDraft(task)
       : {
           ...EMPTY_DRAFT,
           ...template,
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
-        },
-  );
+        };
+    return { task, base: opened, draft: opened };
+  });
+  const { base, draft } = session;
+  const setDraft = (update: (current: DraftState) => DraftState) =>
+    setSession((current) => ({ ...current, draft: update(current.draft) }));
+  const updatedTask = tasksQuery.data?.tasks.find((entry) => entry.id === draft.editingId);
+  useEffect(() => {
+    if (updatedTask && updatedTask !== session.task) {
+      setSession({ task: updatedTask, ...rebaseTaskDraft(session, updatedTask) });
+    }
+  }, [updatedTask, session]);
   // Pinned first. The chosen project stays listed after it is archived.
   const projects = scopedProjects
     .filter(
       (project) =>
         project.archivedAt == null ||
         project.id === draft.projectId ||
-        project.id === task?.projectId,
+        project.id === session.task?.projectId,
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
   const submissionPending = useRef(false);
@@ -1743,7 +1765,7 @@ function ScheduledTaskEditorForm({
               baseRef: trimAsciiWhitespace(draft.baseRef) || "main",
               startFromOrigin: draft.startFromOrigin,
             };
-    const gateScriptChanged = draft.gateScript !== (task?.gateScript ?? "");
+    const gateScriptChanged = draft.gateScript !== (base.gateScript ?? "");
     if (
       gateScriptChanged &&
       (!offersGateScripts ||
@@ -1764,9 +1786,9 @@ function ScheduledTaskEditorForm({
       schedule,
       projectId: selectedProjectId as ProjectId,
       threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
-      ...(draft.threadId === "" && task?.threadId != null ? { unbindThread: true } : {}),
+      ...(draft.threadId === "" && base.threadId !== "" ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
-      ...(draft.sendMode === (task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
+      ...(draft.sendMode === (liveTask?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
       workspaceStrategy,
       modelSelection: selection,
       runtimeMode: draft.runtimeMode,

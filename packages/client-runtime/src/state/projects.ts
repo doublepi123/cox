@@ -102,6 +102,10 @@ export function resolveProjectPathForDispatch(
   cwd?: string | null,
   platform = "",
 ): string {
+  return normalizeProjectPathForDispatch(resolveProjectPath(value, cwd, platform));
+}
+
+function resolveProjectPath(value: string, cwd?: string | null, platform = ""): string {
   const trimmedValue = collapsePosixRoot(value.trim(), platform);
   const relativeTo = isExplicitRelativePath(trimmedValue) ? cwd : null;
   const base =
@@ -115,13 +119,13 @@ export function resolveProjectPathForDispatch(
           normalizeProjectPathForDispatch(collapsePosixRoot(relativeTo || trimmedValue, platform)),
         );
   if (!base) {
-    return normalizeProjectPathForDispatch(trimmedValue);
+    return trimmedValue;
   }
   const segments = relativeTo
     ? [...base.segments, ...splitPathSegments(trimmedValue, base.separator)]
     : base.segments;
   if (!relativeTo && !segments.some((segment) => segment === "." || segment === "..")) {
-    return normalizeProjectPathForDispatch(trimmedValue);
+    return trimmedValue;
   }
 
   const nextSegments: string[] = [];
@@ -136,7 +140,25 @@ export function resolveProjectPathForDispatch(
     nextSegments.push(segment);
   }
 
-  return normalizeProjectPathForDispatch(`${base.root}${nextSegments.join(base.separator)}`);
+  return `${base.root}${nextSegments.join(base.separator)}`;
+}
+
+/**
+ * Project roots are stored trimmed. Trimming a POSIX path can name its sibling.
+ * Windows file names cannot end in whitespace. Trim typed text first: a space after the
+ * whole path is a typing slip, while in a picked path it belongs to the folder's name.
+ */
+export function hasUnrepresentableProjectPathWhitespace(
+  value: string,
+  platform: string,
+  cwd?: string | null,
+): boolean {
+  if (isWindowsPlatform(platform)) return false;
+  const endsInWhitespace = (path: string) => /\s\/*$/.test(path);
+  const resolved = /^~?\//.test(value)
+    ? resolveProjectPath(value, null, platform)
+    : resolveProjectPath(`./${value}`, cwd || "/", platform);
+  return endsInWhitespace(value) || endsInWhitespace(resolved);
 }
 
 export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: string }>(

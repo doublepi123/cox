@@ -1405,6 +1405,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   ) : null;
 
   const hasCustomLayout = props.layout !== undefined && !isDefaultSidebarRowLayout(props.layout);
+  const worktree = props.project?.isScratch ? null : thread.worktreePath?.trim();
+  const branchLabel =
+    thread.branch ||
+    (worktree
+      ? visibleGitStatus?.isRepo === false
+        ? formatWorktreePathForDisplay(worktree)
+        : t("Detached HEAD")
+      : null);
   const timeSlot = sortable?.isDragging ? (
     dragDestination
   ) : (
@@ -1560,10 +1568,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             </span>
           );
         case "branch":
-          return thread.branch ? (
-            <span className="flex min-w-0 items-center gap-1" title={thread.branch}>
+          return branchLabel ? (
+            <span className="flex min-w-0 items-center gap-1" title={branchLabel}>
               <GitBranchIcon className="size-3 shrink-0" />
-              {token.form !== "compact" && <span className="truncate">{thread.branch}</span>}
+              {token.form !== "compact" && <span className="truncate">{branchLabel}</span>}
             </span>
           ) : null;
         case "terminals":

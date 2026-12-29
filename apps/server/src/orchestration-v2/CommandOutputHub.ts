@@ -6,10 +6,8 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import {
-  appendTerminalOutput,
-  EMPTY_TERMINAL_OUTPUT,
   normalizeTerminalOutput,
-  type TerminalOutputState,
+  TerminalOutputBuffer,
   TERMINAL_OUTPUT_TAIL_CHARS,
 } from "@t3tools/shared/commandOutput";
 import * as Cause from "effect/Cause";
@@ -129,8 +127,8 @@ export const make = Effect.gen(function* () {
   const observeRead = yield* HistoryReads.HistoryReads;
   const eventSink = yield* EventSink.EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const tails = new Map<string, TerminalOutputState>();
-  const finished = new Map<string, TerminalOutputState>();
+  const tails = new Map<string, TerminalOutputBuffer>();
+  const finished = new Map<string, TerminalOutputBuffer>();
   const subscribers = new Map<string, Set<Subscriber>>();
 
   const wakeAll = (key: string, chunk: string, replace = false) =>
@@ -156,12 +154,13 @@ export const make = Effect.gen(function* () {
 
   const append: CommandOutputHubShape["append"] = ({ chunk, replace, ...target }) =>
     Effect.suspend(() => {
-      if (chunk.length === 0) return Effect.void;
+      if (chunk.length === 0 && replace !== true) return Effect.void;
       const key = commandKey(target);
-      const tail = appendTerminalOutput(
-        replace === true ? EMPTY_TERMINAL_OUTPUT : (tails.get(key) ?? EMPTY_TERMINAL_OUTPUT),
-        chunk,
-      );
+      const tail =
+        replace === true
+          ? new TerminalOutputBuffer()
+          : (tails.get(key) ?? new TerminalOutputBuffer());
+      tail.append(chunk);
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {
@@ -280,9 +279,10 @@ export const make = Effect.gen(function* () {
           throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
           const tail = tails.get(key) ?? finished.get(key);
           if (settled !== undefined) {
+            const live = tail?.read();
             const output =
-              settled.output === undefined && tail !== undefined
-                ? { text: tail.text, truncated: tail.truncated }
+              settled.output === undefined && live !== undefined
+                ? { text: live.text, truncated: live.truncated }
                 : persistedCommandOutput(settled.output && legacyClaudeBashOutput(settled.output));
             if (settledAtSubscribe) {
               observeRead?.("command", [{ ...settled, output: output.text }]);
@@ -304,17 +304,18 @@ export const make = Effect.gen(function* () {
             if (tail === undefined) {
               return { kind: "replace", ...persistedCommandOutput(snapshotOutput), running: true };
             }
+            const live = tail.read();
             // The next append may finish a pending escape.
             return {
               kind: "replace",
-              text: tail.text + tail.pending,
-              truncated: tail.truncated,
+              text: live.text + live.pending,
+              truncated: live.truncated,
               running: true,
             };
           }
           const text = subscriber.pendingAppend;
           subscriber.pendingAppend = "";
-          return { kind: "append", text, truncated: tail.truncated, running: true };
+          return { kind: "append", text, truncated: tail.read().truncated, running: true };
         });
         return Stream.fromEffectRepeat(nextFrame).pipe(
           Stream.filter((frame) => frame.kind !== "append" || frame.text.length > 0),
@@ -340,7 +341,7 @@ export const make = Effect.gen(function* () {
       }
       const key = commandKey({ threadId: item.threadId, itemId: item.id });
       const tail = tails.get(key) ?? finished.get(key);
-      return tail === undefined ? item : { ...item, output: tail.text };
+      return tail === undefined ? item : { ...item, output: tail.read().text };
     });
 
   return CommandOutputHub.of({ append, finish, subscribe, withLiveOutput });

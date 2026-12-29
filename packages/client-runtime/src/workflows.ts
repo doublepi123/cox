@@ -1291,6 +1291,14 @@ export function workflowStepTime(
   return formatWorkflowDuration(ms, resolve);
 }
 
+function isTableDelimiterBelow(line: string | undefined, quote: string): boolean {
+  return (
+    line !== undefined &&
+    line.startsWith(quote) &&
+    /^(?=.*\|)(?=.*-)[-|: \t]+$/.test(line.slice(quote.length))
+  );
+}
+
 function stripMarkdownLinks(text: string): string {
   const scan = markdownLinkDestinationScanner(text);
   const brackets = /\\[!\\[\]]|!\[|[[\]]/g;
@@ -1349,11 +1357,12 @@ function stripMarkdownLinks(text: string): string {
 export function workflowOneLine(text: string): string {
   let fence: string | null = null;
   let fenceQuoteDepth = 0;
+  let tableQuoteDepth = 0;
   let indented: string | undefined;
   const line =
     text
       .split(/\r\n?|\n/)
-      .find((candidate) => {
+      .find((candidate, index, lines) => {
         const quote = /^(?: {0,3}>[ \t]?)+/.exec(candidate)?.[0] ?? "";
         const quoteDepth = quote.replace(/[^>]/g, "").length;
         const content = candidate.slice(quote.length);
@@ -1372,9 +1381,18 @@ export function workflowOneLine(text: string): string {
         if (marker !== undefined && !(marker[0] === "`" && rest?.includes("`"))) {
           fence = marker;
           fenceQuoteDepth = quoteDepth;
+          tableQuoteDepth = 0;
           return false;
         }
+        // Quoted prose can open with a pipe, as in `> |x| is positive`, so a quoted table needs its
+        // delimiter row.
+        const inQuotedTable =
+          quoteDepth > 0 &&
+          /^ {0,3}\|/.test(content) &&
+          (tableQuoteDepth === quoteDepth || isTableDelimiterBelow(lines[index + 1], quote));
+        tableQuoteDepth = inQuotedTable ? quoteDepth : 0;
         if (
+          inQuotedTable ||
           /^\s*$/.test(content) ||
           /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ||
           /^[ \t]*\|/.test(candidate)

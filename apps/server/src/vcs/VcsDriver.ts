@@ -22,6 +22,8 @@ export interface VcsCaptureCheckpointInput {
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
   readonly onStagingTimeout?: (prepare: Effect.Effect<void, VcsError>) => void;
+  /** Saves the folder whatever it adds, for a snapshot that must not be lost. */
+  readonly anySize?: true;
 }
 
 /**
@@ -54,12 +56,24 @@ export interface VcsCaptureHeadCheckpointInput {
   readonly seenAt?: number;
 }
 
+export interface VcsPrepareRestoreInput {
+  readonly cwd: string;
+  readonly checkpointRef: CheckpointRef;
+  readonly excludePaths?: ReadonlyArray<string>;
+}
+
+export interface VcsPreparedRestore {
+  readonly _brand: "VcsPreparedRestore";
+}
+
 export interface VcsRestoreCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
   readonly fallbackToHead?: boolean;
   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
+  readonly currentCheckpointRef?: CheckpointRef;
+  readonly prepared?: VcsPreparedRestore;
 }
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
@@ -109,6 +123,15 @@ export interface VcsCheckpointOps {
   readonly captureHeadCheckpoint: (
     input: VcsCaptureHeadCheckpointInput,
   ) => Effect.Effect<void, VcsError>;
+  /**
+   * Names some checkpoint saved next to `checkpointRef` `markRef` too. Only the name means anything,
+   * so this stores nothing and works before a first commit. Does nothing when none is saved.
+   */
+  readonly markCheckpointScope: (input: {
+    readonly cwd: string;
+    readonly checkpointRef: CheckpointRef;
+    readonly markRef: CheckpointRef;
+  }) => Effect.Effect<void, VcsError>;
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
@@ -131,6 +154,11 @@ export interface VcsCheckpointOps {
       readonly excludePaths?: ReadonlyArray<string>;
     },
   ) => Effect.Effect<boolean, VcsError>;
+  readonly prepareRestore?: (
+    input: VcsPrepareRestoreInput,
+  ) => Effect.Effect<VcsPreparedRestore | undefined>;
+  /** True when another process holds the folder's Git index lock. */
+  readonly isIndexLocked?: (cwd: string) => Effect.Effect<boolean>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;

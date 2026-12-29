@@ -10,7 +10,8 @@ VENDOR_DIR="${WEB_DIR}/src/terminal/ghostty/vendor"
 
 GHOSTTY_REVISION="$(tr -d '[:space:]' < "${CANONICAL_VENDOR_DIR}/VERSION")"
 GHOSTTY_SOURCE_DIR="${GHOSTTY_SOURCE_DIR:-${HOME}/.cache/cox/ghostty-${GHOSTTY_REVISION:0:8}}"
-GHOSTTY_ZIG_VERSION="${GHOSTTY_ZIG_VERSION:-0.15.2}"
+GHOSTTY_ZIG_VERSION="${GHOSTTY_ZIG_VERSION:-0.17.0}"
+GHOSTTY_VT_VERSION="${GHOSTTY_VT_VERSION:-1.0.2}"
 GHOSTTY_ZIG="${GHOSTTY_ZIG:-}"
 
 log() {
@@ -107,7 +108,7 @@ log "building ${GHOSTTY_REVISION} for wasm32-freestanding"
     -Dtarget=wasm32-freestanding \
     -Doptimize=ReleaseSmall \
     -Dstrip=true \
-    -Dlib-version-string="0.1.0-dev+${GHOSTTY_REVISION}" \
+    -Dlib-version-string="${GHOSTTY_VT_VERSION}+${GHOSTTY_REVISION}" \
     -p "${build_root}"
 )
 

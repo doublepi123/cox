@@ -143,6 +143,9 @@ const layerFor = (state: State, options: Options) => {
       return Layer.mock(GitWorkflow.GitWorkflowService)({
         createWorktree: git.createWorktree,
         pruneWorktrees: git.pruneWorktrees,
+        removeKeepingHead: (_input, removal) => removal,
+        findSavedWorktreeHead: () => Effect.succeed(null),
+        forgetWorktreeHead: () => Effect.void,
       });
     }),
   ).pipe(Layer.provide(layerGit));

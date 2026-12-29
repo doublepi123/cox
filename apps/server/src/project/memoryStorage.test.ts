@@ -52,6 +52,12 @@ async function fixture(cleanup: (fn: () => Promise<void>) => void) {
     projectId: ProjectId.make("project:maintenance"),
     workspaceRoot,
   };
+  await writeKnowledge(
+    scope,
+    (await readKnowledge(scope)).revision,
+    { type: "settings", memoryEnabled: true },
+    "user",
+  );
   return { scope };
 }
 

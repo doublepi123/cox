@@ -51,13 +51,14 @@ describe("Project knowledge", () => {
     const { scope, other } = await fixture(onTestFinished);
     const threadId = ThreadId.make("thread");
     await save(scope, { type: "settings", repositoryEnabled: true });
+    expect((await readKnowledge(scope)).memoryEnabled).toBe(false);
     const repo = Path.join(scope.workspaceRoot, ".cox");
     await Fs.writeFile(Path.join(repo, "notes-todos.json"), "not valid JSON");
     await Fs.writeFile(Path.join(repo, "plans"), "not a directory");
-    expect(await readKnowledgeForTurn(scope, threadId)).toMatchObject({ entries: [], pins: [] });
+    expect(await readKnowledgeForTurn(scope, threadId)).toBeNull();
     expect(
       await readKnowledgeForTurn({ ...scope, projectId: other.projectId }, threadId),
-    ).toMatchObject({ entries: [], pins: [], memoryEnabled: true, toolsEnabled: true });
+    ).toBeNull();
     await save(other, { type: "settings", toolsEnabled: false });
     expect(await readKnowledgeForTurn(other, threadId)).toBeNull();
   });
@@ -163,19 +164,27 @@ describe("Project knowledge", () => {
       fields: { kind: "memory", title: "Preference", personal: true },
     } as const;
     expect(await readKnowledge(scope)).toMatchObject({
-      memoryEnabled: true,
+      memoryEnabled: false,
       repositoryEnabled: false,
     });
+    await expect(save(scope, memory, "agent")).rejects.toThrow(/disabled/);
     await expect(save(scope, { type: "settings", memoryEnabled: true }, "agent")).rejects.toThrow(
       /denied/,
     );
+    const enabled = await save(scope, { type: "settings", memoryEnabled: true });
+    expect(enabled.memoryEnabled).toBe(true);
+    expect((await readKnowledge(scope)).memoryEnabled).toBe(true);
     await save(scope, { type: "create", fields: { kind: "memory", title: "Local" } });
     await save(scope, memory, "agent");
     const threadId = ThreadId.make("memory-default");
+    expect(await readKnowledgeForTurn(other, threadId)).toBeNull();
+    await save(other, { type: "settings", memoryEnabled: true });
+    expect((await readKnowledge(other)).memoryEnabled).toBe(true);
     expect(
       (await readKnowledgeForTurn(other, threadId))?.entries.map((entry) => entry.title),
     ).toEqual(["Preference"]);
     await save(other, { type: "settings", memoryEnabled: false });
+    expect((await readKnowledge(other)).memoryEnabled).toBe(false);
     expect(await readKnowledgeForTurn(other, threadId)).toBeNull();
     await expect(save(other, memory, "agent")).rejects.toThrow(/disabled/);
     expect((await readKnowledge(other)).entries).toEqual([]);

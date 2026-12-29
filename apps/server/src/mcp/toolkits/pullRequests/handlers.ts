@@ -157,8 +157,16 @@ const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
       ? new PullRequestUrlUnavailableError({})
       : new PullRequestRepositoryInvalidError({});
   }
+  const key =
+    definition?.canonicalRepositoryKey?.(`${host}/${repository}`, true) ?? `${host}/${repository}`;
+  const separator = key.indexOf("/");
   return {
-    ...normalizeThreadPullRequestKey({ host, repository, number: input.number, url }),
+    ...normalizeThreadPullRequestKey({
+      host: key.slice(0, separator),
+      repository: key.slice(separator + 1),
+      number: input.number,
+      url,
+    }),
     url: canonicalizeGitCafePullRequestUrl(url),
   } satisfies ResolvedTarget;
 });
@@ -628,19 +636,25 @@ const make = Effect.gen(function* () {
       );
     const page = { truncated: diff.truncated, nextCursor: diff.nextCursor };
     const inline = { patch: diff.patch, ...page };
-    if (diff.patch.length <= INLINE_PATCH_MAX_CHARS || Option.isNone(config)) return inline;
+    const large = diff.patch.length > INLINE_PATCH_MAX_CHARS;
+    const files =
+      large || (diff.omittedFileStats?.length ?? 0) > 0
+        ? patchFiles(diff.patch, diff.omittedFileStats)
+        : undefined;
+    if (!large) return files === undefined ? inline : { ...inline, files };
+    if (Option.isNone(config)) return { ...inline, ...(files === undefined ? {} : { files }) };
     const name = patchFileName({ ...ref, headSha, cursor });
     return yield* savePatch(config.value.attachmentsDir, name, diff.patch).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.map((patchFile) => ({
-        files: patchFiles(diff.patch, diff.omittedFileStats),
+        ...(files === undefined ? {} : { files }),
         patchFile,
         ...page,
       })),
       Effect.catch((cause) =>
         Effect.logWarning("Could not save the pull request diff", { cause }).pipe(
-          Effect.as(inline),
+          Effect.as(files === undefined ? inline : { ...inline, files }),
         ),
       ),
     );

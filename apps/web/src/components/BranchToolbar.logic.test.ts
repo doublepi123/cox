@@ -1,4 +1,5 @@
 import { GitCommandError } from "@t3tools/contracts";
+import { setLanguagePreference } from "../i18n";
 import { offersWorkspaceModes, toBranchActionErrorMessage } from "./BranchToolbar.logic";
 import { type VcsRef } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -30,6 +31,36 @@ describe("toBranchActionErrorMessage", () => {
       "Commit, stash, or discard them, then switch again.",
     );
     expect(toBranchActionErrorMessage(new Error("boom"))).toBe("boom");
+  });
+
+  it("translates Git pull and missing-worktree details in English and Chinese", () => {
+    const pull = new GitCommandError({
+      operation: "GitVcsDriver.pull",
+      command: "git",
+      cwd: "/tmp/repo",
+      detail:
+        "Your local changes are blocking the pull. Commit, stash, or discard them, then pull again.",
+    });
+    const missing = new GitCommandError({
+      operation: "GitVcsDriver.switchRef.checkout",
+      command: "git",
+      cwd: "/tmp/repo",
+      detail:
+        "Worktree missing. If moved: git worktree repair <new folder>. If deleted: git worktree remove <folder>. Folder: /tmp/My Repo/worktree",
+    });
+    using _english = { [Symbol.dispose]: () => setLanguagePreference("system") };
+    setLanguagePreference("en");
+    expect(toBranchActionErrorMessage(pull)).toBe(
+      "Your local changes are blocking the pull. Commit, stash, or discard them, then pull again.",
+    );
+    expect(toBranchActionErrorMessage(missing)).toContain("Folder: /tmp/My Repo/worktree");
+    setLanguagePreference("zh");
+    expect(toBranchActionErrorMessage(pull)).toBe(
+      "你的本地更改阻止了拉取。请提交、暂存或丢弃这些更改后再拉取。",
+    );
+    expect(toBranchActionErrorMessage(missing)).toBe(
+      "工作树缺失。如果已移动：git worktree repair <新文件夹>。如果已删除：git worktree remove <文件夹>。文件夹：/tmp/My Repo/worktree",
+    );
   });
 });
 

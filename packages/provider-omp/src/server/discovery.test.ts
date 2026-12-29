@@ -89,6 +89,55 @@ it.layer(NodeServices.layer)("OMP catalog discovery", (it) => {
       }),
   );
 
+  it.effect(
+    "disables providers added in v19.8.16 until explicitly configured and enforces their disables",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const agent = yield* fs.makeTempDirectoryScoped();
+        const defaults = yield* ompDisabledProviders(settings({}), agent, path, {
+          args: [],
+          cwd: undefined,
+          env: {},
+        });
+        expect(defaults).toEqual(
+          expect.arrayContaining(["stepfun", "stepfun-cn", "stepfun-plan", "stepfun-plan-cn"]),
+        );
+        expect(defaults).not.toContain("web");
+        const isolated = [
+          ["STEPFUN_CN_API_KEY", "stepfun-cn", ["stepfun", "stepfun-plan", "stepfun-plan-cn"]],
+          ["STEPFUN_PLAN_API_KEY", "stepfun-plan", ["stepfun", "stepfun-cn", "stepfun-plan-cn"]],
+          ["STEPFUN_PLAN_CN_API_KEY", "stepfun-plan-cn", ["stepfun", "stepfun-cn", "stepfun-plan"]],
+        ] as const;
+        for (const [variable, enabled, blocked] of isolated) {
+          const disabled = yield* ompDisabledProviders(settings({}), agent, path, {
+            args: [],
+            cwd: undefined,
+            env: { [variable]: "fixture" },
+          });
+          expect(disabled).not.toContain(enabled);
+          for (const id of blocked) expect(disabled).toContain(id);
+        }
+        yield* fs.writeFileString(
+          path.join(agent, "config.yml"),
+          "disabledProviders: [stepfun-cn]\n",
+        );
+        const explicit = yield* ompDisabledProviders(settings({}), agent, path, {
+          args: [],
+          cwd: undefined,
+          env: {
+            STEPFUN_CN_API_KEY: "fixture",
+            STEPFUN_PLAN_API_KEY: "fixture",
+            STEPFUN_PLAN_CN_API_KEY: "fixture",
+          },
+        });
+        expect(explicit).toContain("stepfun-cn");
+        expect(explicit).not.toContain("stepfun-plan");
+        expect(explicit).not.toContain("stepfun-plan-cn");
+      }),
+  );
+
   it.effect("re-reads independent models, logins and provider credentials for each launch", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

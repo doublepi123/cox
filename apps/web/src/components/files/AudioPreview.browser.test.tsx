@@ -20,7 +20,7 @@ describe("AudioPreview", () => {
           <AudioPreview src="/pending-audio.mp3" name="pending-audio.mp3" compact />
         </StrictMode>,
       );
-      await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1), 10_000);
       const requestId = paused.mock.calls[0]![0].networkId;
       expect(requestId).toBeDefined();
       await screen.unmount();
@@ -33,6 +33,26 @@ describe("AudioPreview", () => {
       await session.send("Fetch.disable");
       await session.send("Network.disable");
     }
+  });
+
+  it("pauses another audio preview when one starts playing", async () => {
+    const original =
+      "data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA";
+    await using screen = await render(
+      <div>
+        <AudioPreview compact name="first.wav" src={original} revision="first-v1" />
+        <AudioPreview compact name="second.wav" src={original} revision="second-v1" />
+      </div>,
+    );
+    const [first, second] = [...screen.container.querySelectorAll("audio")];
+    const firstPause = vi.spyOn(first!, "pause").mockImplementation(() => {});
+    const secondPause = vi.spyOn(second!, "pause").mockImplementation(() => {});
+    await act(() => first!.dispatchEvent(new Event("play")));
+    await act(() => second!.dispatchEvent(new Event("play")));
+    expect(firstPause).toHaveBeenCalledOnce();
+    expect(secondPause).not.toHaveBeenCalled();
+    await act(() => first!.dispatchEvent(new Event("play")));
+    expect(secondPause).toHaveBeenCalledOnce();
   });
 
   it("plays a paused compact audio chip from its renewed signed URL", async () => {

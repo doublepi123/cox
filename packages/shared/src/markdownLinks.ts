@@ -59,7 +59,8 @@ const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+|-\d+)?$/;
 
 const HASH_POSITION_PATTERN = /#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i;
 
-const INLINE_CODE_POSITION_PATTERN = /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/i;
+export const INLINE_CODE_POSITION_PATTERN =
+  /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/i;
 
 const POSITION_ONLY_PATTERN = /^\d+(?::\d+|-\d+)?$/;
 
@@ -1181,6 +1182,27 @@ function visitLinkTails(
   }
 }
 
+/** Where each inline code span starts and ends, including spans that run over line breaks. */
+export function blankMarkdownCode(text: string): string {
+  const source = linkScanSource(normalizeLoneCarriageReturns(text));
+  let blanked = "";
+  let cursor = 0;
+  const visitCode = (start: number, end: number) => {
+    blanked += source.markdown.slice(cursor, start) + " ".repeat(end - start);
+    cursor = end;
+  };
+  visitLinkTails(text, undefined, visitCode);
+  return blanked + source.markdown.slice(cursor);
+}
+
+export function inlineCodeRanges(text: string): ReadonlyMap<number, number> {
+  const markdown = normalizeLoneCarriageReturns(text);
+  const ranges = new Map<number, number>();
+  const visitCode = (start: number, end: number) => ranges.set(start, end);
+  visitLinkTails(markdown, undefined, visitCode);
+  return ranges;
+}
+
 export function maskMultilineCodeSpans(text: string): string {
   if (!text.includes("`") || !text.includes("\n")) return text;
   let masked = "";
@@ -1399,8 +1421,9 @@ export function absoluteFilePathMatches(
     // Drop a glob only here: cutting `/tmp/a.md—*.log` at its dash would link another file.
     if (!path || (!keepWildcards && path.includes("*"))) continue;
     const isUrl = path.startsWith(FILE_URL_PREFIX);
+    // A URL may encode its drive (`file:///C%3A/x`), so test the path its link opens.
     const isDrivePath = isWindowsDrivePath(
-      isUrl ? stripSlashPrefixedWindowsDrive(path.slice(FILE_URL_PREFIX.length)) : path,
+      isUrl ? (parseMarkdownFileLink(path)?.path ?? path) : path,
     );
     if (isDrivePath && windowsDrivePaths === false) continue;
     paths.push({

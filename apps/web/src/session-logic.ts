@@ -507,7 +507,7 @@ function systemNoticePresentation(
   item: Extract<OrchestrationV2TurnItem, { type: "system_notice" }>,
 ) {
   const text = item.message.trim();
-  const ordinary = { label: item.message, sourceActivityKind: "runtime.warning" };
+  const ordinary = { label: translateCurrent(item.message), sourceActivityKind: "runtime.warning" };
   if (!text.startsWith("<system-notice>")) return ordinary;
   const body = text.slice("<system-notice>".length).trimStart();
   const header = body

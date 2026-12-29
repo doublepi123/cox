@@ -8,14 +8,8 @@ import {
   type XlsxRangeTarget,
 } from "@betteroffice/xlsx";
 import type { CellRange } from "@betteroffice/xlsx/headless";
-import {
-  anchorRange,
-  attempt,
-  isSignedNumberDisplay,
-  lastCell,
-  parseRange,
-  parseSpans,
-} from "./sheet-cells";
+import { isSignedNumberDisplay } from "@t3tools/client-runtime/signed-number";
+import { anchorRange, attempt, lastCell, parseRange, parseSpans } from "./sheet-cells";
 import { drawFrame, paintFrame } from "./sheet-frame";
 import { frozenSize } from "./sheet-paint";
 import type { SheetLayout, SheetMethods, SheetTab } from "./sheet-protocol";

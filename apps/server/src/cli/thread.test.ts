@@ -28,8 +28,44 @@ import {
   threadCommand,
   titleFromMessage,
   launchTitle,
+  launchWorkspaceStrategy,
   waitForRun,
 } from "./thread.ts";
+
+it.effect("--local selects the project folder and rejects worktree options", () =>
+  Effect.gen(function* () {
+    assert.deepStrictEqual(
+      yield* launchWorkspaceStrategy({
+        local: true,
+        worktree: Option.none(),
+        branch: Option.none(),
+      }),
+      { type: "root" },
+    );
+    const conflict = yield* launchWorkspaceStrategy({
+      local: true,
+      worktree: Option.some("main"),
+      branch: Option.none(),
+    }).pipe(Effect.flip);
+    assert.include(String(conflict), "--local can't be combined");
+    assert.deepStrictEqual(
+      yield* launchWorkspaceStrategy({
+        local: false,
+        worktree: Option.none(),
+        branch: Option.none(),
+      }),
+      undefined,
+    );
+    assert.deepStrictEqual(
+      yield* launchWorkspaceStrategy({
+        local: false,
+        worktree: Option.some("main"),
+        branch: Option.some("feature"),
+      }),
+      { type: "worktree", baseRef: "main", branch: "feature" },
+    );
+  }),
+);
 
 it.effect("--output-schema reads a ~/ path from the home directory", () =>
   Effect.gen(function* () {
@@ -981,6 +1017,40 @@ it.effect("thread send keeps an incomplete custom multiselect answer pending", (
     const error = yield* Effect.flip(answerPendingQuestion(tools, threadId, "blue", false));
     assert.match(error.message, /does not answer/);
     assert.lengthOf(calls, 2);
+  }),
+);
+
+it.effect("thread send selects a named single choice even when custom answers are allowed", () =>
+  Effect.gen(function* () {
+    const question = {
+      id: "color",
+      options: [{ label: "Blue", value: "blue" }],
+      allowCustomAnswer: true,
+    };
+    const { tools, calls } = scriptedTools({
+      cox_pending_request: [
+        { requestIds: ["one"] },
+        { questions: [question] },
+        { sequence: 1 },
+        { requestIds: ["two"] },
+        { questions: [question] },
+        { sequence: 2 },
+      ],
+    });
+    assert.equal(yield* answerPendingQuestion(tools, threadId, "Blue", false), "one");
+    assert.deepEqual(calls.at(-1)?.args, {
+      action: "respond",
+      threadId,
+      requestId: "one",
+      answers: { color: "blue" },
+    });
+    assert.equal(yield* answerPendingQuestion(tools, threadId, "teal", false), "two");
+    assert.deepEqual(calls.at(-1)?.args, {
+      action: "respond",
+      threadId,
+      requestId: "two",
+      answers: { color: "teal" },
+    });
   }),
 );
 

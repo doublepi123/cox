@@ -753,6 +753,34 @@ function toolGroupActionCount(
   return files.size + entriesWithoutFiles;
 }
 
+/** A command that exits with an error still ran, so only a declined one counts as not happening. */
+function toolGroupStepDidNotHappen(
+  action: "edit" | "command",
+  entry: WorkLogPresentationEntry,
+): boolean {
+  if (entry.toolLifecycleStatus === "declined") return true;
+  if (entry.toolLifecycleStatus !== "failed") return false;
+  // Claude reports a declined call as failed and marks it as never executed.
+  return action === "edit" || entry.structuredPayload?.toolNonExecutionKind !== undefined;
+}
+
+function summarizeToolGroupAction(
+  action: ToolGroupAction,
+  entries: ReadonlyArray<WorkLogPresentationEntry>,
+): string {
+  if (action !== "edit" && action !== "command") {
+    return toolGroupActionLabel(action, toolGroupActionCount(action, entries));
+  }
+  const happened = entries.filter((entry) => !toolGroupStepDidNotHappen(action, entry));
+  if (happened.length > 0) {
+    return toolGroupActionLabel(action, toolGroupActionCount(action, happened));
+  }
+  const count = toolGroupActionCount(action, entries);
+  return action === "edit"
+    ? `Tried to change ${count} ${count === 1 ? "file" : "files"}`
+    : `Tried to run ${count} ${count === 1 ? "command" : "commands"}`;
+}
+
 function toolGroupActionLabel(action: ToolGroupAction, count: number): string {
   switch (action) {
     case "link-pr":
@@ -906,10 +934,7 @@ export function summarizeToolGroup(entries: ReadonlyArray<WorkLogPresentationEnt
     ...(group.t3Action
       ? summarizeT3ToolCalls(group.t3Action, group.entries.map(t3ToolSummaryCall))
       : {
-          label: toolGroupActionLabel(
-            group.action,
-            toolGroupActionCount(group.action, group.entries),
-          ),
+          label: summarizeToolGroupAction(group.action, group.entries),
           failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
         }),
   }));

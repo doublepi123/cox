@@ -7,6 +7,7 @@ import { splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { insertInlineContextReference } from "./lib/composerContextReferences";
 
 import { markdownTree } from "./markdown/wordsHast";
 import {
@@ -36,6 +37,7 @@ import {
   skillChipReplacements,
   stepCaretAcrossStyledEdge,
   surroundSelectionWithMark,
+  endsWithDividerOrClosedCodeBlock,
 } from "./composer-rich-text-doc";
 
 function stubAtom(name: string, attrs: Record<string, { default: unknown }>) {
@@ -370,7 +372,7 @@ describe("composer rich text document model", () => {
     "- [ ] parent\n  - [ ] child\n  - [ ] sibling\n- [ ] uncle",
     "- [ ] empty task follows\n- [ ]",
     "- [ ] **bold** task with @README.md",
-    "para\n- [ ] task\npara",
+    "para\n- [ ] task\n\npara",
     "para\n\n\n2. after an extra blank",
     "- [ ]No space stays literal",
     "-[ ] also literal",
@@ -426,6 +428,54 @@ describe("composer rich text document model", () => {
     expect(list.childCount).toBe(2);
     expect(list.child(0).childCount).toBe(1);
     expect(list.child(1).child(1).firstChild!.textContent).toBe("child");
+  });
+
+  it("resumes Markdown list separation immediately after a unified diff hunk", () => {
+    const hunk = "@@ -1 +1 @@\n-  before\n+  after";
+    expect(roundTrip(hunk + "\n- item\nprose").value).toBe(hunk + "\n- item\n\nprose");
+  });
+
+  it.each([
+    ["with room for it", "@@ -1,9 +1,9 @@\n fn\n\n- item\n- next", "bulletList"],
+    ["with no old lines", "@@ -0,0 +1,5 @@\n+foo\n\n- item\n- next", "bulletList"],
+    ["straddling the old range", "@@ -1,3 +1,5 @@\n fn\n\n- [ ] run\n- [ ] update", "taskList"],
+  ])("reads a list below a cut-off hunk %s", (_kind, value, type) => {
+    const { content } = buildDocJson(value, () => ({ label: "", description: null }));
+    expect(content.at(-1)).toMatchObject({ type, content: [{}, {}] });
+  });
+
+  it("keeps changed lines in a complete pasted diff literal", () => {
+    const diff =
+      "diff --git a/a.txt b/a.txt\nindex 1111111..2222222 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n \n-old line\n+new line\n";
+    const { content } = buildDocJson(diff, () => ({ label: "", description: null }));
+    expect(content.some((node) => node.type === "bulletList" || node.type === "orderedList")).toBe(
+      false,
+    );
+    const hunk = "@@ -20,3 +20,3 @@\n function cn() {\n-  return a;\n+  return b;\n }";
+    expect(roundTrip(hunk).value).toBe(hunk);
+    const hunkContent = buildDocJson(hunk, () => ({ label: "", description: null })).content;
+    expect(hunkContent.some((node) => node.type === "bulletList")).toBe(false);
+  });
+
+  it("detects values ending in a divider or closed code block", () => {
+    expect(endsWithDividerOrClosedCodeBlock("---")).toBe(true);
+    expect(endsWithDividerOrClosedCodeBlock("text\n```js\nconst x = 1;\n```")).toBe(true);
+    expect(endsWithDividerOrClosedCodeBlock("text\n```js\nconst x = 1;")).toBe(false);
+    expect(endsWithDividerOrClosedCodeBlock("not a divider")).toBe(false);
+  });
+
+  it("keeps a rule when a chip is inserted on the empty line below it", () => {
+    const skillLabelFor = (name: string) => ({ label: name, description: null });
+    const doc = ProseMirrorNode.fromJSON(schema, buildDocJson("---", skillLabelFor));
+    const map = serializeEditorDoc(doc);
+    const caret = flatToMarkdown(map, pmToFlat(map, TextSelection.atEnd(doc).from));
+    const { prompt } = insertInlineContextReference(map.value, caret, {
+      kind: "image",
+      contextId: "image_1",
+      label: "shot.png",
+    });
+    const blocks = buildDocJson(prompt, skillLabelFor).content.map((node) => node.type);
+    expect(blocks).toEqual(["horizontalRule", "paragraph"]);
   });
 
   it("applies a shared mark to text on both sides of a chip", () => {
@@ -555,7 +605,7 @@ describe("composer rich text document model", () => {
     "- **bold** item with @README.md",
     "- [ ] task\n- bullet after",
     "- bullet\n- [x] task after",
-    "para\n- item\npara",
+    "para\n- item\n\npara",
     "\t- tab indented\n\t- again",
     "  - leading indent only",
     "- item\n\n- after a blank",
@@ -672,7 +722,7 @@ describe("composer rich text document model", () => {
     "* * *",
     "-----",
     "---   ",
-    "text\n---\nmore",
+    "text\n\n---\nmore",
     "- item\n---\n- item two",
     "```\n---\n```",
     "--",
@@ -718,7 +768,7 @@ describe("composer rich text document model", () => {
 
   it.each([
     ["---", "---"],
-    ["a\n---", "a\n---"],
+    ["a\n---", "a\n\n---"],
     ["---\n", "---"],
   ])("gives the caret a line after the final rule of %j, written %j", (value, expected) => {
     const map = roundTrip(value);
@@ -917,6 +967,31 @@ describe("serializeSelection", () => {
   it("keeps the nesting of an item and its children", () => {
     expect(copy("- p\n  - a\n  - b", "p", "a")).toBe("- p\n  - a");
   });
+
+  it.each([
+    "- one\n- two",
+    "3) one\n4) two",
+    "- [ ] one\n- [x] two",
+    "first\n# two",
+    "first\n> two",
+  ])(
+    "does not copy the next block's markers when selection ends just before its text: %j",
+    (source) => {
+      const doc = ProseMirrorNode.fromJSON(
+        schema,
+        buildDocJson(source, (name) => ({ label: name, description: null })),
+      );
+      let from: number | undefined;
+      let to: number | undefined;
+      doc.descendants((node, pos) => {
+        if (!node.isText) return;
+        from ??= pos;
+        if (node.text === "two") to = pos;
+      });
+      expect(to).toBeDefined();
+      expect(serializeSelection(doc, from!, to!)).toBe(`${source.split("\n")[0]}\n`);
+    },
+  );
 });
 
 describe("pasting into a list item or quote", () => {

@@ -27,6 +27,7 @@ import {
   taskToDraft,
   changeDraftProject,
   moveDraftToThread,
+  rebaseTaskDraft,
   scheduledTaskDestinationThreads,
   unbindDraftFromThread,
 } from "./scheduledTasksSettings.logic";
@@ -529,6 +530,31 @@ it.each(["12-hour", "24-hour"] as const)(
     );
   },
 );
+it("rebases live task edits while keeping the user's title change", () => {
+  const original = taskToDraft({
+    ...legacyTask,
+    title: "Old title",
+    prompt: "Old prompt",
+    enabled: true,
+  });
+  const rebased = rebaseTaskDraft(
+    {
+      base: original,
+      draft: { ...original, title: "New title" },
+    },
+    {
+      ...legacyTask,
+      title: "Old title",
+      prompt: "Prompt from another client",
+      enabled: false,
+      updatedAt: "2026-09-18T00:00:00.000Z",
+    },
+  );
+  expect(rebased.draft.title).toBe("New title");
+  expect(rebased.draft.prompt).toBe("Prompt from another client");
+  expect(rebased.draft.enabled).toBe(false);
+});
+
 it("labels the weekdays a schedule runs on, whatever order or repeats it stores", () => {
   const label = (weekdays: Array<number>) =>
     scheduleLabel({ type: "fixed_time", timeOfDay: "09:00", weekdays }, "24-hour");

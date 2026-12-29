@@ -180,6 +180,23 @@ it("renders the pull request number in the compact tabular badge", async () => {
   expect(badge.element().querySelector("span span")).toHaveClass("max-w-16", "truncate");
 });
 
+it("shows a detached checkout in a configured branch slot", async () => {
+  const f = fixture("card");
+  await using screen = await render(
+    f.element({
+      thread: { ...f.props.thread, branch: null, worktreePath: "/worktrees/feature" },
+      layout: {
+        top: [{ id: "title", form: null, key: "title" }],
+        middle: [{ id: "branch", form: null, key: "branch" }],
+        bottom: [],
+        hidden: [],
+        keepLines: [],
+      },
+    }),
+  );
+  await expect.element(screen.getByText("Detached HEAD", { exact: true })).toBeVisible();
+});
+
 it("reserves card rows at a 20px interface font size", async () => {
   const root = document.documentElement;
   const previousFontSize = root.style.fontSize;

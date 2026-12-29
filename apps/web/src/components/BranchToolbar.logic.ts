@@ -9,6 +9,7 @@ import {
 import * as Schema from "effect/Schema";
 import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
+import { translateCurrent } from "../i18n";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@t3tools/shared/git";
@@ -28,13 +29,38 @@ function refSearchMatches(name: string, query: string) {
   );
 }
 
+const MISSING_WORKTREE_PREFIX =
+  "Worktree missing. If moved: git worktree repair <new folder>. If deleted: git worktree remove <folder>. Folder: ";
+const PRE_PUSH_HOOK =
+  /^The pre-push hook (.+)\. Push this branch from a terminal to see its output\.$/;
+
+function localizeGitDetail(detail: string): string {
+  if (detail.startsWith(MISSING_WORKTREE_PREFIX)) {
+    return translateCurrent(`${MISSING_WORKTREE_PREFIX}{folder}`, {
+      folder: detail.slice(MISSING_WORKTREE_PREFIX.length),
+    });
+  }
+  const hook = PRE_PUSH_HOOK.exec(detail);
+  if (hook !== null) {
+    const status = hook[1]!.replace(/^exited with status (\d+)$/, (_, code: string) =>
+      translateCurrent("exited with status {code}", { code }),
+    );
+    return translateCurrent(
+      "The pre-push hook {status}. Push this branch from a terminal to see its output.",
+      { status: translateCurrent(status) },
+    );
+  }
+  return translateCurrent(detail);
+}
+
 // A toast clamps to a few lines, so Git failures show their sanitized detail
 // rather than the message's operation and cwd prefix.
 export function toBranchActionErrorMessage(error: unknown): string {
   if (isGitCommandError(error)) {
-    return error.reason === undefined ? error.detail : `${error.detail} (${error.reason})`;
+    const detail = localizeGitDetail(error.detail);
+    return error.reason === undefined ? detail : `${detail} (${error.reason})`;
   }
-  return error instanceof Error ? error.message : "An error occurred.";
+  return error instanceof Error ? error.message : translateCurrent("An error occurred.");
 }
 
 export interface EnvironmentOption {
@@ -91,14 +117,15 @@ export function shouldShowComposerContextStrip(input: {
   isDraftHeroState: boolean;
   persistInActiveThreads: boolean;
   hasActiveProject: boolean;
-  isGitRepo: boolean;
+  workspaceModesOffered: boolean;
   showEnvironmentIndicator: boolean;
 }): boolean {
   // A new thread always shows the strip, since it names the permissions the first send uses.
   return (
     input.hasActiveProject &&
     (input.isDraftHeroState ||
-      (input.persistInActiveThreads && (input.isGitRepo || input.showEnvironmentIndicator)))
+      (input.persistInActiveThreads &&
+        (input.workspaceModesOffered || input.showEnvironmentIndicator)))
   );
 }
 

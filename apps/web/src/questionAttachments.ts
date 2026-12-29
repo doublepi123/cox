@@ -10,6 +10,8 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { create } from "zustand";
+
+import { translateCurrent } from "./i18n";
 import {
   type ComposerThreadTarget,
   composerTargetKey,
@@ -23,6 +25,7 @@ import {
   getPreparingComposerImages,
   movePreparingComposerImagesToThread,
 } from "./components/chat/preparingComposerImages";
+import { toastManager } from "./components/ui/toast";
 import { releaseDraftAttachments } from "./lib/attachmentUploadQueue";
 
 export function questionAttachmentDraftPrefix(
@@ -162,8 +165,13 @@ export function moveDraftAttachments(
   const files = draft?.files.filter(wanted) ?? [];
   const attachments = [...images, ...files];
   if (!draft || attachments.length === 0) return [];
-  store.addImages(to, images);
-  store.addFiles(to, files);
+  const dropped: Array<string> = [];
+  store.addImages(to, images, {
+    onCapacityExceeded: (image) => dropped.push(image.name),
+  });
+  store.addFiles(to, files, {
+    onCapacityExceeded: (file) => dropped.push(file.name),
+  });
   const destination = useComposerDraftStore.getState().getComposerDraft(to);
   const arrived = new Set(
     [...(destination?.images ?? []), ...(destination?.files ?? [])].map(({ id }) => id),
@@ -172,6 +180,16 @@ export function moveDraftAttachments(
   void store.appendPersistedAttachments(to, images, draft.persistedAttachments);
   releaseDraftAttachments(attachments.filter(({ id }) => !arrived.has(id)));
   store.removeMovedAttachments(from, new Set(attachments.map(({ id }) => id)));
+  if (dropped.length > 0) {
+    toastManager.add({
+      type: "warning",
+      title: translateCurrent("Some attachments were not restored"),
+      description: translateCurrent(
+        "{names} could not be restored: the composer is at its {max}-attachment limit.",
+        { names: dropped.join(", "), max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS },
+      ),
+    });
+  }
   return attachments.filter(({ id }) => arrived.has(id)).map(({ id }) => id);
 }
 

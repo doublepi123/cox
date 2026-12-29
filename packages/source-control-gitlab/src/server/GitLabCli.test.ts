@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ChildProcessSpawner } from "effect/process";
 
-import { VcsProcessExitError } from "@t3tools/contracts";
+import { VcsProcessExitError, VcsProcessTimeoutError } from "@t3tools/contracts";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -45,6 +45,27 @@ layer("GitLabCli.layer", (it) => {
           env: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
         }),
       );
+    }),
+  );
+
+  it.effect("reports a GitLab CLI timeout with its timeout detail", () =>
+    Effect.gen(function* () {
+      mockedRun.mockReturnValueOnce(
+        Effect.fail(
+          new VcsProcessTimeoutError({
+            operation: "GitLabCli.execute",
+            command: "glab",
+            cwd: "/repo",
+            timeoutMs: 45_000,
+          }),
+        ),
+      );
+      const glab = yield* GitLabCli.GitLabCli;
+      const error = yield* glab
+        .execute({ cwd: "/repo", args: ["mr", "view", "42"] })
+        .pipe(Effect.flip);
+      assert.strictEqual(error._tag, "GitLabCliTimeoutError");
+      assert.include(error.message, "45000ms");
     }),
   );
 

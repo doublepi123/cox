@@ -388,6 +388,11 @@ function dynamicToolOutputText(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
 ): string | null {
   const output = item.output;
+  // Text output is already readable; only a structured read would print as JSON.
+  if (textFromBlocks(output, 0, []) === null) {
+    const excerpt = fileReadExcerpt(item, MAX_FILE_READ_OUTPUT_LINES);
+    if (excerpt) return excerpt.lines.join("\n") || null;
+  }
   if (!isRecord(output) || !(MCP_APP_OUTPUT_KEY in output) || !("result" in output)) {
     return formatToolValue(output, viewedImagePreviewPath(item.viewedImagePath) !== undefined);
   }
@@ -396,6 +401,7 @@ function dynamicToolOutputText(
 }
 
 const MAX_FILE_READ_LINES = 2_000;
+const MAX_FILE_READ_OUTPUT_LINES = 100_000;
 
 export interface FileReadExcerpt {
   readonly path: string;
@@ -408,13 +414,10 @@ function positiveReadLine(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-function splitFileReadLines(text: string, expectedCount?: number) {
-  const lines = text.split(/\r?\n/, MAX_FILE_READ_LINES + 2);
+function splitFileReadLines(text: string, expectedCount?: number, maxLines = MAX_FILE_READ_LINES) {
+  const lines = text.split(/\r?\n/, maxLines + 2);
   if (lines.at(-1) === "" && lines.length !== expectedCount) lines.pop();
-  if (
-    lines.length > MAX_FILE_READ_LINES ||
-    (expectedCount !== undefined && lines.length !== expectedCount)
-  ) {
+  if (lines.length > maxLines || (expectedCount !== undefined && lines.length !== expectedCount)) {
     return null;
   }
   return lines;
@@ -440,7 +443,10 @@ function numberedFileReadLines(lines: ReadonlyArray<string>, prefix: RegExp, sta
 const COLON_READ_LINE = /^ *(\d+): ?(.*)$/s;
 const TAB_READ_LINE = /^ *(\d+) *\t(.*)$/s;
 
-export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt | null {
+export function fileReadExcerpt(
+  item: OrchestrationV2TurnItem,
+  maxLines = MAX_FILE_READ_LINES,
+): FileReadExcerpt | null {
   if (item.type !== "dynamic_tool" || item.status !== "completed" || item.outputOmitted) {
     return null;
   }
@@ -467,7 +473,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     grokFile.absolute_path &&
     typeof grokFile.raw_output === "string"
   ) {
-    const lines = splitFileReadLines(grokFile.raw_output);
+    const lines = splitFileReadLines(grokFile.raw_output, undefined, maxLines);
     if (!lines) return null;
     const first = positiveReadLine(grokFile.offset) ?? start;
     if (!Number.isSafeInteger(first + lines.length - 1)) return null;
@@ -488,7 +494,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
   ) {
     const startLine = positiveReadLine(file.startLine);
     const count = typeof file.numLines === "number" ? file.numLines : undefined;
-    const lines = splitFileReadLines(file.content, count);
+    const lines = splitFileReadLines(file.content, count, maxLines);
     if (!startLine || !lines || !Number.isSafeInteger(startLine + lines.length - 1)) return null;
     const total = positiveReadLine(file.totalLines);
     const partial =
@@ -502,7 +508,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     typeof output.totalLines === "number" &&
     typeof output.fileSize === "number"
   ) {
-    const lines = splitFileReadLines(output.content);
+    const lines = splitFileReadLines(output.content, undefined, maxLines);
     return lines ? { path, startLine: null, lines } : null;
   }
 
@@ -512,7 +518,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
       typeof output?.message === "string" ? output.message : (raw ?? ""),
     );
   if (envelope?.[1] !== undefined && envelope[2] !== undefined) {
-    const lines = splitFileReadLines(envelope[2]);
+    const lines = splitFileReadLines(envelope[2], undefined, maxLines);
     return lines
       ? { path: path ?? envelope[1], startLine: lines.length > 0 && bounded ? start : null, lines }
       : null;
@@ -645,9 +651,7 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
     case "command_execution":
       return item.output?.trim() ? prettyJsonText(item.output) || null : null;
     case "dynamic_tool":
-      return item.outputOmitted === true
-        ? null
-        : formatToolValue(item.output, item.viewedImagePath !== undefined);
+      return item.outputOmitted === true ? null : dynamicToolOutputText(item);
     case "file_search":
       return (
         fileSearchFailureText(item) ??

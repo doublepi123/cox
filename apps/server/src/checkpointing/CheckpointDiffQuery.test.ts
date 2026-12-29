@@ -739,6 +739,191 @@ it.effect("reads no repository patch once the diff budget is spent", () => {
   }).pipe(Effect.provide(layer));
 });
 
+it.effect("uses repository diffs for a single failed turn, but refuses a multi-turn range", () => {
+  const repoScopeId = CheckpointScopeId.make("scope:checkpoint-diff-v2:repo");
+  const rootBase = CheckpointRef.make("refs/t3/test/root-base");
+  const rootTurn1 = CheckpointRef.make("refs/t3/test/root-turn-1");
+  const rootError = CheckpointRef.make("refs/t3/test/root-error");
+  const repoBase = CheckpointRef.make("refs/t3/test/repo-base");
+  const repoHead = CheckpointRef.make("refs/t3/test/repo-head");
+  const layer = layerFor({
+    projection: Effect.succeed({
+      runs: [
+        { id: firstRunId, ordinal: 1, status: "completed" },
+        { id: secondRunId, ordinal: 2, status: "completed" },
+      ],
+      checkpointScopes: [
+        { id: firstScopeId, runId: firstRunId, kind: "root_run", cwd: "/repo" },
+        {
+          id: repoScopeId,
+          runId: firstRunId,
+          kind: "manual",
+          cwd: "/repo/nested",
+          label: "nested",
+          repositoryPath: "/repo/nested",
+        },
+      ],
+      checkpoints: [
+        {
+          scopeId: firstScopeId,
+          runId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          status: "ready",
+          ref: rootBase,
+        },
+        {
+          scopeId: firstScopeId,
+          runId: firstRunId,
+          ordinalWithinScope: 1,
+          appRunOrdinal: 1,
+          status: "ready",
+          ref: rootTurn1,
+        },
+        {
+          scopeId: firstScopeId,
+          runId: secondRunId,
+          ordinalWithinScope: 2,
+          appRunOrdinal: 2,
+          status: "error",
+          ref: rootError,
+        },
+        {
+          scopeId: repoScopeId,
+          runId: null,
+          ordinalWithinScope: 1,
+          appRunOrdinal: null,
+          status: "ready",
+          ref: repoBase,
+        },
+        {
+          scopeId: repoScopeId,
+          runId: secondRunId,
+          ordinalWithinScope: 2,
+          appRunOrdinal: null,
+          status: "ready",
+          ref: repoHead,
+        },
+      ],
+    }),
+    diffCheckpoints: (input) =>
+      Effect.succeed(
+        input.format === "numstat"
+          ? "1\t0\tfile.ts\0"
+          : `patch of ${input.cwd} (${input.fromCheckpointRef}..${input.toCheckpointRef})`,
+      ),
+  });
+  return Effect.gen(function* () {
+    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+    const single = yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+    assert.strictEqual(single.diff, "");
+    assert.deepEqual(single.repositories, [
+      {
+        name: "nested",
+        repositoryPath: "/repo/nested",
+        relativePath: "nested",
+        diff: `patch of /repo/nested (${repoBase}..${repoHead})`,
+      },
+    ]);
+    const multi = yield* query
+      .getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 })
+      .pipe(Effect.flip);
+    assert.instanceOf(multi, CheckpointTurnRangeUnavailableError);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("uses a failed repository start when its ref was saved by a later capture", () => {
+  const repoScopeId = CheckpointScopeId.make("scope:checkpoint-diff-v2:failed-repo");
+  const rootBase = CheckpointRef.make("refs/t3/test/root-base-saved");
+  const failedStart = CheckpointRef.make("refs/t3/test/failed-repo-start");
+  const repoHead = CheckpointRef.make("refs/t3/test/repo-head-saved");
+  const calls: Array<CheckpointStore.DiffCheckpointsInput> = [];
+  const layer = layerFor({
+    projection: Effect.succeed({
+      runs: [
+        { id: firstRunId, ordinal: 1, status: "completed" },
+        { id: secondRunId, ordinal: 2, status: "completed" },
+      ],
+      checkpointScopes: [
+        { id: firstScopeId, runId: firstRunId, kind: "root_run", cwd: "/repo" },
+        {
+          id: repoScopeId,
+          runId: firstRunId,
+          kind: "manual",
+          cwd: "/repo/nested",
+          label: "nested",
+          repositoryPath: "/repo/nested",
+        },
+      ],
+      checkpoints: [
+        {
+          scopeId: firstScopeId,
+          runId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          status: "ready",
+          ref: rootBase,
+        },
+        {
+          scopeId: firstScopeId,
+          runId: secondRunId,
+          ordinalWithinScope: 1,
+          appRunOrdinal: 2,
+          status: "ready",
+          ref: secondRef,
+        },
+        {
+          scopeId: repoScopeId,
+          runId: null,
+          ordinalWithinScope: 1,
+          appRunOrdinal: null,
+          status: "error",
+          ref: failedStart,
+        },
+        {
+          scopeId: repoScopeId,
+          runId: secondRunId,
+          ordinalWithinScope: 2,
+          appRunOrdinal: null,
+          status: "ready",
+          ref: repoHead,
+        },
+      ],
+    }),
+    hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(checkpointRef === failedStart),
+    diffCheckpoints: (input) =>
+      Effect.sync(() => {
+        calls.push(input);
+        if (input.format === "numstat") return "1\t0\tfile.ts\0";
+        return input.cwd === "/repo/nested"
+          ? `nested patch (${input.fromCheckpointRef}..${input.toCheckpointRef})`
+          : `root patch (${input.fromCheckpointRef}..${input.toCheckpointRef})`;
+      }),
+  });
+  return Effect.gen(function* () {
+    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+    const result = yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+    assert.strictEqual(result.diff, `root patch (${rootBase}..${secondRef})`);
+    assert.deepEqual(result.repositories, [
+      {
+        name: "nested",
+        repositoryPath: "/repo/nested",
+        relativePath: "nested",
+        diff: `nested patch (${failedStart}..${repoHead})`,
+      },
+    ]);
+    assert.isTrue(
+      calls.some(
+        (input) =>
+          input.cwd === "/repo/nested" &&
+          input.format !== "numstat" &&
+          input.fromCheckpointRef === failedStart &&
+          input.toCheckpointRef === repoHead,
+      ),
+    );
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("answers a turn in a folder that is not a repository with an empty patch", () => {
   const projection = makeProjection();
   const layer = layerFor({

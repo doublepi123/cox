@@ -296,6 +296,117 @@ export function taskToDraft(task: ScheduledTask): DraftState {
   };
 }
 
+type DraftField = keyof DraftState;
+
+export interface RebasedTaskDraft {
+  readonly base: DraftState;
+  readonly draft: DraftState;
+}
+
+const sameDraftValue = (left: unknown, right: unknown) =>
+  JSON.stringify(left, (_key, value) => (value instanceof Set ? [...value].toSorted() : value)) ===
+  JSON.stringify(right, (_key, value) => (value instanceof Set ? [...value].toSorted() : value));
+
+const takeRemoteFields = (
+  session: RebasedTaskDraft,
+  keys: ReadonlyArray<DraftField>,
+  remote: DraftState,
+): RebasedTaskDraft => {
+  const values: Partial<DraftState> = {};
+  for (const key of keys) {
+    (values as Record<string, unknown>)[key] = remote[key];
+  }
+  return { base: { ...session.base, ...values }, draft: { ...session.draft, ...values } };
+};
+
+const rebaseDraftGroups = (
+  groups: ReadonlyArray<ReadonlyArray<DraftField>>,
+  session: RebasedTaskDraft,
+  remote: DraftState,
+): RebasedTaskDraft => {
+  let rebased = session;
+  for (const keys of groups) {
+    if (keys.some((key) => !sameDraftValue(session.base[key], session.draft[key]))) {
+      const baseline = keys.find((key) => String(key).startsWith("saved"));
+      if (baseline !== undefined) {
+        rebased = {
+          base: rebased.base,
+          draft: { ...rebased.draft, [baseline]: remote[baseline] },
+        };
+      }
+      continue;
+    }
+    if (keys.every((key) => sameDraftValue(session.base[key], remote[key]))) continue;
+    rebased = takeRemoteFields(rebased, keys, remote);
+  }
+  return rebased;
+};
+
+export function rebaseTaskDraft(session: RebasedTaskDraft, task: ScheduledTask): RebasedTaskDraft {
+  const remote = taskToDraft(task);
+  let next = rebaseDraftGroups(
+    [
+      ["title"],
+      ["prompt"],
+      ["enabled"],
+      ["runtimeMode"],
+      ["interactionMode"],
+      ["sendMode"],
+      ["gateScript"],
+      ["modelSelection"],
+    ],
+    session,
+    remote,
+  );
+  const destinationGroups: ReadonlyArray<ReadonlyArray<DraftField>> =
+    remote.projectId === session.base.projectId &&
+    session.draft.projectId === session.base.projectId
+      ? [
+          ["projectId", "threadId", "threadMode"],
+          ["workspaceMode", "baseRef", "startFromOrigin", "existingWorktreePath"],
+        ]
+      : [
+          [
+            "projectId",
+            "threadId",
+            "threadMode",
+            "workspaceMode",
+            "baseRef",
+            "startFromOrigin",
+            "existingWorktreePath",
+          ],
+        ];
+  next = rebaseDraftGroups(destinationGroups, next, remote);
+  const scheduleGroups: ReadonlyArray<ReadonlyArray<DraftField>> = [
+    ["timeOfDay"],
+    ["runAtLocal"],
+    ["weekdays"],
+    ["intervalMinutes"],
+    [
+      "signatureEnabled",
+      "signatureHeader",
+      "signatureEncoding",
+      "signaturePrefix",
+      "signatureSecret",
+    ],
+    ["maxDeliveryAgeMinutes"],
+    ["replayKey", "savedReplayKey"],
+    ["coalesceKey", "savedCoalesceKey"],
+    ["coalesceWindowSeconds", "savedCoalesceWindowSeconds"],
+    ["filters", "savedFilters"],
+  ];
+  if (
+    next.base.scheduleMode === next.draft.scheduleMode &&
+    next.draft.scheduleMode === remote.scheduleMode
+  ) {
+    return rebaseDraftGroups(scheduleGroups, next, remote);
+  }
+  const keys: ReadonlyArray<DraftField> = ["scheduleMode", ...scheduleGroups.flat()];
+  return keys.every((key) => sameDraftValue(next.base[key], next.draft[key]))
+    ? takeRemoteFields(next, keys, remote)
+    : next;
+}
+
 export function moveDraftToThread(
   draft: DraftState,
   thread: { readonly id: ThreadId; readonly projectId: ProjectId },

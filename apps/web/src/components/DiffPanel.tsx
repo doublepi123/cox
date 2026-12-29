@@ -71,6 +71,7 @@ import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { DIFF_PANEL_MOBILE_MEDIA_QUERY } from "../rightPanelLayout";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { ChatMarkdownAssetImage } from "./chat/ChatMarkdownMedia";
@@ -122,6 +123,7 @@ import {
   ComboboxItem,
   ComboboxList,
   ComboboxPopup,
+  ComboboxStatus,
   ComboboxTrigger,
 } from "./ui/combobox";
 import {
@@ -320,6 +322,7 @@ export default function DiffPanel({
   );
   const [hideTestFiles, setHideTestFiles] = useHideTestFiles();
   const [baseRefQuery, setBaseRefQuery] = useState("");
+  const baseRefSearch = sanitizeNewRefName(baseRefQuery);
   const [baseRefPickerOpen, setBaseRefPickerOpen] = useState(false);
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
@@ -906,7 +909,7 @@ export default function DiffPanel({
             cwd: branchRefsTarget.cwd,
             includeMatchingRemoteRefs: true,
             refKind: "local",
-            ...(baseRefQuery.trim().length > 0 ? { query: baseRefQuery.trim() } : {}),
+            ...(baseRefSearch.length > 0 ? { query: baseRefSearch } : {}),
             limit: 100,
           },
         })
@@ -920,12 +923,16 @@ export default function DiffPanel({
             cwd: branchRefsTarget.cwd,
             includeMatchingRemoteRefs: true,
             refKind: "remote",
-            ...(baseRefQuery.trim().length > 0 ? { query: baseRefQuery.trim() } : {}),
+            ...(baseRefSearch.length > 0 ? { query: baseRefSearch } : {}),
             limit: 100,
           },
         })
       : null,
   );
+  const isLoadingBaseRefs = [localBranchRefs, remoteBranchRefs].some(
+    (refs) => refs.isPending && refs.data === null,
+  );
+  const baseRefsError = localBranchRefs.error ?? remoteBranchRefs.error;
   const baseRefChoices = buildBaseRefChoices(
     localBranchRefs.data?.refs.filter((ref) => ref.name !== selectedGitSource?.headRef) ?? [],
     remoteBranchRefs.data?.refs ?? [],
@@ -940,7 +947,7 @@ export default function DiffPanel({
   );
   const baseRefItems = [AUTOMATIC_BASE_REF, ...baseRefChoiceByItem.keys()];
   const filteredBaseRefItems = [
-    ...(baseRefQuery.trim().length === 0 ? [AUTOMATIC_BASE_REF] : []),
+    ...(baseRefSearch.length === 0 ? [AUTOMATIC_BASE_REF] : []),
     ...matchingBaseRefChoices.map(valueForBaseRefChoice),
   ];
   const canSelectBranchBase = canReadFiles && selectedGitScope === "branch";
@@ -1079,18 +1086,25 @@ export default function DiffPanel({
   const diffLineStat = sourceLineStat ?? getDiffLineStat(renderableFiles);
   const fileTreeEntries = diffFileTreeEntries(renderableFiles.filter(isFileShown));
   const codeViewReveal = useCodeViewFileReveal();
+  const loadPlaceholderFile = useStableCallback((fileKey: string) => {
+    const file = renderableFileEntries.find((entry) => entry.fileKey === fileKey);
+    if (!file?.fileDiff.cacheKey?.endsWith(":pending")) return false;
+    requestFile(resolveFileDiffPath(file.fileDiff));
+    return true;
+  });
   // Lazy files that sat above the saved position load again only when asked for.
   const codeViewScroll = useCodeViewScrollRestore(
     collapseScopeKey,
     !isRefreshingDiff && remainingFileCount === 0,
     remainingFileCount > 0 ? () => loadNextFiles("restore") : null,
+    loadPlaceholderFile,
   );
   const attachCodeView = useStableCallback((handle: AnnotatableCodeViewHandle | null) => {
     codeViewScroll.attach(handle);
     codeViewReveal.attach(handle);
   });
   const flushCodeView = useStableCallback(() => {
-    codeViewScroll.flush();
+    codeViewScroll.flushAfterRender();
     codeViewReveal.flush();
   });
   const revealDiffFile = (filePath: string) => {
@@ -1297,8 +1311,9 @@ export default function DiffPanel({
   };
   const selectGitRepository = (value: string) => {
     const nextPath = value === THREAD_FOLDER ? null : value;
-    if (nextPath === (gitRepository?.repositoryPath ?? null)) return;
+    // Saved even when already shown: an unsaved default moves to the repository changed last.
     if (panelThreadRef) useDiffPanelStore.getState().selectGitRepository(panelThreadRef, nextPath);
+    if (nextPath === (gitRepository?.repositoryPath ?? null)) return;
     // A commit or base ref of the repository being left means nothing in the next one.
     if (selectedCommitSha === null && rememberedBaseRef === null) return;
     selectBranchBaseRef(null);
@@ -1693,6 +1708,7 @@ export default function DiffPanel({
               <ComboboxPopup align="start" width="diff">
                 <ComboboxSearchInput
                   dir="ltr"
+                  pending={isLoadingBaseRefs}
                   placeholder={t("Search refs...")}
                   value={baseRefQuery}
                   onChange={(event) => setBaseRefQuery(event.target.value)}
@@ -1704,7 +1720,11 @@ export default function DiffPanel({
                     <span className="text-right">{t("Remote")}</span>
                   </div>
                 </div>
-                <ComboboxEmpty>{t("No matching refs.")}</ComboboxEmpty>
+                <ComboboxEmpty>
+                  {isLoadingBaseRefs
+                    ? t("Loading refs...")
+                    : baseRefsError === null && <>{t("No matching refs.")}</>}
+                </ComboboxEmpty>
                 <ComboboxList limit="compact">
                   {(item: string) => {
                     if (item === AUTOMATIC_BASE_REF) {
@@ -1764,6 +1784,7 @@ export default function DiffPanel({
                     );
                   }}
                 </ComboboxList>
+                {baseRefsError ? <ComboboxStatus>{baseRefsError}</ComboboxStatus> : null}
               </ComboboxPopup>
             </Combobox>
           </div>

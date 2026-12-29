@@ -50,7 +50,14 @@ describe("openCodeToolTurnItem", () => {
       name: "deletion",
       toolName: "edit",
       input: { oldString: "old\n", newString: "", newText: "fallback" },
-      expected: { oldStr: "old\n", newStr: "" },
+      expected: { oldStr: "old\n", newStr: "", operation: "edit" },
+    },
+    {
+      name: "statusless create",
+      toolName: "write",
+      input: { content: "new\n" },
+      completedMetadata: { exists: false },
+      expected: { newStr: "new\n", operation: "create" },
     },
     {
       name: "whitespace replacement",
@@ -64,33 +71,36 @@ describe("openCodeToolTurnItem", () => {
       input: { content: "" },
       expected: { newStr: "" },
     },
-  ])("preserves exact file content for $name", ({ toolName, input, expected }) => {
-    const item = openCodeToolTurnItem(
-      {
-        id: TurnItemId.make("tool-item"),
-        threadId: ThreadId.make("thread"),
-        runId: null,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 0,
-        status: "completed",
-        title: toolName,
-        startedAt: null,
-        completedAt: null,
-        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
-      },
-      {
-        name: toolName,
-        input: { filePath: "src/index.ts", ...input },
-        output: undefined,
-        completedMetadata: undefined,
-      },
-    );
-    expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });
-  });
+  ])(
+    "preserves exact file content for $name",
+    ({ toolName, input, completedMetadata, expected }) => {
+      const item = openCodeToolTurnItem(
+        {
+          id: TurnItemId.make("tool-item"),
+          threadId: ThreadId.make("thread"),
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "completed",
+          title: toolName,
+          startedAt: null,
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+        },
+        {
+          name: toolName,
+          input: { filePath: "src/index.ts", ...input },
+          output: undefined,
+          completedMetadata: completedMetadata ?? undefined,
+        },
+      );
+      expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });
+    },
+  );
 
   it.each([
     ["running", "patch", "*** Update File: src/my file.ts\r\n@@\r\n-old\r\n+new", "src/my file.ts"],

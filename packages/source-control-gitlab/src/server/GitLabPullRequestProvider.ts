@@ -440,9 +440,7 @@ export const make = Effect.gen(function* () {
     rerunChecks: (input) => cli.rerunChecks(input).pipe(Effect.mapError(fail("rerunChecks"))),
 
     getChangeRequestPreview: (input) =>
-      cli
-        .getMergeRequestDetail({ ...input, maintainerEdits: false })
-        .pipe(Effect.mapError(fail("getChangeRequestPreview"))),
+      cli.getMergeRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
     getChangeRequestSummary: (input) =>
       Effect.all(

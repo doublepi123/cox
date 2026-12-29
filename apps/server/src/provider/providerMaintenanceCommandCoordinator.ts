@@ -28,36 +28,67 @@ const hash = (value: string) => hashTelemetryId(value).slice(0, 32);
 const machineLockFile = (path: Path.Path, lockKey: string) =>
   path.join(lockDirectory(), hash(lockKey));
 
+const acquireMachineLock = (fileSystem: FileSystem.FileSystem, path: Path.Path, lockKey: string) =>
+  Effect.acquireRelease(
+    Effect.gen(function* () {
+      const file = machineLockFile(path, lockKey);
+      yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
+      return yield* Effect.tryPromise({
+        try: () => lock(file, { realpath: false, stale: 30_000, update: 10_000 }),
+        catch: (cause) => new MachineLockError({ cause }),
+      });
+    }),
+    (unlock) => Effect.promise(() => unlock().catch(() => undefined)),
+  );
+
+const isMachineLockError = Schema.is(MachineLockError);
+const heldByInstaller = (error: unknown) =>
+  isMachineLockError(error) &&
+  typeof error.cause === "object" &&
+  error.cause !== null &&
+  "code" in error.cause &&
+  error.cause.code === "ELOCKED";
+
+export const runUnlessUpdating = Effect.fn("runUnlessUpdating")(function* <E, R>(
+  key: string,
+  run: Effect.Effect<void, E, R>,
+) {
+  const available = yield* acquireMachineLock(
+    yield* FileSystem.FileSystem,
+    yield* Path.Path,
+    key,
+  ).pipe(
+    Effect.as(true),
+    Effect.catch((error) =>
+      heldByInstaller(error)
+        ? Effect.succeed(false)
+        : Effect.logWarning("Could not lock provider refresh", error).pipe(Effect.as(false)),
+    ),
+  );
+  if (available) yield* run;
+  return available;
+}, Effect.scoped);
+
 const withMachineLock = <A, E, R>(
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   lockKey: string,
   run: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => {
-  const acquire = Effect.gen(function* () {
-    const file = machineLockFile(path, lockKey);
-    yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
-    return yield* Effect.tryPromise({
-      try: () => lock(file, { realpath: false, stale: 30_000, update: 10_000 }),
-      catch: (cause) => new MachineLockError({ cause }),
-    });
-  }).pipe(
-    Effect.catch((error) =>
-      Effect.logWarning("Could not lock provider installation", error).pipe(Effect.as(null)),
-    ),
+): Effect.Effect<A, E, R> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      while (true) {
+        const result = yield* acquireMachineLock(fileSystem, path, lockKey).pipe(Effect.result);
+        if (result._tag === "Success") break;
+        if (!heldByInstaller(result.failure)) {
+          yield* Effect.logWarning("Could not lock provider installation", result.failure);
+          break;
+        }
+        yield* Effect.sleep("250 millis");
+      }
+      return yield* run;
+    }),
   );
-  return Effect.scoped(
-    acquire.pipe(
-      Effect.flatMap((release) =>
-        release === null
-          ? run
-          : Effect.acquireRelease(Effect.succeed(release), (unlock) =>
-              Effect.promise(() => unlock().catch(() => undefined)),
-            ).pipe(Effect.andThen(run)),
-      ),
-    ),
-  );
-};
 
 const WORK_LEASE_PREFIX = "work-";
 const WORK_LEASE_STALE_MS = 60_000;

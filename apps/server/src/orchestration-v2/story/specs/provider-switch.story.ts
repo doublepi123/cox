@@ -1,7 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ChatAttachmentId, ChatFileAttachment, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  ChatAttachmentId,
+  ChatFileAttachment,
+  ProviderInstanceId,
+  ScheduledTaskId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import type { ProviderEventBuilder } from "../ProviderEvents.ts";
 import { Provider, Story, Thread } from "../Story.ts";
 
 describe("Spec: Provider Switch & Context Handoff", () => {
@@ -23,6 +30,63 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   });
   const { codex, claude } = story.providers;
+
+  const daily = { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") };
+
+  const askToDelete = (t: ThreadId): ProviderEventBuilder => {
+    const request = Provider.userInputRequest(t, { id: "ask", responseMode: "message" });
+    const questions = [{ id: "q", header: "Clean up", question: "Delete these?", options: [] }];
+    return {
+      ...request,
+      build: (turn, ctx) =>
+        Effect.map(request.build(turn, ctx), (built) => ({
+          ...built,
+          events: built.events.map((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
+              ? { ...event, turnItem: { ...event.turnItem, questions } }
+              : event,
+          ),
+        })),
+    };
+  };
+
+  const scheduledRunAsks = (t: ThreadId) =>
+    [
+      Story.runningTurn(t, "plan the release"),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "check the branches", daily)),
+      Story.turnStarts(t, /check the branches/),
+      Story.emit(askToDelete(t)),
+      Story.emit(Provider.assistantMessage(t, "REPORT_1")),
+      Story.emit(Provider.turnCompleted(t)),
+    ] as const;
+
+  it.effect("[#65699] Send now on a queued answer keeps it for the session that asked", () => {
+    const t = Thread.ref("scheduled-ask-promote");
+    return story(
+      ...scheduledRunAsks(t),
+      Story.when(Thread.send(t, "keep planning")),
+      Story.turnStarts(t, /keep planning$/),
+      Story.when(Thread.queue(t, "then summarize")),
+      Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+      // A turn on another session can't take the answer, so Send now only moves it to the front.
+      Story.when(Thread.promoteQueued(t, 1)),
+      Story.when(Thread.promoteQueued(t)),
+      Story.rejected("OrchestratorDispatchError", /An answer to a scheduled task's question/),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, /Delete these\?\nYes$/),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, "then summarize"),
+      Story.projection(t, ({ runs, messages }) => {
+        const sessionOf = (prompt: RegExp) =>
+          runs.find((run) =>
+            prompt.test(messages.find((message) => message.id === run.userMessageId)?.text ?? ""),
+          )?.providerThreadId;
+        assert.equal(sessionOf(/Delete these\?/), runs[1]?.providerThreadId);
+        assert.equal(sessionOf(/^then summarize$/), runs[0]?.providerThreadId);
+      }),
+    );
+  });
 
   it.effect("hands conversation context to the new provider and back again across switches", () => {
     const t1 = Thread.ref("round-trip-switch");

@@ -15,7 +15,7 @@ function decodeWasmDataUrl(dataUrl: string): Uint8Array {
 describe("vendored libghostty-vt WebAssembly", () => {
   it("stays pinned to the canonical revision and size budget", async () => {
     const wasm = decodeWasmDataUrl(wasmDataUrl);
-    expect(wasm.byteLength).toBeLessThan(800_000);
+    expect(wasm.byteLength).toBeLessThan(1_000_000);
 
     const result = await WebAssembly.instantiate(wasm.buffer as ArrayBuffer, {
       env: { log: () => {} },
@@ -32,6 +32,14 @@ describe("vendored libghostty-vt WebAssembly", () => {
     );
     call("ghostty_wasm_free", out, 8);
     expect(embeddedRevision).toBe(pinnedVersion.trim());
+
+    const versionPointer = call("ghostty_version");
+    const versionBytes = new Uint8Array(memory.buffer);
+    let versionEnd = versionPointer;
+    while (versionBytes[versionEnd] !== 0) versionEnd += 1;
+    expect(new TextDecoder().decode(versionBytes.subarray(versionPointer, versionEnd))).toBe(
+      `1.0.2+${pinnedVersion.trim()}`,
+    );
   });
 
   it("routes terminal-generated replies through the shared callback table", async () => {

@@ -60,8 +60,9 @@ const isChangeRequestCloseCommand = (command: string) =>
 
 // Where a shell starts a command, past `NAME=value` assignments and wrappers like `timeout 60`.
 // A create command anywhere else, as in `echo "gh pr create"`, is text, not a command that runs.
+// Where a shell starts a command, past `NAME=value`, wrappers and `env -u NAME`.
 const COMMAND_START =
-  "(?:^|[;&|({`\\n]|\\b(?:do|then|else)\\s)\\s*(?:(?:\\w+=\\S*|env|time|nohup|timeout\\s+\\S+)\\s+)*";
+  "(?:^|[;&|({`\\n]|\\b(?:do|then|else)\\s)\\s*(?:(?:\\w+=\\S*|env(?:[ \\t]+(?:-u[ \\t]*|--unset(?:=|[ \\t]+))[^\\s\\\\=;&|(){}`'\"<>]+)*|time|nohup|timeout\\s+\\S+)\\s+)*";
 const CREATE_COMMANDS = sourceControlDefinitions.definitions.flatMap(
   ({ kind, changeRequestCreateCommand: command }) =>
     command === undefined
@@ -348,9 +349,11 @@ function siblingChangeRequestUrl(url: string, number: number): string | null {
 function hostUrlFor(link: ThreadPullRequestLink, summary: PullRequestSummary): string | null {
   const url = canonicalizeGitCafePullRequestUrl(summary.url);
   if (url === link.url) return null;
-  return sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number === link.number
-    ? url
-    : null;
+  if (sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number !== link.number) return null;
+  // A link's key is read through its URL, so a URL that changes the key would make the saved
+  // link unfindable. One under a subpath names another repository but leaves the key alone.
+  const key = normalizeThreadPullRequestKey(link);
+  return threadPullRequestKeysEqual({ ...key, url }, key) ? url : null;
 }
 
 function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {

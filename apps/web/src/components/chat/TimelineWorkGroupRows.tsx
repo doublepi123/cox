@@ -341,6 +341,7 @@ function ExpandedWorkGroupEntries({
           role="region"
           aria-label={translateUi("Tool calls")}
           data-tool-group-scroll
+          aria-keyshortcuts="Space Shift+Space"
           style={{
             maxHeight: `calc(min(18rem, 50dvh) + ${expandedContentHeight}px + var(${workGroupOverflowAllowanceVar}, 0px))`,
           }}

@@ -385,7 +385,7 @@ describe("document preview contents", () => {
     );
   });
 
-  it("shows the chosen entry of an RTF drop-down form field that caches no result", () => {
+  it("shows the choice of an RTF drop-down or check box form field that caches no result", () => {
     const field = (form: string, result: string) =>
       String.raw`{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2${form}}}}}{\fldrslt ${result}}}`;
     const html = (source: string) => {
@@ -405,6 +405,17 @@ describe("document preview contents", () => {
     ).toBe(
       "<p data-rtf-whitespace>Colour Grün, size Large, cached <strong>New</strong>, hidden end<br></p>",
     );
+    const box = (state: string) =>
+      String.raw`{\field{\*\fldinst FORMCHECKBOX {\*\formfield{\fftype1${state}}}}{\fldrslt }}`;
+    expect(
+      html(
+        [
+          `Paid ${box(String.raw`\ffres1\ffdefres0`)}`,
+          `sent ${box(String.raw`\ffres0\ffdefres1`)}`,
+          `default ${box(String.raw`\ffres25\ffdefres1`)}${box("")}`,
+        ].join(", "),
+      ),
+    ).toBe("<p data-rtf-whitespace>Paid ☒, sent ☐, default ☒☐<br></p>");
     // A damaged length in the cached result is reported, as it is outside a drop-down field.
     expect(() => html(field(String.raw`\ffres0{\*\ffl Red}`, String.raw`\bin-6 `))).toThrow(
       expect.objectContaining({ code: "rtf-binary-data" }),
@@ -498,6 +509,13 @@ O, then {\up0 level} again.}
       "<p data-rtf-whitespace>Body</p>",
       "<p data-rtf-whitespace></p><hr><p data-rtf-whitespace>First<br>Second</p>",
     ]);
+  });
+
+  it("renders the text of a Word 97 drawing text box", () => {
+    const box = String.raw`{\*\do\dobxcolumn\dobypara\dodhgt8192\dptxbx\dptxbxmar36{\dptxbxtext \pard\plain \f4 Output\par 8 \tab 1\par }\dpx0\dpy0\dpxsize3780\dpysize1440\dplinehollow}`;
+    const result = openRtf(bytes(String.raw`{\rtf1 Before\par ${box}After\par}`));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toContain("Output<br>8 \t1");
   });
 
   it("keeps bold, italic, underline and strikethrough from ODT character styles", async () => {
@@ -992,6 +1010,28 @@ O, then {\up0 level} again.}
     );
   });
 
+  it.each(['@import"book.css";', '@import/*x*/"book.css";', '@import "book.css";'])(
+    "resolves an EPUB stylesheet import written as %s",
+    async (css) => {
+      const archive = new JSZip()
+        .file(
+          "META-INF/container.xml",
+          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+        )
+        .file(
+          "book.opf",
+          '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+        )
+        .file("book.css", ".imported{color:red}")
+        .file(
+          "one.xhtml",
+          `<html><head><style>${css}</style></head><body><p class="imported">a</p></body></html>`,
+        );
+      const { styles } = await (await openEpub(archive)).page(0);
+      expect(styles?.map((entry) => entry.css)).toContain(".imported{color:red}");
+    },
+  );
+
   it("skips broken EPUB encryption metadata and reports declared DRM", async () => {
     const archive = new JSZip()
       .file(
@@ -1046,6 +1086,11 @@ O, then {\up0 level} again.}
     expect(html.replaceAll(/<[^>]*>/g, "")).toBe("Hello boldUnicode: αvisible");
     expect(html).toContain("<strong>");
     expect(html).not.toContain("https:");
+    const bookmarked = openRtf(
+      bytes(String.raw`{\rtf1\ansi Hello{\bkmkstart AAAC}{\bkmkend AAAC}}`),
+    );
+    if (bookmarked.type !== "document") throw new Error("Expected document");
+    expect(bookmarked.pages[0]!.html.replaceAll(/<[^>]*>/g, "")).toBe("Hello");
     const styled = openRtf(
       bytes(
         "{\\rtf1\\ansi\\b \\uc0\\u55357 \\u56960  Launch\\b0  \\i\\uc1\\u-10187?\\u-8904?\\i0}",
@@ -1417,11 +1462,58 @@ O, then {\up0 level} again.}
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg1251 A;}{\f0\fcharset0 B;}}\f0 \'df}`, "ß"],
       [String.raw`{\rtf1\ansi\ansicpg28595 \'bf\'e0\'d8}`, "При"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg28592 I;}}\f0 \'e8}`, "č"],
+      [String.raw`{\rtf1\mac\ansicpg10001 \'93\'fa\'96\'7b}`, "日本"],
+      [String.raw`{\rtf1\ansi\ansicpg10001 \'93\'fa\'96\'7b}`, "日本"],
+      [String.raw`{\rtf1\ansi\ansicpg932 \'93\'fa\'96\'7b}`, "日本"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
       expect(result.pages[0]!.html).toBe(`<p data-rtf-whitespace>${text}</p>`);
     }
+  });
+
+  it("shows saved Math and Latex notebook outputs instead of IPython labels", () => {
+    const result = openNotebook(
+      bytes(
+        JSON.stringify({
+          nbformat: 4,
+          metadata: {},
+          cells: [
+            {
+              cell_type: "code",
+              source: ["x"],
+              metadata: {},
+              outputs: [
+                {
+                  output_type: "display_data",
+                  data: {
+                    "text/plain": "<IPython.core.display.Math object>",
+                    "text/latex": ["$\\displaystyle ", "x^2$"],
+                  },
+                },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "text/plain": "<IPython.core.display.Latex object>",
+                    "text/latex": "$y$",
+                  },
+                },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": "x**2", "text/latex": "$x^{2}$" },
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    if (result.type !== "notebook") throw new Error("Expected notebook");
+    expect(result.cells[0]?.outputs).toEqual([
+      { kind: "text", text: "$\\displaystyle x^2$" },
+      { kind: "text", text: "$y$" },
+      { kind: "text", text: "x**2" },
+    ]);
   });
 
   it("reads saved notebook cells and preferred outputs without executing code", () => {
@@ -1432,6 +1524,15 @@ O, then {\up0 level} again.}
           metadata: { language_info: { name: "python" } },
           cells: [
             { cell_type: "markdown", source: ["# Results"] },
+            {
+              cell_type: "markdown",
+              source: ["![plot](attachment:plot.png)"],
+              attachments: {
+                "plot.png": { "image/png": ["iVBORw0KGgoAAAAN\n", "SUhEUgAAAAIAAAAB"] },
+                "damaged.png": { "image/png": "not base64" },
+                "large.png": { "image/png": "a".repeat(4 * 1024 * 1024 + 4) },
+              },
+            },
             {
               cell_type: "code",
               source: ["print(42)"],
@@ -1459,6 +1560,18 @@ O, then {\up0 level} again.}
                   data: {
                     "image/svg+xml": '<svg xmlns="http://www.w3.org/2000/svg"><g>',
                     "text/plain": "cut-off SVG label",
+                  },
+                },
+                {
+                  data: {
+                    "image/png": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+                    "text/plain": "cut-off PNG label",
+                  },
+                },
+                {
+                  data: {
+                    "image/png": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+                    "text/plain": "a".repeat(256_001),
                   },
                 },
                 { output_type: "display_data", data: { "text/markdown": ["| a |\n", "|---|"] } },
@@ -1520,6 +1633,12 @@ O, then {\up0 level} again.}
       cells: [
         { kind: "markdown", source: "# Results", outputs: [] },
         {
+          kind: "markdown",
+          source: "![plot](attachment:plot.png)",
+          images: new Map([["plot.png", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB"]]),
+          outputs: [],
+        },
+        {
           kind: "code",
           source: "print(42)",
           outputs: [
@@ -1535,6 +1654,16 @@ O, then {\up0 level} again.}
               fallback: "<graphviz.graphs.Digraph>",
             },
             { kind: "text", text: "cut-off SVG label" },
+            {
+              kind: "image",
+              text: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+              fallback: "cut-off PNG label",
+            },
+            {
+              kind: "image",
+              text: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+              fallback: "",
+            },
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
             { kind: "text", text: "**saved markdown**" },
@@ -2241,7 +2370,11 @@ O, then {\up0 level} again.}
     );
     if (notebook.type !== "notebook") throw new Error("Expected notebook");
     expect(notebook.cells[0]!.outputs).toEqual([
-      { kind: "image", text: `data:image/jpeg;base64,${jpeg.toString("base64")}` },
+      {
+        kind: "image",
+        text: `data:image/jpeg;base64,${jpeg.toString("base64")}`,
+        fallback: "Photo",
+      },
     ]);
   });
 
@@ -3589,7 +3722,7 @@ describe("upstream document preview regressions", () => {
         "one.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="${ops}" xmlns:ops="${ops}"><body>
           <epub:switch>
-            <epub:case required-namespace="${math}"><math xmlns="${math}"><mi>x</mi></math></epub:case>
+            <epub:case required-namespace="${math}"><math xmlns="${math}"><mpadded voffset="6pt"><mi>x</mi></mpadded></math></epub:case>
             <epub:case required-namespace="${svg}">skip second match</epub:case>
             <epub:default>skip math fallback</epub:default>
           </epub:switch>
@@ -3604,7 +3737,9 @@ describe("upstream document preview regressions", () => {
         </body></html>`,
       );
     const page = await (await openEpub(archive)).page(0);
-    expect(page.html).toContain(`<math xmlns="${math}"><mi>x</mi></math>`);
+    expect(page.html).toContain(
+      `<math xmlns="${math}"><mpadded voffset="6pt"><mi>x</mi></mpadded></math>`,
+    );
     expect(page.html).toContain(
       `<svg xmlns="${svg}"><switch><text>SVG switch</text></switch></svg>`,
     );
@@ -3833,14 +3968,14 @@ describe("upstream document preview regressions", () => {
           '<mn>1</mn><mspace width="1em"/><mn>2</mn><mspace width="thinmathspace"/><mn>3</mn>' +
             '<mspace width="-0.167em"/><mn>4</mn><mspace width="0em"/><mn>5</mn><mspace/><mn>6</mn>' +
             '<mspace width="5e-1em"/><mn>7</mn>',
-        )} ${math('<mi>a</mi><mspace width="0.167em"/><mo>+</mo><mspace width="0.167em"/><mi>b</mi>')}</h1></body></html>`,
+        )} ${math('<mi>a</mi><mspace width="0.167em"/><mo>+</mo><mspace width="0.167em"/><mi>b</mi>')} ${math('<mi>𝑥</mi><mspace width="1em"/><mi>𝑦</mi>')}</h1></body></html>`,
       );
     const book = await openEpub(archive);
     expect(book.contents).toEqual([
       { index: 0, title: "Lifting 5 kg and 10 000 stars" },
       { index: 1, title: "Case x=1 y=2" },
     ]);
-    expect((await book.page(1)).title).toBe("1 2 3456 7 a+b");
+    expect((await book.page(1)).title).toBe("1 2 3456 7 a+b 𝑥 𝑦");
   });
 
   it("keeps both MathML scripts of a number raised and lowered in EPUB chapter titles", async () => {
@@ -4016,8 +4151,10 @@ describe("upstream document preview regressions", () => {
     expect((await book.page(1)).title).toBe("Leaf Plants");
   });
 
-  it("keeps the spaces Inkscape preserves on SVG text in EPUB pages", async () => {
+  it("keeps the SVG attributes Inkscape, Cairo and Observable Plot text needs in EPUB pages", async () => {
     // Inkscape marks each text element, not the drawing, with xml:space="preserve".
+    // Cairo puts each letter above its symbol's origin, so only overflow="visible" shows it.
+    // Plot outlines its labels, and without paint-order="stroke" the outline covers the letters.
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -4029,12 +4166,16 @@ describe("upstream document preview regressions", () => {
       )
       .file(
         "a.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text></svg></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g></svg></body></html>`,
       );
     const book = await openEpub(archive);
-    expect((await book.page(0)).html).toContain(
+    const { html } = await book.page(0);
+    expect(html).toContain(
       '<text x="0" y="15" xml:space="preserve"><tspan x="0" y="15">Total:    42</tspan></text>',
     );
+    expect(html).toContain('<symbol id="glyph0-1" overflow="visible">');
+    expect(html).toMatch(/<g [^>]*paint-order="stroke"/);
+    expect(html).toMatch(/<g [^>]*font-variant="tabular-nums"/);
   });
 
   it("names an EPUB chapter from the alt text of an image heading", async () => {

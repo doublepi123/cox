@@ -187,15 +187,36 @@ function workEntryFileLabel(entry: WorkLogEntry, label: string | undefined) {
   return undefined;
 }
 
-function commandGroupLabel(entries: ReadonlyArray<WorkLogEntry>): string {
-  let count = 0;
-  for (const entry of entries) {
-    if (entry.itemType === "command_execution") count++;
-    else if (entry.itemType !== "reasoning") return summarizeToolGroup(entries).summary;
+function translateWorkGroupSummary(summary: string): string {
+  const tried = /^Tried to (change|run) (\d+) (file|files|command|commands)$/.exec(summary);
+  if (tried) {
+    const [, verb, rawCount] = tried;
+    const count = Number(rawCount);
+    if (verb === "change") {
+      return translateCurrent(
+        count === 1 ? "Tried to change 1 file" : "Tried to change {count} files",
+        {
+          count,
+        },
+      );
+    }
+    return translateCurrent(
+      count === 1 ? "Tried to run 1 command" : "Tried to run {count} commands",
+      {
+        count,
+      },
+    );
   }
-  return count === 1
-    ? translateCurrent("Ran 1 command")
-    : translateCurrent("Ran {count} commands", { count });
+  const ran = /^Ran (\d+) (command|commands)$/.exec(summary);
+  if (ran) {
+    const count = Number(ran[1]);
+    return translateCurrent(count === 1 ? "Ran 1 command" : "Ran {count} commands", { count });
+  }
+  return summary;
+}
+
+function commandGroupLabel(entries: ReadonlyArray<WorkLogEntry>): string {
+  return translateWorkGroupSummary(summarizeToolGroup(entries).summary);
 }
 
 function commandDescriptionLabel(entry: WorkLogEntry) {
@@ -543,7 +564,9 @@ export function resolveTimelineMinimapCurrentIndex(input: {
 }
 
 export function resolveTimelineMinimapHasPersistentGutter(sideGutter: number): boolean {
-  return sideGutter >= TIMELINE_MINIMAP_PERSISTENT_GUTTER;
+  // ChatCanvas subtracts half of a scrollbar width measured in whole pixels, so under
+  // browser zoom a 48px gutter can measure up to half a pixel off.
+  return Math.round(sideGutter) >= TIMELINE_MINIMAP_PERSISTENT_GUTTER;
 }
 
 const TIMELINE_MINIMAP_HIT_STRIP_LEFT = 32;
@@ -2745,7 +2768,7 @@ export function deriveMessagesTimelineRows(input: {
           const singleEntry = visibleGroupedEntries[0]!;
           const displayLabel =
             toolGroupAction(singleEntry) === "edit" && !workEntryFileAction(singleEntry)
-              ? summarizeToolGroup(visibleGroupedEntries).summary
+              ? translateWorkGroupSummary(summarizeToolGroup(visibleGroupedEntries).summary)
               : singleToolCallLabel(singleEntry);
           nextRows.push({
             kind: "work",
@@ -2804,7 +2827,7 @@ export function deriveMessagesTimelineRows(input: {
                   ? translateCurrent("Thought ({count} steps)", { count: activities.length })
                   : summaryKind === "command" && !primarySourceEntry
                     ? commandGroupLabel(activities)
-                    : summarizeToolGroup(activities).summary,
+                    : translateWorkGroupSummary(summarizeToolGroup(activities).summary),
             summaryKind,
             ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
             ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),

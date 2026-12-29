@@ -1,9 +1,12 @@
+import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRuntime";
+import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, fakeTimers, render } from "../../../test/render";
+import { WorkflowOpeningBlock } from "../chat/WorkflowOpeningBlock";
 import {
   Combobox,
   ComboboxItem,
@@ -744,4 +747,68 @@ it("describes a focused trigger with its tooltip, next to the trigger's own desc
 
   await userEvent.keyboard("{Tab}");
   await expect.element(trigger).toHaveAccessibleDescription("Own hint.");
+});
+
+const workflowMember: RuntimeSubagent = {
+  id: "member",
+  kind: "workflow_agent",
+  title: "Check the links",
+  role: null,
+  model: null,
+  effort: null,
+  status: "running",
+  activationCount: 1,
+  usage: null,
+  progress: null,
+  lastToolName: null,
+  result: null,
+  error: null,
+  outputFile: null,
+  parentAgentId: "workflow",
+  agentIndex: 0,
+  phaseIndex: null,
+  phaseTitle: null,
+  attempt: null,
+  workflowName: null,
+  phases: [],
+  runHandles: null,
+  childThreadId: null,
+  recentActivity: [],
+  firstSeenAt: "2026-01-01T00:00:00.000Z",
+  startedAt: null,
+  completedAt: null,
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+function WorkflowMember({ childThreadId }: { childThreadId: string | null }) {
+  return (
+    <div className="w-96 p-20">
+      <WorkflowOpeningBlock
+        opening={{
+          messageId: "message",
+          script: "agent()",
+          name: "links",
+          description: null,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          group: {
+            workflow: { ...workflowMember, id: "workflow", kind: "workflow", parentAgentId: null },
+            phases: [],
+            unphasedMembers: [{ ...workflowMember, childThreadId }],
+          },
+        }}
+        environmentId={EnvironmentId.make("environment")}
+        onOpenThread={() => undefined}
+      />
+    </div>
+  );
+}
+
+it("opens a workflow member's tooltip on hover after the member gets a thread", async () => {
+  await using screen = await render(<WorkflowMember childThreadId={null} />);
+  await screen.rerender(<WorkflowMember childThreadId="thread" />);
+
+  await userEvent.hover(screen.getByRole("button", { name: "Open Check the links" }));
+  // The row shows the title too; the tooltip repeats it.
+  await expect.element(page.getByText("Check the links").nth(1)).toBeVisible();
 });

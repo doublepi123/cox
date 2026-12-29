@@ -260,6 +260,20 @@ export class VcsUnsupportedOperationError extends Schema.TaggedError<VcsUnsuppor
   }
 }
 
+export class VcsCheckpointLinkRemovalError extends Schema.TaggedError<VcsCheckpointLinkRemovalError>()(
+  "VcsCheckpointLinkRemovalError",
+  {
+    operation: Schema.String,
+    cwd: Schema.String,
+    linkPath: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Could not remove a folder link made since the checkpoint: ${this.linkPath}`;
+  }
+}
+
 export class VcsCheckpointStorageError extends Schema.TaggedError<VcsCheckpointStorageError>()(
   "VcsCheckpointStorageError",
   {
@@ -274,7 +288,23 @@ export class VcsCheckpointStorageError extends Schema.TaggedError<VcsCheckpointS
   }
 }
 
+export class VcsCheckpointSizeLimitError extends Schema.TaggedError<VcsCheckpointSizeLimitError>()(
+  "VcsCheckpointSizeLimitError",
+  {
+    operation: Schema.String,
+    cwd: Schema.String,
+    limit: Schema.Number,
+    observed: Schema.Number,
+  },
+) {
+  override get message(): string {
+    return `Skipped checkpoint capture: it would add ${this.observed} bytes of new data, over the limit of ${this.limit} bytes. Add large build or cache directories to .gitignore or .git/info/exclude.`;
+  }
+}
+
 export const VcsError = Schema.Union([
+  VcsCheckpointLinkRemovalError,
+  VcsCheckpointSizeLimitError,
   VcsCheckpointStorageError,
   VcsProcessSpawnError,
   VcsProcessExitError,

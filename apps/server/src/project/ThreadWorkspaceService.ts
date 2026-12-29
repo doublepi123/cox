@@ -25,6 +25,7 @@ import {
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
+import { isUnreachableFolder } from "../workspace/WorkspacePaths.ts";
 
 export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceError>()(
   "ThreadWorkspaceError",
@@ -234,7 +235,7 @@ export const layer = Layer.effect(
             (yield* fileSystem.stat(existing).pipe(
               Effect.map((info) => info.type === "Directory"),
               Effect.catch((cause) =>
-                cause.reason._tag === "NotFound"
+                isUnreachableFolder(cause)
                   ? Effect.succeed(false)
                   : Effect.fail(fail(`Could not check the thread's directory: ${existing}`)(cause)),
               ),

@@ -49,6 +49,7 @@ import {
   MARKDOWN_SOURCE_MARK,
   parseInlineMarkdown,
   RICH_TEXT_DELIMITERS,
+  RULE_LINE,
   type RichTextMark,
 } from "~/composer-rich-text";
 import {
@@ -56,6 +57,9 @@ import {
   type ComposerContextReferenceOccurrence,
 } from "@t3tools/shared/composerContextReferences";
 import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
+import { isClosingFence, parseOpeningFence } from "@t3tools/shared/composerCodeFence";
+
+export { isClosingFence, parseOpeningFence } from "@t3tools/shared/composerCodeFence";
 
 export type SkillMeta = { label: string; description: string | null };
 
@@ -483,7 +487,8 @@ const ComposerListItemExtension = ListItem.extend({
   addKeyboardShortcuts() {
     return {
       ...withoutBlockChords(this.parent?.(), LIST_NESTING_KEYS),
-      Backspace: () => backspaceAcrossList(this.editor),
+      // Replacing Tiptap's Backspace drops its undoInputRule, which keeps a just-typed "+ " literal.
+      Backspace: () => this.editor.commands.undoInputRule() || backspaceAcrossList(this.editor),
       Delete: () => deleteAcrossList(this.editor.state, this.editor.view.dispatch),
     };
   },
@@ -600,23 +605,6 @@ function parseTaskPrefix(head: string): { prefix: TaskLinePrefix; markerLength: 
   };
 }
 
-export function parseOpeningFence(line: string): { fence: string; language: string } | null {
-  // Unlike `.`, `[^\n]` accepts the stored \r in CRLF lines.
-  const match = /^(`{3,}|~{3,})([^\n]*)$/.exec(line);
-  if (!match) return null;
-  const fence = match[1]!;
-  const language = match[2]!;
-  if (fence.startsWith("`") && language.includes("`")) return null;
-  return { fence, language };
-}
-
-export function isClosingFence(line: string, fence: string): boolean {
-  const match = /^(`{3,}|~{3,})[ \t]*\r?$/.exec(line);
-  if (!match) return false;
-  const run = match[1]!;
-  return run[0] === fence[0] && run.length >= fence.length;
-}
-
 type ListLinePrefix =
   | ({ kind: "task" } & TaskLinePrefix)
   | { kind: "bullet" | "ordered"; indent: string; marker: string; space: string };
@@ -639,6 +627,82 @@ function parseListPrefix(line: string): { prefix: ListLinePrefix; markerLength: 
     };
   }
   return null;
+}
+
+function trackDiffHunk(lineAt: (index: number) => string | undefined) {
+  // Context consumes a line from both ranges. Additions and deletions consume one.
+  let oldLeft = 0;
+  let newLeft = 0;
+  let blankIsContext = false;
+  const take = (line: string) => {
+    if (line === "" || line.startsWith(" ")) {
+      oldLeft -= 1;
+      newLeft -= 1;
+    } else if (line.startsWith("-")) oldLeft -= 1;
+    else if (line.startsWith("+")) newLeft -= 1;
+    else return line.startsWith("\\ ");
+    return true;
+  };
+  const completesFrom = (start: number) => {
+    const left = [oldLeft, newLeft] as const;
+    let fits = true;
+    for (let index = start; fits && (oldLeft > 0 || newLeft > 0); index += 1) {
+      const source = lineAt(index);
+      fits =
+        source !== undefined &&
+        (source.includes("\n") ? source.split("\n").every(take) : take(source)) &&
+        oldLeft >= 0 &&
+        newLeft >= 0;
+    }
+    [oldLeft, newLeft] = left;
+    return fits;
+  };
+  const consume = (line: string, index: number, alone: boolean) => {
+    const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: |$)/.exec(line);
+    if (header) {
+      oldLeft = Number(header[1] ?? 1);
+      newLeft = Number(header[2] ?? 1);
+      blankIsContext = false;
+      return true;
+    }
+    if (oldLeft + newLeft <= 0) return false;
+    if (line === "" && !blankIsContext) blankIsContext = alone && completesFrom(index);
+    if ((line === "" && !blankIsContext) || !take(line)) oldLeft = newLeft = 0;
+    else if (oldLeft + newLeft >= 0) return true;
+    return false;
+  };
+  return (index: number) => {
+    const source = lineAt(index);
+    if (source === undefined) return false;
+    if (!source.includes("\n")) return consume(source, index, true);
+    return source.split("\n").every((line) => consume(line, index, false));
+  };
+}
+
+/** Reads only the empty and diff-like lines around each position, so typing a list marker never walks the draft. */
+function dropDiffHunkLines(doc: ProseMirrorNode, positions: Set<number>): void {
+  const lineAt = (index: number) => {
+    const node = doc.maybeChild(index);
+    return node?.type.name === "paragraph" ? paragraphText(node) : undefined;
+  };
+  let scanned = 0;
+  for (const pos of [...positions].sort((a, b) => a - b)) {
+    const $pos = doc.resolve(pos);
+    if ($pos.depth !== 0 || $pos.index() < scanned) continue;
+    let header = $pos.index() - 1;
+    while (header >= scanned && /^(?:$|[ +\-\\])/.test(lineAt(header) ?? ".")) header -= 1;
+    scanned = $pos.index() + 1;
+    if (header < 0 || !lineAt(header)?.startsWith("@@ ")) continue;
+    const inHunk = trackDiffHunk(lineAt);
+    let index = header;
+    let linePos = $pos.posAtIndex(header);
+    while (inHunk(index)) {
+      positions.delete(linePos);
+      linePos += doc.child(index).nodeSize;
+      index += 1;
+    }
+    scanned = Math.max(scanned, index);
+  }
 }
 
 /** Only changed top-level paragraphs can acquire a literal list prefix outside an input rule. */
@@ -697,6 +761,8 @@ function listNormalizationPlugin(editor: Editor) {
       if (editor.view.composing || transactions.some((tr) => tr.getMeta("composition") != null))
         return null;
 
+      if (!pending.size) return null;
+      dropDiffHunkLines(state.doc, pending);
       const tr = state.tr;
       for (const pos of [...pending].sort((a, b) => b - a)) {
         pending.delete(pos);
@@ -1019,6 +1085,15 @@ export function buildTiptapContent(
       return joined + atomSources[atomIndex - 1]! + piece;
     }, "");
 
+  let sourceIndex = 0;
+  const lineSources = blockSyntax
+    ? sourceLines.map((line) =>
+        line.includes(sentinel)
+          ? line.replaceAll(sentinel, () => atomSources[sourceIndex++]!)
+          : line,
+      )
+    : sourceLines;
+  const inHunk = trackDiffHunk((index) => lineSources[index]);
   for (let index = 0; index < sourceLines.length; index += 1) {
     const line = sourceLines[index]!;
     if (index === 0 && literal) {
@@ -1027,9 +1102,13 @@ export function buildTiptapContent(
       });
       continue;
     }
+    if (blockSyntax && inHunk(index)) {
+      entries.push({ line: { list: null, inline: buildInline(line) } });
+      continue;
+    }
     const opening = blockSyntax ? parseOpeningFence(line) : null;
     if (!opening) {
-      if (blockSyntax && /^([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/.test(line)) {
+      if (blockSyntax && RULE_LINE.test(line)) {
         entries.push({ rule: line });
         continue;
       }
@@ -1110,25 +1189,27 @@ export function buildTiptapContent(
       openQuote.content.push(entry.quote.inline);
       continue;
     }
-    const blank = isProseLine(entry, true);
-    const afterProse = blank && isProseLine(entries[entryIndex - 1], false);
-    let nextIndex = entryIndex + 1;
-    if (afterProse || (blank && rootLists.at(-1)?.items[0]?.prefix.kind === "ordered")) {
-      while (isProseLine(entries[nextIndex], true)) nextIndex += 1;
+    // The serializer separates a quote or list from the prose after it with one blank line; it is not an empty paragraph.
+    // After a list it precedes any empty paragraphs the user left, so those survive.
+    // Markdown reads a numbered item that does not start at 1 straight after a line as more of that line.
+    const afterProse = isProseLine(entries[entryIndex - 1], false) && isProseLine(entry, true);
+    let proseIndex = entryIndex + 1;
+    if (afterProse || (openQuote === null && rootLists.length > 0 && isProseLine(entry, true))) {
+      while (isProseLine(entries[proseIndex], true)) proseIndex += 1;
     }
-    const next = entries[nextIndex];
     const blockSeparator =
-      blank &&
-      (openQuote !== null || rootLists.at(-1)?.items[0]?.prefix.kind === "ordered") &&
-      isProseLine(next, false);
-    const orderedSeparator =
+      (openQuote !== null || rootLists.length > 0) &&
+      isProseLine(entry, true) &&
+      isProseLine(entries[proseIndex], false);
+    const next = entries[proseIndex];
+    const laterListSeparator =
       afterProse &&
       next !== undefined &&
       "line" in next &&
       next.line.list?.kind === "ordered" &&
       Number.parseInt(next.line.list.marker, 10) !== 1;
     flushQuote();
-    if (blockSeparator || orderedSeparator) {
+    if (blockSeparator || laterListSeparator) {
       flushLists();
       continue;
     }
@@ -1195,6 +1276,18 @@ export function buildTiptapContent(
   flushQuote();
   flushLists();
   return blocks;
+}
+
+/** Text appended to such a value belongs on the next line, or it breaks the divider or reopens the block. */
+export function endsWithDividerOrClosedCodeBlock(value: string): boolean {
+  const lastLine = value.slice(value.lastIndexOf("\n") + 1);
+  if (!RULE_LINE.test(lastLine) && !isClosingFence(lastLine, lastLine.slice(0, 3))) return false;
+  // Only the whole document tells them from a deleted `---` in a diff or a line of code.
+  const last = buildTiptapContent(value, () => null).at(-1);
+  return (
+    last?.type === "horizontalRule" ||
+    (last?.type === "codeBlock" && (last.attrs as { close: string }).close !== "")
+  );
 }
 
 export function buildDocJson(
@@ -1272,10 +1365,37 @@ function pushBreakRun(acc: RichAccumulator, position?: number): void {
   acc.md += 1;
 }
 
-// Separate prose from quotes to avoid lazy continuation; an empty paragraph already separates them.
-function needsBlankLineAfterQuote(previous: ProseMirrorNode, block: ProseMirrorNode): boolean {
+function horizontalRuleSource(block: ProseMirrorNode): string {
+  const source = (block.attrs as Record<string, unknown>).source;
+  return typeof source === "string" && source ? source : "---";
+}
+
+// A blank line keeps prose out of a quote or list (lazy continuation) and a dash rule from
+// underlining the line above into a setext heading; an empty paragraph already separates them.
+function needsBlankLineBetween(blocks: readonly ProseMirrorNode[], index: number): boolean {
+  const previous = blocks[index - 1]!;
+  const block = blocks[index]!;
+  const isEmptyParagraph = (node: ProseMirrorNode | undefined) =>
+    node?.type.name === "paragraph" && node.content.size === 0;
+  if (LIST_NODE_NAMES.has(previous.type.name)) {
+    let next = index;
+    while (isEmptyParagraph(blocks[next])) next += 1;
+    return blocks[next]?.type.name === "paragraph";
+  }
+  if (previous.type.name === "blockquote") {
+    return block.type.name === "paragraph" && block.content.size > 0;
+  }
+  if (previous.type.name === "paragraph" && previous.content.size > 0) {
+    let next = index;
+    while (isEmptyParagraph(blocks[next])) next += 1;
+    const marker = String(blocks[next]?.firstChild?.attrs.marker ?? "");
+    if (blocks[next]?.type.name === "orderedList" && Number.parseInt(marker, 10) !== 1) return true;
+  }
   return (
-    previous.type.name === "blockquote" && block.type.name === "paragraph" && block.content.size > 0
+    block.type.name === "horizontalRule" &&
+    previous.type.name === "paragraph" &&
+    previous.content.size > 0 &&
+    /^-+[ \t]*\r?$/.test(horizontalRuleSource(block))
   );
 }
 
@@ -1579,6 +1699,23 @@ export function splitOrLiftListItem(editor: Editor, prepare: Command): boolean {
     const task = checkbox > 0 && $pos.parentOffset >= checkbox;
     const emptyTask = task && checkbox === $pos.parent.content.size;
     const empty = emptyItem || emptyTask;
+    const item = $pos.node(-1);
+    const box = $pos.parent.textContent.slice(0, checkbox);
+    if (
+      !empty &&
+      tr.selection.empty &&
+      $pos.parentOffset === checkbox &&
+      (item.attrs.checked || /x/i.test(box))
+    ) {
+      const text = box ? tr.doc.type.schema.text(box.replace(/x/i, " ")) : null;
+      const line = $pos.parent.type.create(null, text);
+      tr.insert(
+        $pos.before(-1),
+        item.type.create({ ...item.attrs, checked: false }, line),
+      ).scrollIntoView();
+      alignListItemWithSiblings(tr, itemType);
+      return true;
+    }
     // Lift before clearing the checkbox: liftListItem reads positions through tr.mapping.
     const before = empty && $pos.sameParent(tr.selection.$to) ? $pos : null;
     const moved =
@@ -1815,7 +1952,16 @@ export function serializeSelection(doc: ProseMirrorNode, from: number, to: numbe
       depth -= 1;
     }
   }
-  return serializeEditorDoc(doc.type.create(null, content)).value;
+  const { runs, value } = serializeEditorDoc(doc.type.create(null, content));
+  if (!endsBeforeMarkedText(doc.resolve(to))) return value;
+  const lineBreak = runs.findLast((run) => run.kind === "break");
+  return lineBreak ? value.slice(0, lineBreak.mdStart + lineBreak.mdLen) : value;
+}
+
+function endsBeforeMarkedText($to: ResolvedPos): boolean {
+  const { parent } = $to;
+  if (!parent.isTextblock || parent.content.size === 0 || $to.parentOffset > 0) return false;
+  return $to.depth > 1 || parent.type.name !== "paragraph";
 }
 
 // Docs are immutable, and one keystroke serializes the same doc from the marker
@@ -1831,23 +1977,6 @@ export function serializeEditorDoc(doc: ProseMirrorNode): RichDocMap {
   return map;
 }
 
-function needsListSeparator(blocks: readonly ProseMirrorNode[], index: number): boolean {
-  const previous = blocks[index - 1];
-  if (
-    !previous ||
-    (previous.type.name !== "orderedList" &&
-      (previous.type.name !== "paragraph" || previous.content.size === 0))
-  )
-    return false;
-  let next = index;
-  while (blocks[next]?.type.name === "paragraph" && blocks[next]?.content.size === 0) next += 1;
-  const block = blocks[next];
-  if (previous.type.name === "orderedList") return block?.type.name === "paragraph";
-  return (
-    block?.type.name === "orderedList" &&
-    Number.parseInt(String(block.firstChild?.attrs.marker), 10) !== 1
-  );
-}
 function serializeDoc(doc: ProseMirrorNode): RichDocMap {
   const acc: RichAccumulator = { runs: [], value: "", flat: 0, md: 0 };
   const blocks: ProseMirrorNode[] = [];
@@ -1858,11 +1987,7 @@ function serializeDoc(doc: ProseMirrorNode): RichDocMap {
   let pmBlockStart = 0;
   blocks.forEach((block, blockIndex) => {
     if (blockIndex > 0 && !isTrailingLineAfterRule(doc, blockIndex)) pushBreakRun(acc);
-    if (
-      blockIndex > 0 &&
-      (needsBlankLineAfterQuote(blocks[blockIndex - 1]!, block) ||
-        needsListSeparator(blocks, blockIndex))
-    ) {
+    if (blockIndex > 0 && needsBlankLineBetween(blocks, blockIndex)) {
       pushBlankLineRun(acc, pmBlockStart + 1);
     }
     if (LIST_NODE_NAMES.has(block.type.name)) {

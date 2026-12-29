@@ -21,7 +21,7 @@ import * as OpenCode2Client from "@t3tools/provider-opencode/server/v2/OpenCode2
 import * as OpenCode2Server from "@t3tools/provider-opencode/server/v2/OpenCode2Server";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { canReadThreadAttachment, resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
@@ -162,6 +162,7 @@ const replayHttpClient = (
   controller: OpenCodeReplayController,
   replayGate: ProviderReplayGate | undefined,
   onPrompt: ((input: unknown) => void) | undefined,
+  beforeResponse: ((path: string) => Effect.Effect<void>) | undefined,
 ) =>
   HttpClient.make((request, url) =>
     Effect.tryPromise({
@@ -220,7 +221,10 @@ const replayHttpClient = (
         new HttpClientError.HttpClientError({
           reason: new HttpClientError.TransportError({ request, cause }),
         }),
-    }).pipe(Effect.map((response) => HttpClientResponse.fromWeb(request, response))),
+    }).pipe(
+      Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
+      Effect.tap(() => beforeResponse?.(url.pathname) ?? Effect.void),
+    ),
   );
 
 export const replayServer = (
@@ -229,6 +233,7 @@ export const replayServer = (
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
+    readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
   },
@@ -244,7 +249,12 @@ export const replayServer = (
     const opencode = yield* OpenCode2Client.make.pipe(
       Effect.provideService(
         HttpClient.HttpClient,
-        replayHttpClient(controller, options?.replayGate, options?.onPrompt),
+        replayHttpClient(
+          controller,
+          options?.replayGate,
+          options?.onPrompt,
+          options?.beforeResponse,
+        ),
       ),
     );
     const connection = {
@@ -289,6 +299,7 @@ const makeReplayAdapter = (
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
+    readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
   },
@@ -312,15 +323,17 @@ const layerReplayHostWithAttachments = (
     ProviderHost.ProviderHost,
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
+      const fileSystem = yield* FileSystem.FileSystem;
       return ProviderHost.ProviderHost.of({
         ...host,
         paths: { ...host.paths, attachmentsDir },
         resolveAttachmentPath: (attachment) =>
           resolveAttachmentPath({ attachmentsDir, attachment }),
+        canReadThreadAttachment: canReadThreadAttachment(fileSystem, attachmentsDir),
         ...(resolveExtractedTextPath === undefined ? {} : { resolveExtractedTextPath }),
       });
     }),
-  ).pipe(Layer.provide(layerReplayHost));
+  ).pipe(Layer.provide(Layer.mergeAll(layerReplayHost, NodeServices.layer, NodeCrypto.layer)));
 
 function layerRegistry(
   transcript: OpenCode2ReplayTranscript,
@@ -344,6 +357,7 @@ export const openCode2ReplayRuntime = (
     readonly processExit?: Effect.Effect<void>;
     readonly version?: string;
     readonly onPrompt?: (input: unknown) => void;
+    readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly borrowers?: { current: number };
     readonly replayGate?: ProviderReplayGate;
     readonly attachmentsDir?: string;

@@ -1686,11 +1686,7 @@ const make = Effect.gen(function* () {
             .getThreadShell(candidate)
             .pipe(Effect.mapError(threadManagementFailure));
     if (shell === null || shell.deletedAt !== null) {
-      return yield* threadNotFound(
-        threadManagement,
-        threadId,
-        `Thread ${threadId} is no longer available.`,
-      );
+      return yield* threadNotFound(threadManagement, threadId, `Thread ${threadId} was not found.`);
     }
     const input = { projectId: shell.projectId, threadId: shell.id };
     // Transfers are needed only to acknowledge a caller's child-task result.
@@ -1778,6 +1774,8 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
+    /** The model can leave the catalog after its command was accepted. Only for a retry that starts no run. */
+    readonly skipAdvertisedModelCheck?: boolean;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -1873,7 +1871,11 @@ const make = Effect.gen(function* () {
       requestedModel === undefined
         ? undefined
         : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
-    if (requestedModel !== undefined && optionCatalogModel === undefined) {
+    if (
+      requestedModel !== undefined &&
+      optionCatalogModel === undefined &&
+      input.skipAdvertisedModelCheck !== true
+    ) {
       yield* requireAdvertisedModel(provider, model);
     }
     const advertised = advertisedModel(provider, model);
@@ -2900,6 +2902,7 @@ const make = Effect.gen(function* () {
         providers,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
+        skipAdvertisedModelCheck: isRetryOfAcceptedDelegation,
       });
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
@@ -3366,25 +3369,15 @@ const make = Effect.gen(function* () {
                 requestKey: key,
                 index,
               });
-              const isRetryOfAcceptedCreation = yield* threadManagement.hasReceipt(commandId);
-              const committedThread = isRetryOfAcceptedCreation
-                ? yield* threadManagement
-                    .getThreadShell(threadId)
-                    .pipe(Effect.mapError(threadManagementFailure))
-                : null;
-              const target = yield* resolveTargetRechecking({
-                parent,
-                target:
-                  committedThread === null
-                    ? request.target
-                    : {
-                        ...request.target,
-                        providerInstanceId: committedThread.modelSelection.instanceId,
-                      },
-                providers,
-                skipProjectEnablementFilter: isRetryOfAcceptedCreation,
-                skipAgentModeRefusal: isRetryOfAcceptedCreation,
-              });
+              const isRetryOfAcceptedCreation =
+                yield* threadManagement.hasAcceptedReceipt(commandId);
+              const target = isRetryOfAcceptedCreation
+                ? undefined
+                : yield* resolveTargetRechecking({
+                    parent,
+                    target: request.target,
+                    providers,
+                  });
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
                 request.runtimeMode,
@@ -3394,7 +3387,12 @@ const make = Effect.gen(function* () {
                 parent.thread.interactionMode,
                 request.interactionMode,
               );
-              yield* assertTargetEnabledForProject(parent, commandId, target);
+              if (target !== undefined) {
+                yield* assertTargetEnabledForProject(parent, commandId, target);
+              }
+              const modelSelection =
+                target?.modelSelection ??
+                (yield* loadThreadRecords(threadId, [])).thread.modelSelection;
               const title = threadTitle({
                 parentTitle: parent.thread.title,
                 prompt: request.prompt,
@@ -3412,7 +3410,7 @@ const make = Effect.gen(function* () {
                   projectId: parent.thread.projectId,
                   title,
                   ...(request.title?.trim() ? { titleRenamed: true } : {}),
-                  modelSelection: target.modelSelection,
+                  modelSelection,
                   runtimeMode,
                   interactionMode,
                   branch: parent.thread.branch,
@@ -3429,22 +3427,40 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 );
-              // A receipt can appear after target resolution; use the committed thread's selection.
-              const resolvedModelSelection = (yield* threadManagement
-                .getThreadRecords(threadId, [])
-                .pipe(Effect.mapError(threadManagementFailure))).thread.modelSelection;
               if (request.prompt !== undefined) {
+                const dispatchCommandId = stableCommandId({
+                  scope,
+                  requestKey: key,
+                  operation: "dispatch-thread",
+                  index,
+                });
+                // A receipt can appear after target resolution. Start only the committed selection.
+                const resolvedModelSelection = (yield* loadThreadRecords(threadId, [])).thread
+                  .modelSelection;
+                if (!(yield* threadManagement.hasAcceptedReceipt(dispatchCommandId))) {
+                  const dispatchTarget = yield* resolveTargetRechecking({
+                    parent,
+                    // Naming the saved model would refuse an inherited one the catalog no longer lists.
+                    target: {
+                      ...request.target,
+                      providerInstanceId: resolvedModelSelection.instanceId,
+                    },
+                    providers,
+                    skipProjectEnablementFilter: true,
+                    skipAgentModeRefusal: true,
+                  });
+                  yield* resolveRuntimeMode(
+                    parent.thread.runtimeMode,
+                    request.runtimeMode,
+                    dispatchTarget,
+                  );
+                }
                 yield* threadManagement
                   .dispatch({
                     type: "message.dispatch",
                     createdBy: "agent",
                     creationSource: "mcp",
-                    commandId: stableCommandId({
-                      scope,
-                      requestKey: key,
-                      operation: "dispatch-thread",
-                      index,
-                    }),
+                    commandId: dispatchCommandId,
                     threadId,
                     senderThreadId: scope.thread.threadId,
                     messageId: stableMessageId({
@@ -3504,8 +3520,8 @@ const make = Effect.gen(function* () {
                 title: projection.thread.title,
                 createdBy: projection.thread.createdBy,
                 creationSource: projection.thread.creationSource,
-                providerInstanceId: resolvedModelSelection.instanceId,
-                model: resolvedModelSelection.model,
+                providerInstanceId: projection.thread.modelSelection.instanceId,
+                model: projection.thread.modelSelection.model,
               } satisfies OrchestratorMcpCreatedThread;
             }),
           { concurrency: 1 },

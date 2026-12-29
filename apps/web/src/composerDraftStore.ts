@@ -763,6 +763,7 @@ interface ComposerDraftStoreState {
     options?: {
       allowDuplicates?: boolean;
       appendReference?: boolean;
+      onCapacityExceeded?: (file: ComposerFileAttachment) => void;
       /** The act that added them, when they took time to prepare: keeps them in added order. */
       addition?: AttachmentAddition;
     },
@@ -3743,7 +3744,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 existing.images.length + existing.files.length + accepted.length >=
                 PROVIDER_SEND_TURN_MAX_ATTACHMENTS
               ) {
-                break;
+                options?.onCapacityExceeded?.(file);
+                continue;
               }
               accepted.push(file);
               knownIds.add(file.id);

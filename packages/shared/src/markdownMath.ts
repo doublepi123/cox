@@ -5,6 +5,7 @@ import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { unified } from "unified";
+import { markdownWithWholeDisplayMath } from "./markdownDisplayMath.ts";
 import { literalFileLinkLabel } from "./markdownLinks.ts";
 
 const mathParser = unified()
@@ -14,7 +15,7 @@ const mathParser = unified()
   .freeze();
 
 export function parseMarkdownWithMath(source: string, parser = mathParser) {
-  const tree = parser.parse(source);
+  const tree = parser.parse(markdownWithWholeDisplayMath(source, false));
   const hasReference = source.includes("]:");
   if (!source.includes("$") || (!source.includes("](") && !hasReference)) return tree;
   // Remark positions start after the optional byte order mark.

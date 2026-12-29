@@ -419,6 +419,13 @@ function normalizeSessionUpdate(
         },
       } as AcpSchema.SessionNotification;
     }
+    case "tool_call": {
+      const known = update as unknown as AcpSchemaV2.ToolCallUpdate;
+      return {
+        ...base,
+        update: { sessionUpdate: "tool_call", ...normalizeToolCallUpdate(known) },
+      } as AcpSchema.SessionNotification;
+    }
     case "tool_call_update": {
       const known = update as Extract<
         AcpSchemaV2.SessionUpdate,

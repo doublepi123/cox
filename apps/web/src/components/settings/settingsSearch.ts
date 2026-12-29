@@ -259,6 +259,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Interface language",
     to: "/settings/general",
     searchTerms: [
+      "Display",
       "language locale english chinese 中文 英文 语言 简体中文 English Chinese (Simplified) 中文（简体）",
     ],
   },
@@ -308,6 +309,8 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     searchTerms: [
       "Delete old tool calls",
+      "Delete old browser artifacts",
+      "Delete old rotated logs",
       "disk storage browser screenshots captures rotated logs cleanup retention database reasoning",
     ],
   },
@@ -323,8 +326,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Project overview",
     to: "/settings/projects",
     searchTerms: [
+      "Project icon",
+      "Checkouts",
+      "Archive",
       "Pin",
       "Pinned projects come first in project pickers.",
+      "Remove project",
       "name icon emoji image checkout remove delete",
     ],
   },
@@ -451,7 +458,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "code-font",
     title: "Code font",
     to: "/settings/appearance",
-    searchTerms: ["typography family size monospace code blocks diffs file previews"],
+    searchTerms: [
+      "Typography",
+      "Monospace font",
+      "typography family size monospace code blocks diffs file previews",
+    ],
   },
   {
     id: "terminal-font",
@@ -531,7 +542,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "auto-resume-limited-threads",
     title: "Resume after usage limits",
     to: "/settings/threads",
-    searchTerms: ["usage quota rate limit reset recover continue"],
+    searchTerms: ["Usage limits", "usage quota rate limit reset recover continue"],
   },
   {
     id: "working-shelf",
@@ -562,6 +573,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Suggest next prompt",
     to: "/settings/threads",
     searchTerms: [
+      "Text generation",
       "tab complete autocomplete completion predict next prompt message claude codex ghost text",
     ],
   },
@@ -592,7 +604,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "auto-settle-inactive-threads",
     title: "Auto-settle inactive threads",
     to: "/settings/threads",
-    searchTerms: ["sidebar inactivity days no activity automatically"],
+    searchTerms: ["Auto-settle", "sidebar inactivity days no activity automatically"],
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
@@ -607,7 +619,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "auto-settle-merged-threads",
     title: "Auto-settle merged threads",
     to: "/settings/threads",
-    searchTerms: ["pull request merge closed automatically sidebar"],
+    searchTerms: ["Auto-settle", "pull request merge closed automatically sidebar"],
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
@@ -639,7 +651,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "notifications-only-when-needed",
     title: "Only when a thread needs you",
     to: "/settings/general",
-    searchTerms: ["notification sound quiet completion finished approval input failure"],
+    searchTerms: [
+      "Notifications",
+      "notification sound quiet completion finished approval input failure",
+    ],
   },
   {
     id: "in-app-notifications",
@@ -658,13 +673,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "usage-limits-show-used",
     title: "Show usage consumed",
     to: "/settings/general",
-    searchTerms: ["usage limits bars direction used remaining quota percent"],
+    searchTerms: ["Display", "usage limits bars direction used remaining quota percent"],
   },
   {
     id: "time-format",
     title: "Time format",
     to: "/settings/general",
     searchTerms: [
+      "Display",
       "timestamp clock locale system browser os 12 hour 24 hour",
       "System default",
       "12-hour",
@@ -676,7 +692,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Response streaming",
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: ["output token paragraph buffered wait turn legacy"],
+    searchTerms: ["Text generation", "output token paragraph buffered wait turn legacy"],
   },
   {
     id: "hide-whitespace-changes",
@@ -719,7 +735,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "skills-in-slash-menu",
     title: "Show skills in slash menu",
     to: "/settings/chat",
-    searchTerms: ["command menu dollar $ slash /"],
+    searchTerms: ["Composer", "command menu dollar $ slash /"],
   },
   {
     id: "composer-rich-text",
@@ -751,7 +767,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "provider-update-checks",
     title: "Provider update checks",
     to: "/settings/maintenance",
-    searchTerms: ["installed cli versions newer available codex claude cursor grok fx opencode"],
+    searchTerms: [
+      "Updates",
+      "installed cli versions newer available codex claude cursor grok fx opencode",
+    ],
     scope: "environment-defaults",
   },
   {
@@ -760,6 +779,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/maintenance",
     scope: "project-defaults",
     searchTerms: [
+      "Updates",
       "resume running active interrupted work restart reboot machine crash desktop update automatically",
     ],
   },
@@ -831,14 +851,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Text generation model",
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: ["generated thread titles source control content default provider"],
+    searchTerms: [
+      "Text generation",
+      "generated thread titles source control content default provider",
+    ],
   },
   {
     id: "thread-title-instructions",
     title: "Thread title instructions",
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: ["generated thread titles prompt custom style naming rename regenerate"],
+    searchTerms: [
+      "Text generation",
+      "generated thread titles prompt custom style naming rename regenerate",
+    ],
   },
   {
     id: "mcp-url",
@@ -884,6 +910,8 @@ export const SETTINGS_SEARCH_ITEMS = [
       "Resource timeline",
       "Live process tree",
       "Instrumented application I/O",
+      "Trace Diagnostics",
+      "Span Logs",
       "logs traces processes resource history failures spans cpu memory",
       "Live Processes",
       "Latest Failures",
@@ -932,6 +960,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/providers",
     searchTerms: [
       "ChatGPT account",
+      "Show in Usage",
+      "Native sessions",
+      "ChatGPT usage",
+      "Installation",
+      "Launch settings",
+      "Config folder",
+      "Account folder",
       "agents cli codex claude cursor grok fx opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory endpoint arguments environment variables display name accent color custom favorite hidden auto compact",
     ],
   },
@@ -979,6 +1014,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/tools",
     scope: "environment",
     searchTerms: [
+      "Found in your agents",
       "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
       "import mcp servers claude codex grok cursor kiro antigravity config",
     ],
@@ -988,7 +1024,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Agent browser access",
     to: "/settings/browser",
     scope: "project-defaults",
-    searchTerms: ["allow disable enable open drive preview tools sessions project override"],
+    searchTerms: [
+      "Agent access",
+      "allow disable enable open drive preview tools sessions project override",
+    ],
   },
 
   {
@@ -996,41 +1035,44 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Browser profiles",
     to: "/settings/browser",
     targetId: "browser",
+    searchTerms: ["Browsing"],
   },
   {
     id: "browser-default-profile",
     title: "Default browser profile",
     to: "/settings/browser",
     targetId: "browser-profiles",
+    searchTerms: ["Browsing"],
   },
   {
     id: "browser-default-viewport",
     title: "Default browser viewport",
     to: "/settings/browser",
-    searchTerms: ["preview size width height device desktop mobile rotate"],
+    searchTerms: ["Browsing", "preview size width height device desktop mobile rotate"],
   },
   {
     id: "browser-default-zoom",
     title: "Default browser zoom",
     to: "/settings/browser",
-    searchTerms: ["preview page scale tabs percent"],
+    searchTerms: ["Browsing", "preview page scale tabs percent"],
   },
   {
     id: "browser-default-appearance",
     title: "Default browser appearance",
     to: "/settings/browser",
-    searchTerms: ["preview color scheme light dark system os"],
+    searchTerms: ["Browsing", "preview color scheme light dark system os"],
   },
   {
     id: "browser-recording-frame-rate",
     title: "Browser recording frame rate",
     to: "/settings/browser",
+    searchTerms: ["Recordings"],
   },
   {
     id: "browser-recording-key-presses",
     title: "Show key presses in recordings",
     to: "/settings/browser",
-    searchTerms: ["browser preview keyboard shortcuts keystrokes overlay capture"],
+    searchTerms: ["Recordings", "browser preview keyboard shortcuts keystrokes overlay capture"],
   },
   {
     id: "browser-recording-mouse-presses",
@@ -1042,13 +1084,17 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "browser-link-target",
     title: "Open links in",
     to: "/settings/browser",
-    searchTerms: ["links default browser in-app browser external open"],
+    searchTerms: ["Browsing", "links default browser in-app browser external open"],
   },
   {
     id: "browser-search-engine",
     title: "Search engine",
     to: "/settings/browser",
-    searchTerms: ["address bar duckduckgo google bing brave kagi ecosia custom"],
+    searchTerms: [
+      "Browsing",
+      "Custom search URL",
+      "address bar duckduckgo google bing brave kagi ecosia custom",
+    ],
   },
   {
     id: "pull-request-links-open-in-app",
@@ -1062,7 +1108,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "browser-auto-show-floating-preview",
     title: "Auto-show floating preview",
     to: "/settings/browser",
-    searchTerms: ["agent opens browser device simulator pop into view hide"],
+    searchTerms: ["Browsing", "agent opens browser device simulator pop into view hide"],
   },
   {
     id: "automatic-pull",
@@ -1113,6 +1159,8 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Worktree branch naming",
     to: "/settings/worktrees",
     searchTerms: [
+      "Branch prefix",
+      "Branch naming instructions",
       "Branches",
       "static semantic prefix custom prompt instructions feat fix refactor chore",
     ],
@@ -1215,7 +1263,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "side-thread-open-target",
     title: "Open subagents and side chats",
     to: "/settings/chat",
-    searchTerms: ["side panel subagent side chat linked thread middle click"],
+    searchTerms: [
+      "Subagents and side chats",
+      "side panel subagent side chat linked thread middle click",
+    ],
   },
   {
     id: "scheduled-tasks",

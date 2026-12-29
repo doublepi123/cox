@@ -13,7 +13,11 @@ import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { FILE_PREVIEW_DIALOG_ID } from "../../lib/previewFocus";
 import { resolveShortcutCommand } from "../../keybindings";
 import { isMacPlatform } from "../../lib/utils";
-import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
+import {
+  nextFileRevealRequestId,
+  rightPanelHostRef,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   closeThreadOverlay,
@@ -35,7 +39,6 @@ const preview = makeThreadOverlayAtom<{
   readonly line: number | undefined;
   readonly revealRequestId: number;
 }>("file-preview-dialog");
-let revealRequestId = 0;
 
 function passFindToCode(
   { target, currentTarget, nativeEvent }: ReactKeyboardEvent<HTMLElement>,
@@ -80,7 +83,7 @@ export function openFileLinkFromChat(
   panels.markUserAction(host);
   appAtomRegistry.set(preview, {
     threadKey: scopedThreadKey(host),
-    value: { relativePath, line, revealRequestId: ++revealRequestId },
+    value: { relativePath, line, revealRequestId: nextFileRevealRequestId() },
   });
 }
 

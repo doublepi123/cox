@@ -801,22 +801,31 @@ export const launchTitle = (title: Option.Option<string>, message: string) =>
     }),
   });
 
-const launchWorkspaceStrategy = (input: {
+export const launchWorkspaceStrategy = Effect.fnUntraced(function* (input: {
+  readonly local: boolean;
   readonly worktree: Option.Option<string>;
   readonly branch: Option.Option<string>;
-}) =>
-  Option.match(input.worktree, {
-    onNone: () =>
-      Option.isSome(input.branch)
-        ? Effect.fail(new ThreadUsageError({ detail: "--branch needs --worktree <base-ref>." }))
-        : Effect.void,
-    onSome: (baseRef) =>
-      Effect.succeed({
-        type: "worktree" as const,
-        baseRef,
-        ...Option.match(input.branch, { onNone: () => ({}), onSome: (branch) => ({ branch }) }),
-      }),
-  });
+}) {
+  if (input.local) {
+    if (Option.isSome(input.worktree) || Option.isSome(input.branch)) {
+      return yield* new ThreadUsageError({
+        detail: "--local can't be combined with --worktree or --branch.",
+      });
+    }
+    return { type: "root" as const };
+  }
+  if (Option.isNone(input.worktree)) {
+    if (Option.isSome(input.branch)) {
+      return yield* new ThreadUsageError({ detail: "--branch needs --worktree <base-ref>." });
+    }
+    return undefined;
+  }
+  return {
+    type: "worktree" as const,
+    baseRef: input.worktree.value,
+    ...Option.match(input.branch, { onNone: () => ({}), onSome: (branch) => ({ branch }) }),
+  };
+});
 
 export const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Print JSON instead of text."),
@@ -987,6 +996,10 @@ const threadStartCommand = Command.make("start", {
     Flag.withDescription("Branch name for the new worktree."),
     Flag.optional,
   ),
+  local: Flag.Boolean("local").pipe(
+    Flag.withDescription("Run in the project folder, even when new threads default to a worktree."),
+    Flag.withDefault(false),
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -1062,8 +1075,11 @@ function messageAnswer(
 ) {
   if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
   const allowsCustomAnswer = question.allowCustomAnswer !== false;
-  if (allowsCustomAnswer && question.multiSelect !== true) return message;
-  const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
+  const options = (question.options ?? []).map(({ label, value }) => ({
+    label,
+    value: value ?? label,
+  }));
+  if (options.length === 0) return allowsCustomAnswer ? message : null;
   // Provider values are exact: two options can differ only in whitespace.
   const exact = options.some(({ value }) => value === message);
   const text = message.trim();

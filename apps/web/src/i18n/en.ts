@@ -1076,6 +1076,9 @@ export const en = {
   "Copy prompt link with repo and model": "Copy prompt link with repo and model",
   "Link pull request to thread": "Link pull request to thread",
   "Show linked pull requests": "Show linked pull requests",
+  Browsing: "Browsing",
+  "Agent access": "Agent access",
+  Recordings: "Recordings",
   "Agent session will restart": "Agent session will restart",
   "Failed to add project": "Failed to add project",
   "Failed to open project": "Failed to open project",
@@ -1144,6 +1147,8 @@ export const en = {
   "Loading folder…": "Loading folder…",
   "Retry loading folder": "Retry loading folder",
   "This folder is no longer available.": "This folder is no longer available.",
+  "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.":
+    "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
   "No entries from this folder are available in the partial workspace index.":
     "No entries from this folder are available in the partial workspace index.",
   "Refresh failed. Retry": "Refresh failed. Retry",
@@ -6659,6 +6664,8 @@ export const en = {
   "Run interrupted": "Run interrupted",
   "Stopped by user": "Stopped by user",
   "Stopped by the provider": "Stopped by the provider",
+  "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be shown as a diff, and a rewind may not restore it. To save checkpoints again, add large build or cache folders to .gitignore.":
+    "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be shown as a diff, and a rewind may not restore it. To save checkpoints again, add large build or cache folders to .gitignore.",
   "Created thread": "Created thread",
   "Using ChatGPT plan": "Using ChatGPT plan",
   "Notice details": "Notice details",
@@ -7746,6 +7753,10 @@ export const en = {
   "Ran command": "Ran command",
   "Ran 1 command": "Ran 1 command",
   "Ran {count} commands": "Ran {count} commands",
+  "Tried to change 1 file": "Tried to change 1 file",
+  "Tried to change {count} files": "Tried to change {count} files",
+  "Tried to run 1 command": "Tried to run 1 command",
+  "Tried to run {count} commands": "Tried to run {count} commands",
   "Running {program}": "Running {program}",
   "Failed {program}": "Failed {program}",
   "Declined {program}": "Declined {program}",
@@ -10654,4 +10665,49 @@ export const en = {
     "Shows the limits of every Codex, Claude, and Grok account the hub pools. {environmentLabel} reads it and stores the key.",
   "The switch applies to this project. Everything below applies to the whole environment.":
     "The switch applies to this project. Everything below applies to the whole environment.",
+  "Another Git operation or a stale lock is blocking the pull. Wait for Git to finish, or check the repository on the server, then pull again.":
+    "Another Git operation or a stale lock is blocking the pull. Wait for Git to finish, or check the repository on the server, then pull again.",
+  "Another Git operation or a stale lock is blocking the switch. Wait for Git to finish, or check the repository on the server, then switch again.":
+    "Another Git operation or a stale lock is blocking the switch. Wait for Git to finish, or check the repository on the server, then switch again.",
+  "Another Git process kept the repository's config locked. Wait for it to finish, then retry.":
+    "Another Git process kept the repository's config locked. Wait for it to finish, then retry.",
+  "Both this branch and its upstream have new commits. Merge or rebase the upstream branch, then pull again.":
+    "Both this branch and its upstream have new commits. Merge or rebase the upstream branch, then pull again.",
+  "The upstream branch was not fetched from the remote. It may have been deleted or renamed. Switch branches, or fix the upstream or fetch settings from a terminal, then pull again.":
+    "The upstream branch was not fetched from the remote. It may have been deleted or renamed. Switch branches, or fix the upstream or fetch settings from a terminal, then pull again.",
+  "Git command exited with a non-zero status.": "Git command exited with a non-zero status.",
+  "Git could not access the remote repository. Check the remote URL and repository permissions on the server.":
+    "Git could not access the remote repository. Check the remote URL and repository permissions on the server.",
+  "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.":
+    "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.",
+  "Git could not reach the remote. Check the server's network connection and remote host, then retry.":
+    "Git could not reach the remote. Check the server's network connection and remote host, then retry.",
+  "Git could not update a local reference. Another Git operation or a stale lock may be blocking the fetch; check the repository on the server, then retry.":
+    "Git could not update a local reference. Another Git operation or a stale lock may be blocking the fetch; check the repository on the server, then retry.",
+  "The pre-push hook {status}. Push this branch from a terminal to see its output.":
+    "The pre-push hook {status}. Push this branch from a terminal to see its output.",
+  "The remote has commits this branch doesn't have. Pull or rebase, then push again.":
+    "The remote has commits this branch doesn't have. Pull or rebase, then push again.",
+  "The remote rejected the push. Push this branch from a terminal to see the server's message.":
+    "The remote rejected the push. Push this branch from a terminal to see the server's message.",
+  "There are unresolved conflicts or an unfinished merge or cherry-pick. Finish or abort it, then pull again.":
+    "There are unresolved conflicts or an unfinished merge or cherry-pick. Finish or abort it, then pull again.",
+  "There are unresolved conflicts. Resolve them and finish any merge, rebase, or similar operation in progress, or abort it, then switch again.":
+    "There are unresolved conflicts. Resolve them and finish any merge, rebase, or similar operation in progress, or abort it, then switch again.",
+  "This branch is already checked out in another worktree. Use that worktree, switch its branch, or remove it first.":
+    "This branch is already checked out in another worktree. Use that worktree, switch its branch, or remove it first.",
+  "Untracked files would be overwritten by switching branches. Commit, move, or delete them, then switch again.":
+    "Untracked files would be overwritten by switching branches. Commit, move, or delete them, then switch again.",
+  "Untracked files would be overwritten by the pull. Commit, move, or delete them, then pull again.":
+    "Untracked files would be overwritten by the pull. Commit, move, or delete them, then pull again.",
+  "Worktree missing. If moved: git worktree repair <new folder>. If deleted: git worktree remove <folder>. Folder: {folder}":
+    "Worktree missing. If moved: git worktree repair <new folder>. If deleted: git worktree remove <folder>. Folder: {folder}",
+  "Your local changes are blocking the pull. Commit, stash, or discard them, then pull again.":
+    "Your local changes are blocking the pull. Commit, stash, or discard them, then pull again.",
+  "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again.":
+    "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again.",
+  "exited with status {code}": "exited with status {code}",
+  "failed to push some refs": "failed to push some refs",
+  "git checkout failed": "git checkout failed",
+  "git pull failed": "git pull failed",
 } as const;

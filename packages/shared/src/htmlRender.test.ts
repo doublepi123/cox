@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   htmlRenderFrameHeight,
@@ -13,15 +13,67 @@ import { htmlRenderFromToolItem } from "./toolOutput.ts";
 const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };
 
 describe("htmlRenderHeightFollower", () => {
+  function timedFollower() {
+    const measure = htmlRenderHeightFollower(() => {
+      throw new Error("Unexpected pause");
+    });
+    let shown = 0;
+    return (height: number, at: number) => {
+      using _clock = vi.spyOn(performance, "now").mockReturnValue(at);
+      measure(height, 500, (value) => {
+        shown = value;
+      });
+      return shown;
+    };
+  }
+
+  it("holds growth that follows both pauses and releases it on width change", () => {
+    vi.useFakeTimers();
+    try {
+      let pause: { callback: () => void; ms: number } | undefined;
+      const follow = htmlRenderHeightFollower((callback, ms) => {
+        pause = { callback, ms };
+        return () => {
+          pause = undefined;
+        };
+      });
+      const advance = (ms: number) => {
+        expect(pause?.ms).toBe(ms);
+        vi.advanceTimersByTime(ms);
+        const callback = pause!.callback;
+        pause = undefined;
+        callback();
+      };
+      let shown = 0;
+      const apply = (height: number) => {
+        shown = height;
+      };
+      for (let i = 0; i <= 8; i++) follow(300 + i * 10, 500, apply);
+      expect(shown).toBe(370);
+      advance(300);
+      expect(shown).toBe(380);
+      follow(390, 500, apply);
+      advance(600);
+      follow(400, 500, apply);
+      vi.advanceTimersByTime(1000);
+      expect(pause).toBeUndefined();
+      expect(shown).toBe(390);
+      follow(400, 600, apply);
+      expect(shown).toBe(400);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("follows a page that grows and shrinks at a normal pace", () => {
-    const follow = htmlRenderHeightFollower();
+    const follow = timedFollower();
     expect([300, 500, 400, 600, 450].map((height, index) => follow(height, index * 2000))).toEqual([
       300, 500, 400, 600, 450,
     ]);
   });
 
   it("holds the taller height once a page resizes back and forth within a second", () => {
-    const follow = htmlRenderHeightFollower();
+    const follow = timedFollower();
     const heights = [300, 500, 300, 500, 300, 500, 300].map((height, index) =>
       follow(height, index * 50),
     );

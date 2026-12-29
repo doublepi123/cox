@@ -326,6 +326,9 @@ describe("cloneUrlRepositoryPath", () => {
 
   it("uses host and full repository paths for remote clone destinations", () => {
     expect(cloneUrlRepositoryPath("git@github.com:acme/repo.git")).toBe("github.com/acme/repo");
+    expect(cloneUrlRepositoryPath("https://github.com/acme/repo/.git")).toBe(
+      "github.com/acme/repo",
+    );
     expect(cloneUrlRepositoryPath("ssh://git@gitlab.com:2222/group/sub/repo.git")).toBe(
       "gitlab.com/group/sub/repo",
     );

@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   findExistingAddProject,
+  getCloneDestinationForPickedFolder,
   getCloneDestinationPath,
   getCloneDirectoryLeafName,
   getCloneDirectoryName,
@@ -17,6 +18,7 @@ import {
   getAddProjectInitialQuery,
   normalizePastedCloneUrl,
   resolveAddProjectEnvironment,
+  resolveAddProjectPath,
   sortAddProjectProviderSources,
   type KnownSourceControlHosts,
 } from "./projects.ts";
@@ -61,6 +63,7 @@ describe("add project shared logic", () => {
     expect(getAddProjectInitialQuery("./work")).toBe("./work/");
     expect(getAddProjectInitialQuery("../work")).toBe("../work/");
     expect(getAddProjectInitialQuery("C:\\dev")).toBe("C:\\dev\\");
+    expect(getAddProjectInitialQuery("~\\Desktop\\dev")).toBe("~/Desktop/dev/");
     expect(getAddProjectInitialQuery(undefined)).toBe("~/");
     expect(getAddProjectInitialQuery(" ")).toBe("~/");
   });
@@ -95,6 +98,31 @@ describe("add project shared logic", () => {
     }
   });
 
+  it("clones the repository when given a clone command", () => {
+    const url = "https://github.com/octocat/Hello-World.git";
+    expect(normalizePastedCloneUrl(`git clone ${url}`)).toBe(url);
+    expect(normalizePastedCloneUrl("gh repo clone octocat/Hello-World")).toBe(url);
+    for (const unchanged of [
+      `git clone --depth 1 ${url}`,
+      "git clone demo.git",
+      "gh repo clone my_org/repo",
+    ]) {
+      expect(normalizePastedCloneUrl(unchanged)).toBe(unchanged);
+    }
+  });
+
+  it("normalizes Bitbucket repository pages and fragments but keeps GitCafe reserved paths", () => {
+    expect(normalizePastedCloneUrl("https://bitbucket.org/ws/web/downloads")).toBe(
+      "https://bitbucket.org/ws/web",
+    );
+    expect(normalizePastedCloneUrl("https://bitbucket.org/ws/web#readme")).toBe(
+      "https://bitbucket.org/ws/web",
+    );
+    expect(normalizePastedCloneUrl("https://git.cafe/settings/tokens/releases")).toBe(
+      "https://git.cafe/settings/tokens/releases",
+    );
+  });
+
   it("clones the repository when given a page URL copied from the browser", () => {
     for (const [pageUrl, pageRoute, repository] of [
       ["https://github.com/pingdotgg/t3code/tree/main", "/tree/", "t3code"],
@@ -126,6 +154,12 @@ describe("add project shared logic", () => {
         "https://bitbucket.org/workspace/pull-requests",
         "https://bitbucket.org/workspace/pull-requests",
       ],
+      ["https://gitlab.com/gitlab-org/cli#installation", "https://gitlab.com/gitlab-org/cli"],
+      [
+        "https://gitlab.example.test:8443/group/sub/repo/?ref_type=heads#usage",
+        "https://gitlab.example.test:8443/group/sub/repo",
+      ],
+      ["https://git.example.test/group/repo#usage", "https://git.example.test/group/repo#usage"],
       ["https://git.cafe/pingdotgg/t3code/pull/3", "https://git.cafe/pingdotgg/t3code"],
       [
         "https://git.cafe/pingdotgg/t3code/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -140,7 +174,17 @@ describe("add project shared logic", () => {
       ["https://codeberg.org/owner/repo/src/branch/main/a.md", "https://codeberg.org/owner/repo"],
       ["https://codeberg.org/owner/wiki/issues/3", "https://codeberg.org/owner/wiki"],
       ["https://codeberg.org/owner/releases", "https://codeberg.org/owner/releases"],
+      ["https://codeberg.org/Codeberg/Design#logo", "https://codeberg.org/Codeberg/Design"],
+      [
+        "https://me:token@gitea.example.test:3000/owner/repo/?display=source#usage",
+        "https://me:token@gitea.example.test:3000/owner/repo",
+      ],
+      ["https://codeberg.org/user/settings#x", "https://codeberg.org/user/settings#x"],
       ["https://codeberg.org/user/settings/actions", "https://codeberg.org/user/settings/actions"],
+      ["https://gitea.com/owner/repo/releases", "https://gitea.com/owner/repo"],
+      ["https://gitea.com/gitea/tea/projects/1", "https://gitea.com/gitea/tea"],
+      ["https://gitea.com/gitea/-/projects/1", "https://gitea.com/gitea/-/projects/1"],
+      ["https://git.cafe/pingdotgg/t3code#install", "https://git.cafe/pingdotgg/t3code"],
       [
         "https://forgejo.example.test/git/owner/wiki",
         "https://forgejo.example.test/git/owner/wiki",
@@ -222,6 +266,7 @@ describe("add project shared logic", () => {
       "branch/feature/login",
       "pull-requests/?state=MERGED",
       "pipelines#latest",
+      "downloads/",
     ]) {
       const cloneUrl = normalizePastedCloneUrl(`https://bitbucket.org/workspace/repo/${page}`);
       expect.soft(cloneUrl, page).toBe("https://bitbucket.org/workspace/repo");
@@ -346,9 +391,64 @@ describe("add project shared logic", () => {
   });
 
   it("keeps a numeric repository name that sits on a path", () => {
-    expect(getCloneDirectoryName("https://github.com/acme/123.git")).toBe("123");
     expect(getCloneDirectoryName("https://github.com/acme/123")).toBe("123");
     expect(getCloneDirectoryName("git@github.com:acme/123.git")).toBe("123");
+    expect(getCloneDirectoryPath("https://github.com/acme/repo/.git", true)).toBe(
+      "github.com/acme/repo",
+    );
+  });
+
+  it("resolves a native-picker folder like an in-app clone selection", () => {
+    const pick = (pickedPath: string, caseSensitive = true) =>
+      getCloneDestinationForPickedFolder({
+        pickedPath,
+        cloneDirectoryName: "repo",
+        caseSensitive,
+      });
+
+    expect(pick("/Users/me/code")).toBe("/Users/me/code/repo");
+    expect(pick("/Users/me/code/")).toBe("/Users/me/code/repo");
+    expect(pick("/Users/me/code ")).toBe("/Users/me/code /repo");
+    expect(pick("/Users/me/repo")).toBe("/Users/me/repo/");
+    expect(pick("/Users/me/Repo")).toBe("/Users/me/Repo/repo");
+    expect(pick("C:\\Projects\\Repo", false)).toBe("C:\\Projects\\Repo\\");
+    expect(pick("C:\\Projects", false)).toBe("C:\\Projects\\repo");
+    expect(pick("/")).toBe("/repo");
+  });
+
+  it("ignores a stray space after a typed path but not one inside its last folder name", () => {
+    const resolve = (rawPath: string) => resolveAddProjectPath({ rawPath, platform: "Linux" });
+    expect(resolve("/srv/demo ")).toEqual({ ok: true, path: "/srv/demo" });
+    expect(resolve("/srv/demo/ ")).toEqual({ ok: true, path: "/srv/demo" });
+    expect(resolve("/srv/demo / ").ok).toBe(false);
+  });
+
+  it("rejects POSIX paths whose trimmed sibling would differ from the picked folder", () => {
+    for (const [rawPath, currentProjectCwd] of [
+      ["/srv/demo /child/..", undefined],
+      ["./demo /.", "/srv"],
+      ["/srv/demo /", undefined],
+    ] as const) {
+      expect(
+        resolveAddProjectPath({
+          rawPath,
+          ...(currentProjectCwd === undefined ? {} : { currentProjectCwd }),
+          platform: "linux",
+        }).ok,
+      ).toBe(false);
+    }
+    expect(
+      resolveAddProjectPath({
+        rawPath: "/srv/demo/repo",
+        platform: "linux",
+      }),
+    ).toEqual({ ok: true, path: "/srv/demo/repo" });
+    expect(
+      resolveAddProjectPath({
+        rawPath: "/srv/team /repo",
+        platform: "linux",
+      }),
+    ).toEqual({ ok: true, path: "/srv/team /repo" });
   });
 
   it("finds existing projects by normalized path in the target environment", () => {

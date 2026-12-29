@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CHECKPOINT_TOO_LARGE_NOTICE,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -285,6 +286,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             IdAllocator.layer,
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               capturesSoFar: () => Effect.succeed(0),
+              hitSizeLimit: () => Effect.succeed(false),
               repositoryScopes: () => Effect.succeed([]),
               materializeBaselineCheckpoint: () => Effect.die("the baseline is already ready"),
               capture: () =>
@@ -330,12 +332,13 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
   );
 
   it.effect.each([
-    { ordinal: 1, refLookupFails: false },
-    { ordinal: 1, refLookupFails: true },
-    { ordinal: 128, refLookupFails: false },
+    { ordinal: 1, refLookupFails: false, tooLarge: false },
+    { ordinal: 1, refLookupFails: true, tooLarge: false },
+    { ordinal: 128, refLookupFails: false, tooLarge: false },
+    { ordinal: 1, refLookupFails: false, tooLarge: true },
   ])(
-    "captures without decoding history or losing newer delegated completion, ordinal=$ordinal, ref lookup fails=$refLookupFails",
-    ({ ordinal, refLookupFails }) =>
+    "captures without decoding history or losing newer delegated completion, ordinal=$ordinal, ref lookup fails=$refLookupFails, too large=$tooLarge",
+    ({ ordinal, refLookupFails, tooLarge }) =>
       Effect.gen(function* () {
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const now = yield* DateTime.now;
@@ -595,6 +598,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   )
                 : Layer.mock(CheckpointService.CheckpointServiceV2)({
                     capturesSoFar: () => Effect.succeed(0),
+                    hitSizeLimit: () => Effect.succeed(tooLarge),
                     repositoryScopes: () => Effect.succeed([]),
                     materializeBaselineCheckpoint: () =>
                       Effect.die(
@@ -636,6 +640,19 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           assert.equal(runUpdated.payload.status, "completed");
           assert.deepEqual(runUpdated.payload.completedAt, now);
           assert.isFalse(events.some((event) => event.type === "node.updated"));
+          const notice = events.find(
+            (event) => event.type === "turn-item.updated" && event.payload.type === "system_notice",
+          );
+          if (tooLarge) {
+            assert.isDefined(notice);
+            if (notice?.type === "turn-item.updated" && notice.payload.type === "system_notice") {
+              assert.equal(notice.payload.level, "warning");
+              assert.equal(notice.payload.title, "Checkpoint skipped");
+              assert.equal(notice.payload.message, CHECKPOINT_TOO_LARGE_NOTICE);
+            }
+          } else {
+            assert.isUndefined(notice);
+          }
           const capturedEvent = events.find((event) => event.type === "checkpoint.captured");
           assert.equal(
             runUpdated.payload.checkpointId,
@@ -755,6 +772,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           Layer.mergeAll(
             IdAllocator.layer,
             Layer.mock(CheckpointService.CheckpointServiceV2)({
+              hitSizeLimit: () => Effect.succeed(false),
               repositoryScopes: () => Effect.succeed([]),
               materializeBaselineCheckpoint: () => Effect.die("a discarded run has no baseline"),
               capture: () => Effect.die("a discarded run must not be captured"),
@@ -1234,6 +1252,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               IdAllocator.layer,
               Layer.mock(CheckpointService.CheckpointServiceV2)({
                 capturesSoFar: () => Effect.succeed(0),
+                hitSizeLimit: () => Effect.succeed(false),
                 repositoryScopes: () => Effect.succeed([]),
                 materializeBaselineCheckpoint: () =>
                   Effect.die("baseline materialization must be skipped when ordinal 0 is ready"),
@@ -2316,6 +2335,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             IdAllocator.layer,
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               capturesSoFar: () => Effect.succeed(0),
+              hitSizeLimit: () => Effect.succeed(false),
               repositoryScopes: () => Effect.succeed([]),
               materializeBaselineCheckpoint: (input) =>
                 Effect.succeed(checkpoint(input.ordinalWithinScope)),

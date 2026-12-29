@@ -52,7 +52,7 @@ const HOST_PAGE_ROUTES: Readonly<Record<string, HostPageRoutes>> = {
   },
   bitbucket: {
     issue: /^$/u,
-    page: /^\/([^/]+\/[^/]+)\/(?:src|pull-requests|commits)\/[^/]/u,
+    page: /^\/([^/]+\/[^/]+)\/(?:(?:src|pull-requests|commits)\/[^/]|downloads\/?$)/u,
     anyHost: false,
   },
   "azure-devops": {
@@ -67,7 +67,7 @@ const HOST_PAGE_ROUTES: Readonly<Record<string, HostPageRoutes>> = {
   },
   gitcafe: {
     issue: /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u,
-    page: /^\/([^/]+\/[^/]+)\/(?:tree|blob|pulls?|issues)\/[^/]/u,
+    page: /^\/([^/]+\/[^/]+)(?:\/?$|\/(?:tree|blob|pull)\/[^/]|\/(?:pulls|issues|commits|releases|branches|tags|ci|actions|stacks)(?:\/|$))/u,
     anyHost: false,
   },
 };
@@ -155,7 +155,9 @@ function isRepositoryRoot(kind: string, host: string, path: string, webUrl: stri
     ? sourceControlClients.parseChangeRequestUrl(changeRequestUrl)
     : null;
   return (
-    parsed?.definition.kind === kind && parsed.link.repository === canonicalRepositoryPath(path)
+    parsed?.definition.kind === kind &&
+    (parsed.link.repository === canonicalRepositoryPath(path) ||
+      parsed.link.repositoryUrl === webUrl)
   );
 }
 
@@ -169,6 +171,12 @@ function readRepository(value: string, resolvedRoot = false): PromptLinkReposito
   // A link may only clone from a host Cox knows.
   const kind = hostKindOf(url);
   if (kind === "unknown") return null;
+  if (
+    kind === "gitcafe" &&
+    /^\/(?:settings|api|docs|pricing|admin|new|orgs|users|auth|login|signup)\//iu.test(url.pathname)
+  ) {
+    return null;
+  }
   const written = url.pathname.replace(/\/+$/u, "").replace(/^\/+/u, "");
   // Most hosts drop a trailing `.git`; one whose repository keys keep it (Azure) names it literally.
   const keepsGitSuffix = /\.git$/iu.test(
@@ -183,9 +191,21 @@ function readRepository(value: string, resolvedRoot = false): PromptLinkReposito
   return isRepositoryRoot(kind, host, path, webUrl) ? { host, path, url: webUrl } : null;
 }
 
+// Bitbucket Data Center clones from another path than its web page. An address above the page is a
+// page route that cut the repository's own path, as in `gitHostUrlOf`.
+function withCloneUrl(repository: PromptLinkRepository): PromptLinkRepository {
+  const cloneUrl = sourceControlClients.repositoryUrlFromPage(repository.url);
+  return cloneUrl === null || repository.url.startsWith(`${cloneUrl}/`)
+    ? repository
+    : { ...repository, url: cloneUrl };
+}
+
 /** Reads a link's repository and pull request URLs with every built-in source control host. */
 export const promptLinkSourceControl: PromptLinkSourceControl = {
-  repository: readRepository,
+  repository: (value) => {
+    const repository = readRepository(value);
+    return repository && withCloneUrl(repository);
+  },
   pullRequest: (value) => {
     const parsed = sourceControlClients.parseChangeRequestUrl(value);
     if (parsed === null) return null;
@@ -198,7 +218,7 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
       number: link.number,
       webUrl: repository.url,
     });
-    return { repository, number: link.number, url: url ?? value };
+    return { repository: withCloneUrl(repository), number: link.number, url: url ?? value };
   },
 };
 
@@ -238,6 +258,7 @@ export function findPromptLinkProjects<
 export function findPromptLinkPullRequestThread<
   T extends {
     readonly updatedAt: string;
+    readonly archivedAt?: string | null | undefined;
     readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
     readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
     readonly lineage?: { readonly sideChat?: boolean | undefined } | undefined;
@@ -252,6 +273,8 @@ export function findPromptLinkPullRequestThread<
   let latest: T | undefined;
   for (const thread of threads) {
     if (latest !== undefined && thread.updatedAt <= latest.updatedAt) continue;
+    // Optimistic archive/delete updates stamp archivedAt before the server removes the row.
+    if (thread.archivedAt != null) continue;
     // Side chats inherit their parent's links but stay hidden.
     if (thread.lineage?.sideChat === true) continue;
     const linked = visibleThreadPullRequests(threadPullRequestsOf(thread)).some(

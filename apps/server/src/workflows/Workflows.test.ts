@@ -2174,8 +2174,8 @@ it.effect(
           const laptop = { label: "Laptop", sessionId: "session-laptop" };
           yield* Effect.all(
             [
-              workflows.answer(runId, "merge", { choice: "Merge" }, laptop),
-              workflows.answer(runId, "merge", { choice: "Merge" }, laptop),
+              workflows.answer(runId, "merge", { choice: "Merge" }, Effect.succeed(laptop)),
+              workflows.answer(runId, "merge", { choice: "Merge" }, Effect.succeed(laptop)),
             ],
             { concurrency: "unbounded" },
           );

@@ -962,9 +962,20 @@ describe("ClaudeAdapterV2 context usage", () => {
       "2026-11-02T00:00:00.000Z",
       "150000",
     );
-    assert.equal(usage.maxTokens, 262144);
+    assert.equal(usage.maxTokens, 150000);
     assert.equal(usage.usedTokens, 120);
     assert.equal(usage.autoCompactThreshold, 117000);
+  });
+
+  it("does not raise a smaller model window to the saved compaction window", () => {
+    const usage = ClaudeAdapterV2.claudeProviderTurnTokenUsage(
+      { input_tokens: 10, output_tokens: 5 },
+      100000,
+      "2026-11-02T00:00:00.000Z",
+      "150000",
+    );
+    assert.equal(usage.maxTokens, 100000);
+    assert.isUndefined(usage.autoCompactThreshold);
   });
   it("dates cache expiry from the request start, not the response end", () => {
     const usage = ClaudeAdapterV2.claudeProviderTurnTokenUsage(
@@ -2122,6 +2133,23 @@ describe("ClaudeAdapterV2 resume compaction", () => {
             assert.equal((yield* Fiber.join(safetyDecision))?.behavior, "deny");
           }
           yield* Fiber.interrupt(safetyRequest);
+        }
+        const powershellDenied = yield* Effect.promise(() =>
+          canUseTool!(
+            "PowerShell",
+            { command: "using module ./profile.psm1; Get-Item ." },
+            {
+              signal: new AbortController().signal,
+              toolUseID: "tool-powershell-safety",
+              requestId: "request-powershell-safety",
+              decisionReason: "Claude could not fully check your permission rules",
+              suppressAlwaysAllowRule: true,
+            },
+          ),
+        );
+        assert.equal(powershellDenied?.behavior, "deny");
+        if (powershellDenied?.behavior === "deny") {
+          assert.include(powershellDenied.message, "PowerShell safety check");
         }
         const longQuestion = `Choose a deployment target: ${"region ".repeat(80)}`;
         const questionRequestEvent = yield* runtime.events.pipe(
@@ -8657,6 +8685,73 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
       yield* steer("plain-steer", "also check $HOME/cache and $unknown-skill");
       assert.equal(harness.offeredMessages[1]?.priority, "next");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  // regression: #64644 an idle release dropped a guard skill's hooks, so blocked commands ran
+  it.effect("holds skill hooks only for the process that ran a skill with its own hooks", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-hooks-" });
+      const hooks = "hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks: []\n";
+      for (const [name, frontmatter] of [
+        ["plain", ""],
+        ["forked", `context: fork\n${hooks}`],
+        ["guard", hooks],
+      ] as const) {
+        const dir = path.join(homePath, "skills", name);
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(dir, "SKILL.md"),
+          `---\nname: ${name}\n${frontmatter}---\nReply ready.\n`,
+        );
+      }
+      const h = yield* makeWakeHarnessWithOptions({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+      });
+      let ordinal = 0;
+      for (const [prompt, held] of [
+        ["$plain", false],
+        ["$forked", false],
+        ["/guard", true],
+        ["Thanks", true],
+      ] as const) {
+        ordinal++;
+        yield* h.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: h.threadId,
+            providerThread: h.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`hooks-${ordinal}`),
+            text: prompt,
+            attachments: [],
+            runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd: homePath },
+          }),
+        );
+        yield* Queue.offer(
+          h.sdkMessages,
+          makeResultFrame({
+            uuid: `00000000-0000-4000-8000-000000000a5${ordinal}`,
+            result: "Ready.",
+          }),
+        );
+        yield* h.awaitTerminal(ordinal);
+        // Claude keeps the hooks it loaded, whatever happens to the file afterwards.
+        if (held) yield* fs.remove(path.join(homePath, "skills"), { recursive: true, force: true });
+        assert.equal(yield* h.runtime.holdsSkillHooks!, held, prompt);
+      }
+      // Hooks are not work: they must not keep the thread from settling or detaching.
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -16680,6 +16775,131 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
       yield* Queue.offer(harness.sdkMessages, turnOneResult);
       yield* Queue.take(harness.terminalReceipts);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("marks a running task awaited while the session is stuck on another message", () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const harness = yield* makeWakeHarnessWithOptions({
+        mcp: {
+          mcpServerStatus: Effect.succeed([PROBE_SERVER_STATUS]),
+          readMcpResource: ({ uri }) =>
+            Deferred.succeed(reading, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as({
+                contents: [
+                  {
+                    uri,
+                    mimeType: "text/html;profile=mcp-app",
+                    text: "<html><body>probe app</body></html>",
+                  },
+                ],
+              }),
+            ),
+          callMcpTool: () => Effect.succeed({ content: [{ type: "text", text: "refreshed" }] }),
+        },
+      });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-stalled-mcp"),
+          text: "Run tests and show the weather.",
+          attachments: [],
+        }),
+      );
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "init",
+          uuid: "mcp-stalled-init",
+          session_id: WAKE_NATIVE_SESSION,
+          capabilities: MCP_APP_CAPABILITIES,
+        }),
+      );
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "background_tasks_changed",
+          tasks: [{ task_id: WAKE_TASK_ID, task_type: "local_bash", description: "Run tests" }],
+          uuid: "mcp-stalled-roster",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "assistant",
+          uuid: "mcp-stalled-tool",
+          session_id: WAKE_NATIVE_SESSION,
+          parent_tool_use_id: null,
+          message: {
+            id: "mcp-stalled-message",
+            type: "message",
+            role: "assistant",
+            model: "claude-sonnet-4-6",
+            content: [
+              {
+                type: "tool_use",
+                id: "mcp-stalled-call",
+                name: "mcp__probe_server__show_weather",
+                input: {},
+              },
+            ],
+          },
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        claudeSdkFrame({
+          type: "user",
+          uuid: "mcp-stalled-result",
+          session_id: WAKE_NATIVE_SESSION,
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: "mcp-stalled-call", content: "{}" }],
+          },
+          tool_use_result: { content: "{}", structuredContent: {} },
+        }),
+      );
+      yield* Deferred.await(reading);
+      const awaitBackgroundTasks = harness.runtime.awaitBackgroundTasks;
+      if (awaitBackgroundTasks === undefined) {
+        throw new Error("Claude adapter runtime must expose awaitBackgroundTasks.");
+      }
+      const waiting = yield* awaitBackgroundTasks({
+        providerThread: harness.providerThread,
+        taskIds: [WAKE_TASK_ID],
+        awaited: true,
+      }).pipe(Effect.timeoutOption("15 seconds"), Effect.forkChild);
+      yield* TestClock.adjust("15 seconds");
+      const answer = yield* Fiber.join(waiting);
+      yield* Deferred.succeed(release, undefined);
+      assert.deepStrictEqual(answer, Option.some({ matched: [WAKE_TASK_ID] }));
+      yield* harness.until(() =>
+        providerThreadRosterEvents(harness.events).some((event) =>
+          event.providerThread.pendingBackgroundTasks?.some(
+            (task) => task.taskId === WAKE_TASK_ID && task.awaited === true,
+          ),
+        ),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({ uuid: "mcp-stalled-terminal", result: "Understood." }),
+      );
+      yield* harness.awaitTerminal(1);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

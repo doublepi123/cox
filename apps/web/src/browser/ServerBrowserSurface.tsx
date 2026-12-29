@@ -1223,7 +1223,13 @@ export function ServerBrowserSurface(props: {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => send({ type: "dialog", accept: false })}
+                    onClick={() =>
+                      send({
+                        type: "dialog",
+                        dialogId: control.dialog?.dialogId,
+                        accept: false,
+                      })
+                    }
                   >
                     {t("Dismiss")}
                   </Button>
@@ -1232,6 +1238,7 @@ export function ServerBrowserSurface(props: {
                     onClick={() =>
                       send({
                         type: "dialog",
+                        dialogId: control.dialog?.dialogId,
                         accept: true,
                         ...(control.dialog?.type === "prompt" ? { promptText } : {}),
                       })

@@ -1310,6 +1310,105 @@ describe("OpenCodeAdapterV2", () => {
     ),
   );
 
+  it.effect("publishes a text part only once it holds more than whitespace", () =>
+    Effect.gen(function* () {
+      const nativeEvents = asyncEventStream();
+      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
+      let promptId = "";
+      const harness = yield* makeOpenCodeRuntimeHarness("blank-text", "root", {
+        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+        provider: {
+          list: async () => ({
+            data: {
+              all: [
+                { id: "anthropic", models: { "claude-sonnet": { limit: { context: 200_000 } } } },
+              ],
+            },
+          }),
+        },
+        session: {
+          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+          promptAsync: async (input: { messageID: string }) => {
+            promptId = input.messageID;
+            return { data: true };
+          },
+          abort: async () => ({ data: true }),
+          children: async () => ({ data: [] }),
+        },
+      });
+      yield* harness.startTurn("hello");
+      const received = yield* harness.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const delta = (partID: string, text: string) => ({
+        type: "message.part.delta",
+        properties: {
+          sessionID: "root",
+          messageID: "asst-msg",
+          partID,
+          field: "text",
+          delta: text,
+        },
+      });
+      const textPart = (partID: string, text: string, time: Record<string, number>) => ({
+        type: "message.part.updated",
+        properties: {
+          sessionID: "root",
+          part: {
+            id: partID,
+            sessionID: "root",
+            messageID: "asst-msg",
+            type: "text",
+            text,
+            time,
+          },
+        },
+      });
+      yield* push({
+        type: "message.updated",
+        properties: {
+          sessionID: "root",
+          info: { id: promptId, role: "user", time: { created: 1 } },
+        },
+      });
+      yield* push({
+        type: "session.status",
+        properties: { sessionID: "root", status: { type: "busy" } },
+      });
+      yield* push({
+        type: "message.updated",
+        properties: {
+          sessionID: "root",
+          info: { id: "asst-msg", role: "assistant", time: { created: 1 }, parentID: promptId },
+        },
+      });
+      yield* push(textPart("prt_blank", "", { start: 1 }));
+      yield* push(delta("prt_blank", "\n\n"));
+      yield* push(textPart("prt_blank", "\n\n", { start: 1, end: 2 }));
+      yield* push(textPart("prt_answer", "", { start: 1 }));
+      yield* push(delta("prt_answer", "\n\n"));
+      yield* push(delta("prt_answer", "Hello"));
+      yield* push(textPart("prt_answer", "\n\nHello", { start: 1, end: 2 }));
+      yield* push({
+        type: "session.status",
+        properties: { sessionID: "root", status: { type: "idle" } },
+      });
+      const events = yield* Fiber.join(received);
+      const items = events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+          ? [event.turnItem]
+          : [],
+      );
+      assert.isFalse(items.some((item) => item.nativeItemRef?.nativeId === "prt_blank"));
+      assert.isTrue(items.some((item) => item.text === "\n\nHello" && item.status === "completed"));
+    }).pipe(
+      Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
+      Effect.scoped,
+    ),
+  );
+
   it.effect.each(["completed", "failed", "unavailable", "compacted"] as const)(
     "normalizes OpenCode step usage for %s turns",
     (ending) =>

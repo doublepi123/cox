@@ -618,6 +618,10 @@ export const IDLE_COMPACTION_TEXT = "/compact";
 export const RUN_STOPPED_BY_USER_REASON = "Stopped by user";
 export const RUN_STOPPED_BY_PROVIDER_REASON = "Stopped by the provider";
 
+/** The notice of a turn whose start or end was over the checkpoint size limit. Clients show it translated. */
+export const CHECKPOINT_TOO_LARGE_NOTICE =
+  "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be shown as a diff, and a rewind may not restore it. To save checkpoints again, add large build or cache folders to .gitignore.";
+
 interface CompactionMessageFields {
   readonly role: string;
   readonly text: string;
@@ -1602,6 +1606,8 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
   text: Schema.String,
   runStatus: Schema.optional(Schema.String),
   usageLimitResume: Schema.optional(Schema.Boolean),
+  /** An agent or scheduled task supplied this user-role prompt. */
+  automatedPrompt: Schema.optional(Schema.Boolean),
   /** Set when the text is a compaction command: false when it was sent with attachments. */
   compactionCommand: Schema.optional(Schema.Boolean),
   threadId: ThreadId,
@@ -2307,6 +2313,11 @@ const OrchestrationV2LinkRequestFields = {
   failure: Schema.optional(Schema.String),
 } as const;
 
+/** Stored tool starts can lack `input`: a provider may leave the arguments out of its first frame. */
+export const OrchestrationV2DynamicToolInput = Schema.Unknown.pipe(
+  Schema.withDecodingDefault(Effect.succeed({})),
+);
+
 function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromString>(timestamp: T) {
   const base = {
     ...OrchestrationV2TurnItemBaseFields,
@@ -2552,7 +2563,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       viewedImagePath: Schema.optional(TrimmedNonEmptyString),
       /** Read when the tool finished, so clients reserve the image's space before it loads. */
       viewedImageDimensions: Schema.optional(AssetImageDimensions),
-      input: Schema.Unknown,
+      input: OrchestrationV2DynamicToolInput,
       output: Schema.optional(Schema.Unknown),
       outputExpired: Schema.optional(Schema.Literal(true)),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */

@@ -502,6 +502,52 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("names the Enterprise Server variables when its host has no credential", () => {
+    const { layer } = harness({
+      remotes: remotesOutput(["origin", "git@github.example.com:acme/web.git"]),
+      credential: (host) => Effect.fail(new GitHubCredentials.GitHubCliMissingError({ host })),
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const read = yield* gh
+        .listChangeRequests({ cwd: "/repo", headSelector: "feature", state: "open", limit: 1 })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("500 millis");
+      const error = yield* Fiber.join(read);
+      assert.strictEqual(error.reason, "missing-tool");
+      assert.include(error.detail, "GH_ENTERPRISE_TOKEN and GH_HOST");
+      assert.include(error.detail, "gh auth login --hostname github.example.com");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each([
+    { source: "settings" as const, advice: "token saved in Settings" },
+    { source: "env" as const, advice: "environment token" },
+  ])("points at the $source token when GitHub refuses it", ({ source, advice }) => {
+    const { layer } = harness({
+      remotes,
+      credential: (host) =>
+        Effect.succeed({
+          host,
+          token: Redacted.make("expired"),
+          source,
+          fingerprint: "fp",
+        }),
+      graphql: () => new Response(encodeJson({ message: "Bad credentials" }), { status: 401 }),
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const refused = yield* gh
+        .listChangeRequests({ cwd: "/repo", headSelector: "feature", state: "open", limit: 1 })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("500 millis");
+      const error = yield* Fiber.join(refused);
+      assert.strictEqual(error.reason, "unauthenticated");
+      assert.include(error.detail, advice);
+      assert.notInclude(error.detail, "gh auth login");
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("names why GitHub would not open a pull request", () => {
     let refusal: GitHubRequestPolicy.GitHubApiError =
       new GitHubRequestPolicy.GitHubApiResponseError({

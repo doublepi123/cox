@@ -1180,7 +1180,7 @@ function PullRequestCodeTab({
         beginComment(range, context, true),
     ),
     onPostRender: useStableCallback(() => {
-      codeViewScroll.flush();
+      codeViewScroll.flushAfterRender();
       codeViewReveal.flush();
     }),
   };
@@ -1970,6 +1970,7 @@ function PullRequestCodeTab({
             </div>
           ) : (
             <StyledDiffCodeView<ReviewAnnotationGroup>
+              key={scopeKey}
               className="@container h-full overflow-auto [scrollbar-gutter:stable]"
               containerRef={(node) => {
                 // Pierre sets tabIndex -1 on this root and forwards no data attributes.

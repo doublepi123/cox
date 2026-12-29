@@ -5,7 +5,7 @@
     "branch": "main"
   },
   "forkPoint": "79f1fadfc6020b820d541ca4691d2feebb15dd1b",
-  "syncedThrough": "a04b1b197514db7adea22b8011257e73ae47d1a0",
+  "syncedThrough": "7da2a9a46dc42b62994d519fe1807bb501151102",
   "rounds": [
     {
       "date": "2026-11-20",
@@ -238,20 +238,34 @@
       "ledger": "docs/upstream-audit-2026-12-25/commits.tsv",
       "shaColumn": "upstream_sha",
       "dispositionColumn": "decision"
+    },
+    {
+      "date": "2026-12-29",
+      "base": "a04b1b197514db7adea22b8011257e73ae47d1a0",
+      "head": "7da2a9a46dc42b62994d519fe1807bb501151102",
+      "ledger": "docs/upstream-audit-2026-12-29/commits.tsv",
+      "shaColumn": "upstream_sha",
+      "dispositionColumn": "decision"
     }
   ],
   "open": [
     {
       "sha": "2fe9a2bc0c5d831f452ed094b7498ebe5206f3c5",
       "disposition": "pending-verification",
-      "ledger": "docs/upstream-audit-2026-12-25/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-29/commits.tsv",
       "subject": "fix(server): checkpoints capture and restore when a Windows folder holds a file named NUL (#64477)"
     },
     {
       "sha": "71b997f7c1fa2be6caf7926bf6e8dd5507e83615",
       "disposition": "pending-verification",
-      "ledger": "docs/upstream-audit-2026-12-25/commits.tsv",
+      "ledger": "docs/upstream-audit-2026-12-29/commits.tsv",
       "subject": "feat(desktop): right-click Copy file puts the file itself on the clipboard (#63576)"
+    },
+    {
+      "sha": "815e3fdaff2d6dc15c8418a04d030a5e226e98ff",
+      "disposition": "pending-verification",
+      "ledger": "docs/upstream-audit-2026-12-29/commits.tsv",
+      "subject": "fix(server): reverting files on Windows no longer deletes files through a junction the turn made (#66901)"
     }
   ]
 }

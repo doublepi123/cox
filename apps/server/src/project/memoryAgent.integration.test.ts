@@ -177,10 +177,14 @@ async function tempProject() {
   const workspaceRoot = join(base, "repo");
   await mkdir(stateDir, { recursive: true });
   await mkdir(workspaceRoot, { recursive: true });
-  return {
-    base,
-    scope: { stateDir, workspaceRoot, projectId: ProjectId.make("memory-agent") },
-  };
+  const scope = { stateDir, workspaceRoot, projectId: ProjectId.make("memory-agent") };
+  await writeKnowledge(
+    scope,
+    (await readKnowledge(scope)).revision,
+    { type: "settings", memoryEnabled: true },
+    "user",
+  );
+  return { base, scope };
 }
 
 async function addMemory(scope: KnowledgeScope, title: string, body: string) {

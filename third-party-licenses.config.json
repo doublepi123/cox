@@ -4,8 +4,20 @@
       "name": "Cox model protocol converter (CLIProxyAPI and Go dependencies)",
       "bundles": ["server"],
       "license": "Multiple (see notice)",
-      "sourceUrl": "https://github.com/router-for-me/CLIProxyAPI/tree/v8.1.38",
+      "sourceUrl": "https://github.com/router-for-me/CLIProxyAPI/tree/v8.1.40",
       "noticeFile": "native/protocol-bridge/dist/PROTOCOL_BRIDGE_NOTICES.txt"
+    },
+    {
+      "name": "OpenAI Codex App Server protocol",
+      "version": "0.159.0",
+      "bundles": ["server", "web"],
+      "license": "Apache-2.0",
+      "sourceUrl": "https://github.com/openai/codex/tree/687a119f0fcaace47e1f1abcc77cec6c813fd6da",
+      "noticeFiles": [
+        "packages/effect-codex-app-server/THIRD_PARTY_NOTICES.md",
+        "packages/effect-codex-app-server/THIRD_PARTY_LICENSES/Codex-LICENSE.txt",
+        "packages/effect-codex-app-server/THIRD_PARTY_LICENSES/Codex-NOTICE.txt"
+      ]
     },
     {
       "name": "opencode Office viewers",
@@ -92,10 +104,29 @@
     },
     {
       "bundles": ["assets", "web"],
-      "license": "MIT",
+      "license": "Multiple (see notice)",
       "name": "libghostty-vt",
-      "noticeFile": "native/libghostty-vt/LICENSE",
-      "sourceUrl": "https://github.com/ghostty-org/ghostty"
+      "noticeFiles": [
+        "native/libghostty-vt/LICENSE",
+        "native/libghostty-vt/THIRD_PARTY_NOTICES.md",
+        "native/libghostty-vt/licenses/highway-LICENSE-Apache.txt",
+        "native/libghostty-vt/licenses/highway-LICENSE-BSD3.txt",
+        "native/libghostty-vt/licenses/simdutf-LICENSE-APACHE.txt",
+        "native/libghostty-vt/licenses/simdutf-LICENSE-MIT.txt",
+        "native/libghostty-vt/licenses/translate_c-LICENSE.txt",
+        "native/libghostty-vt/licenses/uucode-LICENSE.txt",
+        "native/libghostty-vt/licenses/uucode-LICENSE_Bjoern_Hoehrmann.txt",
+        "native/libghostty-vt/licenses/uucode-LICENSE_unicode.txt",
+        "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_go_runewidth.txt",
+        "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_unicode_width.txt",
+        "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_uniseg.txt",
+        "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_utf8proc.txt",
+        "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_wcwidth.txt",
+        "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_zg.txt",
+        "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_ziglyph.txt",
+        "native/libghostty-vt/licenses/wuffs-LICENSE.txt"
+      ],
+      "sourceUrl": "https://github.com/ghostty-org/ghostty/tree/573c4a21e02311ae87844af26b6a7a179f82858e"
     },
     {
       "bundles": ["assets", "web"],

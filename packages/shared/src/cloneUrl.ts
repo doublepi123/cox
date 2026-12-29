@@ -158,6 +158,11 @@ export function cloneUrlRepositoryPath(url: string): string | null {
     }
   }
   const segments = [parsed.host, ...repositoryPath.split("/").filter(Boolean)];
+  // `~/.git` is the home folder itself, so it keeps the `.git` that is rejected below.
+  if (segments.at(-1) === ".git") {
+    if (segments.length <= 3 || segments.at(-2) === "~") return null;
+    segments.pop();
+  }
   const last = segments.at(-1)!;
   if (last.endsWith(".git")) segments[segments.length - 1] = last.slice(0, -".git".length);
   if (

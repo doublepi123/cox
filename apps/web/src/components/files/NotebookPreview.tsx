@@ -5,6 +5,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useFormattingLocale, useTranslation } from "~/i18n";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import ChatMarkdown from "~/components/ChatMarkdown";
+import { AttachedImagesContext } from "~/components/chat/hostImageUrl";
 import { Button } from "~/components/ui/button";
 import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
 import DocumentPages from "./DocumentPages";
@@ -21,6 +22,7 @@ const cellsOf = (root: HTMLElement) => root.querySelectorAll(":scope > div > div
 
 // Saved notebooks must not load URLs or turn authored links into app actions.
 const NOTEBOOK_MARKDOWN: MarkdownExtensions = { inert: true };
+const NO_IMAGES: ReadonlyMap<string, string> = new Map();
 
 const FORMAT_TO_EXTENSION = new Map<string, string>();
 for (const [extension, format] of Object.entries(EXTENSION_TO_FILE_FORMAT)) {
@@ -211,13 +213,15 @@ export default function NotebookPreview(props: {
                   {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
                 </div>
                 {cell.kind === "markdown" ? (
-                  <ChatMarkdown
-                    text={cell.source}
-                    cwd={undefined}
-                    parseRawHtml={false}
-                    extensions={NOTEBOOK_MARKDOWN}
-                    className="px-4 py-3"
-                  />
+                  <AttachedImagesContext value={cell.images ?? NO_IMAGES}>
+                    <ChatMarkdown
+                      text={cell.source}
+                      cwd={undefined}
+                      parseRawHtml={false}
+                      extensions={NOTEBOOK_MARKDOWN}
+                      className="px-4 py-3"
+                    />
+                  </AttachedImagesContext>
                 ) : cell.source.trim() ? (
                   <NotebookSource
                     name={notebookCellFileName(cell.kind, props.notebook.language)}

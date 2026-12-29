@@ -116,7 +116,7 @@ const empty: Local = {
     pins: [],
     repositoryEnabled: false,
     toolsEnabled: true,
-    memoryEnabled: true,
+    memoryEnabled: false,
     revision: "initial",
   },
   links: [],

@@ -24,6 +24,7 @@ import {
   toReviewThreadPage,
   toViewerPermissions,
   toHeadWorkflowRuns,
+  toFilesPatch,
 } from "./gitHubPullRequestJson.ts";
 import { PullRequestWatchFingerprint } from "./pullRequestBatches.graphql.ts";
 import {
@@ -1692,6 +1693,43 @@ describe("review submission payload", () => {
       { path: "src/a.ts", line: 9, side: "RIGHT", body: "just the end" },
       { path: "src/b.ts", line: 2, side: "LEFT", body: "old line" },
     ]);
+  });
+});
+
+describe("toFilesPatch tree metadata", () => {
+  it("keeps mode-only edits and empty additions out of the truncated counts", () => {
+    const blob = {
+      __typename: "Blob" as const,
+      byteSize: 5,
+      isBinary: false,
+    };
+    const result = toFilesPatch([
+      {
+        filename: "run.sh",
+        status: "modified",
+        sha: "same",
+        additions: 0,
+        deletions: 0,
+        before: { mode: 0o100755, oid: "same", object: blob },
+        after: { mode: 0o100644, oid: "same", object: blob },
+      },
+      {
+        filename: "empty.sh",
+        status: "added",
+        sha: "empty",
+        additions: 0,
+        deletions: 0,
+        after: {
+          mode: 0o100644,
+          oid: "empty",
+          object: { __typename: "Blob" as const, byteSize: 0, isBinary: false },
+        },
+      },
+    ]);
+    expect(result.truncated).toBe(false);
+    expect(result.omittedFileStats).toEqual([]);
+    expect(result.patch).toContain("old mode 100755\nnew mode 100644");
+    expect(result.patch).toContain("new file mode 100644");
   });
 });
 

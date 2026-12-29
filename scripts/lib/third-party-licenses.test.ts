@@ -9,10 +9,35 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { generateThirdPartyLicenseManifest } from "./third-party-licenses.js";
 
 const tempDirectories: string[] = [];
+const repoRoot = NodePath.resolve(import.meta.dirname, "../..");
 
 async function writeJson(path: string, value: unknown): Promise<void> {
   await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
   await NodeFSP.writeFile(path, `${JSON.stringify(value)}\n`, "utf8");
+}
+
+async function repositoryConfigWithNotices(selectedNames: ReadonlyArray<string>): Promise<string> {
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3code-repo-notices-"));
+  tempDirectories.push(root);
+  const config = JSON.parse(
+    await NodeFSP.readFile(NodePath.join(repoRoot, "third-party-licenses.config.json"), "utf8"),
+  ) as {
+    readonly customNotices: ReadonlyArray<
+      Record<string, unknown> & {
+        readonly name?: unknown;
+        readonly noticeFiles?: ReadonlyArray<string>;
+      }
+    >;
+  };
+  const customNotices = config.customNotices
+    .filter((entry) => typeof entry.name === "string" && selectedNames.includes(entry.name))
+    .map((entry) => ({
+      ...entry,
+      noticeFiles: entry.noticeFiles?.map((file) => NodePath.resolve(repoRoot, file)),
+    }));
+  const configFile = NodePath.join(root, "third-party-licenses.config.json");
+  await writeJson(configFile, { customNotices, packageOverrides: [] });
+  return configFile;
 }
 
 async function createFixture(): Promise<{
@@ -436,6 +461,95 @@ describe("third-party license generation", () => {
     });
 
     expect(manifest.entries[0]?.noticeText).toBe("Exact text");
+  });
+
+  it("publishes the pinned OpenAI Codex Apache-2.0 grant, NOTICE and modification notice", async () => {
+    const configFile = await repositoryConfigWithNotices(["OpenAI Codex App Server protocol"]);
+    const inputs = await Promise.all(
+      [
+        "packages/effect-codex-app-server/THIRD_PARTY_NOTICES.md",
+        "packages/effect-codex-app-server/THIRD_PARTY_LICENSES/Codex-LICENSE.txt",
+        "packages/effect-codex-app-server/THIRD_PARTY_LICENSES/Codex-NOTICE.txt",
+      ].map(async (file) => (await NodeFSP.readFile(NodePath.join(repoRoot, file), "utf8")).trim()),
+    );
+    for (const bundleName of ["server", "web"]) {
+      const manifest = await generateThirdPartyLicenseManifest({
+        configFile,
+        packageManifests: [],
+        bundleName,
+      });
+      const entry = manifest.entries.find(
+        (candidate) => candidate.name === "OpenAI Codex App Server protocol",
+      );
+      expect(entry).toMatchObject({
+        bundles: ["server", "web"],
+        license: "Apache-2.0",
+        sourceUrl: "https://github.com/openai/codex/tree/687a119f0fcaace47e1f1abcc77cec6c813fd6da",
+        version: "0.159.0",
+      });
+      for (const input of inputs) expect(entry?.noticeText).toContain(input);
+      expect(entry?.noticeText).toContain("Apache License");
+      expect(entry?.noticeText).toContain("Version 2.0, January 2004");
+      expect(entry?.noticeText).toContain("Copyright 2025 OpenAI");
+      expect(entry?.noticeText).toContain("OpenAI Codex");
+      expect(entry?.noticeText).toContain("Ratatui");
+      expect(entry?.noticeText).toContain("Copyright (c) 2016-2022 Florian Dehau");
+      expect(entry?.noticeText).toContain("Copyright (c) 2023-2025 The Ratatui Developers");
+      expect(entry?.noticeText).toContain("Modifications");
+    }
+  });
+
+  it("publishes the pinned libghostty-vt MIT and linked input licenses", async () => {
+    const configFile = await repositoryConfigWithNotices(["libghostty-vt"]);
+    const noticeFiles = [
+      "native/libghostty-vt/LICENSE",
+      "native/libghostty-vt/THIRD_PARTY_NOTICES.md",
+      "native/libghostty-vt/licenses/highway-LICENSE-Apache.txt",
+      "native/libghostty-vt/licenses/highway-LICENSE-BSD3.txt",
+      "native/libghostty-vt/licenses/simdutf-LICENSE-APACHE.txt",
+      "native/libghostty-vt/licenses/simdutf-LICENSE-MIT.txt",
+      "native/libghostty-vt/licenses/translate_c-LICENSE.txt",
+      "native/libghostty-vt/licenses/uucode-LICENSE.txt",
+      "native/libghostty-vt/licenses/uucode-LICENSE_Bjoern_Hoehrmann.txt",
+      "native/libghostty-vt/licenses/uucode-LICENSE_unicode.txt",
+      "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_go_runewidth.txt",
+      "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_unicode_width.txt",
+      "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_uniseg.txt",
+      "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_utf8proc.txt",
+      "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_wcwidth.txt",
+      "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_zg.txt",
+      "native/libghostty-vt/licenses/uucode-wcwidth-LICENSE_ziglyph.txt",
+      "native/libghostty-vt/licenses/wuffs-LICENSE.txt",
+    ];
+    const inputs = await Promise.all(
+      noticeFiles.map(async (file) =>
+        (await NodeFSP.readFile(NodePath.join(repoRoot, file), "utf8")).trim(),
+      ),
+    );
+    for (const bundleName of ["assets", "web"]) {
+      const manifest = await generateThirdPartyLicenseManifest({
+        configFile,
+        packageManifests: [],
+        bundleName,
+      });
+      const entry = manifest.entries.find((candidate) => candidate.name === "libghostty-vt");
+      expect(entry?.sourceUrl).toBe(
+        "https://github.com/ghostty-org/ghostty/tree/573c4a21e02311ae87844af26b6a7a179f82858e",
+      );
+      for (const input of inputs) expect(entry?.noticeText).toContain(input);
+      expect(entry?.noticeText).toContain(
+        "Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors",
+      );
+      expect(entry?.noticeText).toContain("The Highway Project Authors");
+      expect(entry?.noticeText).toContain("Copyright 2021 The simdutf authors");
+      expect(entry?.noticeText).toContain("Copyright (c) Zig contributors");
+      expect(entry?.noticeText).toContain("Copyright (c) 2026 Jacob Sandlund");
+      expect(entry?.noticeText).toContain("Copyright © 1991-2025 Unicode, Inc.");
+      expect(entry?.noticeText).toContain("Copyright (c) 2008-2009 Bjoern Hoehrmann");
+      expect(entry?.noticeText).toContain("Copyright 2023 The Wuffs Authors");
+      expect(entry?.noticeText).toContain("excluded from this freestanding wasm build");
+      expect(entry?.noticeText).toContain("Build-only input: aro");
+    }
   });
 
   it("omits custom notices for other bundles", async () => {

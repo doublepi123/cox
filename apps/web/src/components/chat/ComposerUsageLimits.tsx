@@ -67,6 +67,7 @@ export function usageLimitsBannerItem(
     description: summary,
     dismissLabel: translateCurrent("Dismiss usage limits"),
     onDismiss,
+    closesOnEscape: true,
     children: <UsageLimitsBannerBody report={report} environmentId={environmentId} />,
   };
 }

@@ -66,7 +66,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import { modelServiceReadableId } from "@t3tools/shared/modelServices";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
-import { SAVE_MEMORY } from "./knowledgeContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -233,6 +232,9 @@ function startWithMissingWorktree(
           pruneWorktrees,
           createWorktree,
           listLocalBranchNames,
+          removeKeepingHead: (_input, removal) => removal,
+          findSavedWorktreeHead: () => Effect.succeed(null),
+          forgetWorktreeHead: () => Effect.void,
         }),
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
@@ -448,6 +450,9 @@ const layerRestoreLeaseTest = () =>
           pruneWorktrees: () => Effect.void,
           createWorktree: restoreLeaseCreateWorktree,
           listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
+          removeKeepingHead: (_input, removal) => removal,
+          findSavedWorktreeHead: () => Effect.succeed(null),
+          forgetWorktreeHead: () => Effect.void,
         }),
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
@@ -608,6 +613,9 @@ effectIt.effect("restores into a leftover worktree folder that cannot itself be 
               pruneWorktrees: () => Effect.void,
               createWorktree,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
+              removeKeepingHead: (_input, removal) => removal,
+              findSavedWorktreeHead: () => Effect.succeed(null),
+              forgetWorktreeHead: () => Effect.void,
             }),
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
@@ -686,6 +694,9 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
               pruneWorktrees: () => Effect.void,
               createWorktree,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
+              removeKeepingHead: (_input, removal) => removal,
+              findSavedWorktreeHead: () => Effect.succeed(null),
+              forgetWorktreeHead: () => Effect.void,
             }),
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
@@ -737,6 +748,9 @@ it.each([
             ServerSettings.layerTest(),
             Layer.mock(GitWorkflow.GitWorkflowService)({
               repositoryRoot: () => Effect.succeed(null),
+              removeKeepingHead: (_input, removal) => removal,
+              findSavedWorktreeHead: () => Effect.succeed(null),
+              forgetWorktreeHead: () => Effect.void,
             }),
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
@@ -1680,6 +1694,9 @@ function makeLocalCommandHarness(input: {
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
               createWorktree,
               updateWorktreeSubmodules,
+              removeKeepingHead: (_input, removal) => removal,
+              findSavedWorktreeHead: () => Effect.succeed(null),
+              forgetWorktreeHead: () => Effect.void,
             })
           : Layer.succeed(GitWorkflow.GitWorkflowService, input.gitWorkflow),
         Layer.mock(ProjectService.ProjectService)({
@@ -2594,12 +2611,7 @@ effectIt.effect.each([
         }),
       );
       expect(harness.startTurn.mock.calls.map(([turn]) => turn.message.text)).toEqual([
-        withInlineContext(
-          [context, sideChat.parentRuntimeMode === "full-access" ? SAVE_MEMORY : ""]
-            .filter(Boolean)
-            .join("\n\n"),
-          "What is the main thread doing?",
-        ),
+        withInlineContext(context, "What is the main thread doing?"),
       ]);
       expect(harness.projection().contextHandoffs).toMatchObject([
         {

@@ -91,6 +91,12 @@ async function setup(
   const stateDir = await Effect.runPromise(fs.makeTempDirectory({ prefix: "capture-project-" }));
   cleanup(() => Effect.runPromise(fs.remove(stateDir, { recursive: true, force: true })));
   const scope = { stateDir, workspaceRoot: stateDir, projectId: ProjectId.make("project") };
+  await writeKnowledge(
+    scope,
+    (await readKnowledge(scope)).revision,
+    { type: "settings", memoryEnabled: true },
+    "user",
+  );
   const initial = await readMaintenance(scope);
   expect(initial.state.capture).toBeUndefined();
   const selectedAgent = patch.agent === undefined ? agent : patch.agent;

@@ -38,6 +38,7 @@ const SCREENSHOT_TIMEOUT_MS = 3_000;
 // Bound isolated-world JPEG shrinking so a JS dialog or busy page falls back instead of dropping stills.
 const SHRINK_STILL_TIMEOUT_MS = 500;
 const WAIT_POLL_MS = 100;
+const FRAME_TEXT_PROBE_MS = 500;
 export const DIAGNOSTIC_BUFFER_LIMIT = 200;
 
 export class ServerBrowserOperationError extends Error {
@@ -436,7 +437,7 @@ const dottedPattern = (values: ReadonlyArray<string>) => {
 
 // Playwright single-quotes keys containing ': ' and leaves /.../ names unquoted. Recognize only its attributes so name text cannot spoof them.
 const TREE_LINE =
-  /^(\s*- '?[^\s"':]+)( "(?:[^"\\]|\\.)*"| \/(?:.*?\/)?)?((?: \[(?:active|checked(?:=mixed)?|disabled|expanded|level=\d+|pressed(?:=mixed)?|selected|ref=(?:f\d+)?e\d+|cursor=pointer|box=-?\d+,-?\d+,\d+,\d+)\])*'?)(:.*)?$/;
+  /^(\s*- '?[^\s"':]+)( "(?:[^"\\]|\\.)*"| \/(?:.*?\/)?)?((?: \[(?:active|aria-hidden|checked(?:=mixed)?|disabled|expanded|invalid(?:=grammar|=spelling)?|level=\d+|pressed(?:=mixed)?|selected|ref=(?:f\d+)?e\d+|cursor=pointer|box=-?\d+,-?\d+,\d+,\d+)\])*'?)(:.*)?$/;
 
 /** Preserve roles and attributes so refs work; unquoted /.../ names can make matches cross boundaries. */
 const maskTree = (tree: string, dotted: RegExp) =>
@@ -453,6 +454,88 @@ const maskTree = (tree: string, dotted: RegExp) =>
       );
     })
     .join("\n");
+
+type FrameElement = {
+  readonly offsetWidth: number;
+  readonly offsetHeight: number;
+  readonly clientLeft: number;
+  readonly clientTop: number;
+  getBoundingClientRect(): { readonly width: number; readonly height: number };
+};
+
+// Serialized into the page's main world, so it must not reference module scope.
+const frameContentOffset = (element: unknown) => {
+  const iframe = element as FrameElement;
+  const style = (
+    globalThis as unknown as {
+      getComputedStyle: (element: unknown) => {
+        readonly paddingLeft: string;
+        readonly paddingTop: string;
+      };
+    }
+  ).getComputedStyle(iframe);
+  const rect = iframe.getBoundingClientRect();
+  const scaleX = rect.width / iframe.offsetWidth || 1;
+  const scaleY = rect.height / iframe.offsetHeight || 1;
+  return {
+    x: (iframe.clientLeft + Number.parseFloat(style.paddingLeft)) * scaleX,
+    y: (iframe.clientTop + Number.parseFloat(style.paddingTop)) * scaleY,
+    scaleX,
+    scaleY,
+  };
+};
+
+const TREE_BOX = / \[box=(-?\d+),(-?\d+),(\d+),(\d+)\]/;
+
+/** Playwright measures boxes from their own frame's corner; clicks by coordinates use the page's viewport. */
+const withViewportBoxes = async (page: Page, tree: string) => {
+  if (page.frames().length === 1) return tree;
+  const lines = await Promise.all(
+    tree.split("\n").map(async (line) => {
+      const node = TREE_LINE.exec(line);
+      const attributes = node?.[3] ?? "";
+      const box = TREE_BOX.exec(attributes)?.slice(1).map(Number);
+      if (!node || !box) return { line };
+      const ref =
+        /^\s*- iframe$/.test(node[1]!) && node[4] === ":" && /\[ref=(\w+)\]/.exec(attributes);
+      const content = ref
+        ? await page.locator(`aria-ref=${ref[1]}`).evaluate(frameContentOffset, undefined, {
+            timeout: 2_000,
+          })
+        : undefined;
+      const start = node[1]!.length + (node[2]?.length ?? 0);
+      return { line, box, attributes, start, content };
+    }),
+  );
+  const enclosing: Array<{ indent: number; x: number; y: number; scaleX: number; scaleY: number }> =
+    [];
+  return lines
+    .map(({ line, box, attributes, start, content }) => {
+      const indent = line.search(/\S/);
+      while (enclosing.length > 0 && indent <= enclosing.at(-1)!.indent) enclosing.pop();
+      if (!box) return line;
+      const frame = enclosing.at(-1) ?? { x: 0, y: 0, scaleX: 1, scaleY: 1 };
+      const [left, top, width, height] = box as [number, number, number, number];
+      const x = frame.x + left * frame.scaleX;
+      const y = frame.y + top * frame.scaleY;
+      if (content) {
+        enclosing.push({
+          indent,
+          x: x + content.x * frame.scaleX,
+          y: y + content.y * frame.scaleY,
+          scaleX: frame.scaleX * content.scaleX,
+          scaleY: frame.scaleY * content.scaleY,
+        });
+      }
+      const shifted = [x, y, width * frame.scaleX, height * frame.scaleY].map(Math.round);
+      return (
+        line.slice(0, start) +
+        attributes.replace(TREE_BOX, ` [box=${shifted.join(",")}]`) +
+        line.slice(start + attributes.length)
+      );
+    })
+    .join("\n");
+};
 
 /** Chromium sizes the capture, so the reported size is read from the PNG header. */
 const pngSize = (base64: string) => {
@@ -653,9 +736,12 @@ export const captureViewport = async (
  * Resolves once the page has drawn `frames` frames and every finite animation has ended. One that
  * the page pauses never ends, so the script stops waiting for it.
  */
-const settle = (cdp: CDPSession, frames = 2) =>
-  cdp.send("Runtime.evaluate", {
+const settle = async (cdp: CDPSession, frames = 2) => {
+  const response = await cdp.send("Runtime.evaluate", {
     expression: `(async () => {
+      while (document.visibilityState !== "visible") {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
       const paint = async (frames) => {
         while (frames-- > 0) await new Promise(requestAnimationFrame);
       };
@@ -668,22 +754,72 @@ const settle = (cdp: CDPSession, frames = 2) =>
     })()`,
     awaitPromise: true,
   });
+  if (response.exceptionDetails) {
+    throw new Error("The page did not finish its paint probe.");
+  }
+};
 
 /**
  * Gives a page that paints again half a second for what it put off: animations, observers, frame
  * callbacks, and what many pages fetch once they are visible. An agent then sees what a page that
  * never stopped shows.
  */
-export const catchUp = (page: Page, cdp: CDPSession) =>
-  answered(
-    settle(cdp, CATCH_UP_FRAMES).catch(async () => {
-      // The page reloaded, as Vite's do after a server restart. Playwright hears of that after `cdp`.
-      await settle(cdp);
-      await page.waitForLoadState();
-      await settle(cdp);
-    }),
-    CATCH_UP_LIMIT_MS,
+const settleAfterReload = async (page: Page, cdp: CDPSession) => {
+  try {
+    await settle(cdp, CATCH_UP_FRAMES);
+  } catch {
+    // The page reloaded, as Vite's do after a server restart. Playwright hears of that after `cdp`.
+    await settle(cdp);
+    await page.waitForLoadState();
+    await settle(cdp);
+  }
+};
+
+const CATCH_UP_PROBE_MS = 100;
+const CATCH_UP_STALLED_RETRY_MS = 200;
+const CATCH_UP_RESPONSIVE_RETRY_MS = 4_000;
+
+const settleWithin = async (page: Page, cdp: CDPSession, limitMs: number) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), limitMs);
+  });
+  return Promise.race([
+    settleAfterReload(page, cdp).then(
+      () => true,
+      () => false,
+    ),
+    late,
+  ]).finally(() => clearTimeout(timer));
+};
+
+const probeResponsive = async (cdp: CDPSession) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), CATCH_UP_PROBE_MS);
+  });
+  return Promise.race([
+    cdp.send("Runtime.evaluate", { expression: "1", returnByValue: true, timeout: 100 }).then(
+      (response) => !response.exceptionDetails,
+      () => false,
+    ),
+    late,
+  ]).finally(() => clearTimeout(timer));
+};
+
+/** Resolves true once the page settles, false after one bounded retry on a stalled page. */
+export const catchUp = async (page: Page, cdp: CDPSession): Promise<boolean> => {
+  if (await settleWithin(page, cdp, CATCH_UP_LIMIT_MS)) return true;
+  // A page whose script does not answer is not going to paint before the operation deadline.
+  // A responsive page that merely drew slowly gets one bounded retry; a failed probe still
+  // gets the bounded retry so a transient CDP error cannot skip settle.
+  const responsive = await probeResponsive(cdp);
+  return settleWithin(
+    page,
+    cdp,
+    responsive ? CATCH_UP_RESPONSIVE_RETRY_MS : CATCH_UP_STALLED_RETRY_MS,
   );
+};
 
 // Shows the destination of finite transitions, not their initially transparent frame.
 export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
@@ -762,7 +898,10 @@ const capture = async (
     boxes: true,
     timeout: Math.max(1, deadline - Date.now() - 2_000),
   });
-  const after = await read(before);
+  const [after, viewportTree] = await Promise.all([
+    read(before),
+    withViewportBoxes(input.page, tree),
+  ]);
   // A value that changed meanwhile may be in the tree under neither reading.
   if (after.some((values, i) => values && JSON.stringify(values) !== JSON.stringify(before[i])))
     throw pageChanged();
@@ -782,7 +921,7 @@ const capture = async (
   const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
   // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
   // masking, which could hide the `data:` scheme behind a password value's dots.
-  const redacted = withoutTreeDataPayloads(tree);
+  const redacted = withoutTreeDataPayloads(viewportTree);
   const accessibilityTree = (dotted ? maskTree(redacted, dotted) : redacted)
     .slice(0, MAX_VISIBLE_TEXT_LENGTH)
     .replace(/\[ref=((?:f\d+)?e\d+)\]/g, (_match, nativeRef: string) => {
@@ -900,21 +1039,12 @@ const clickTarget = async (
   remaining();
   await pointer(point, "click");
   const options = { button: input.button ?? "left", clickCount: input.clickCount ?? 1 } as const;
-  let onDialog = constVoid;
-  const dialogOpened = new Promise<"dialog">((resolve) => {
-    onDialog = () => resolve("dialog");
-    page.once("dialog", onDialog);
-  });
-  try {
-    const timeout = remaining();
-    const clicked =
-      locator === null
-        ? page.mouse.click(point.x, point.y, options)
-        : locator.click({ ...options, timeout });
-    if ((await Promise.race([clicked, dialogOpened])) === "dialog") void clicked.catch(constVoid);
-  } finally {
-    page.off("dialog", onDialog);
-  }
+  const remainingMs = remaining();
+  const clicked =
+    locator === null
+      ? page.mouse.click(point.x, point.y, options)
+      : locator.click({ ...options, timeout: remainingMs });
+  await orDialog(page, clicked, constVoid);
   return point;
 };
 
@@ -1498,17 +1628,34 @@ export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinit
   if (!responsive) void cdp.send("Runtime.terminateExecution").catch(constVoid);
 };
 
+/** Ends the wait when a dialog opens; `work` itself stays blocked until the dialog is answered. */
+export const orDialog = async <A, B>(
+  page: Page,
+  work: Promise<A>,
+  onDialog: () => B,
+): Promise<A | B> => {
+  const { promise: opened, resolve } = Promise.withResolvers<void>();
+  const listener = () => resolve();
+  page.once("dialog", listener);
+  try {
+    return await Promise.race([work, opened.then(onDialog)]);
+  } finally {
+    page.off("dialog", listener);
+  }
+};
+
 /** Terminate expired page scripts so a hung expression cannot block the tab's control queue. */
 export const evaluate = async (
+  page: Page,
   cdp: CDPSession,
   input: PreviewAutomationEvaluateInput,
   timeoutMs: number,
 ) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let timedOut = false;
+  let abandoned = false;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      timedOut = true;
+      abandoned = true;
       // Stops a busy script; an awaited promise is abandoned and settles unread.
       void cdp.send("Runtime.terminateExecution").catch(constVoid);
       reject(
@@ -1545,12 +1692,18 @@ export const evaluate = async (
       failure?.exception?.className === "SyntaxError" &&
       failure.scriptId !== undefined &&
       failure.stackTrace === undefined;
-    return unparsed && !timedOut && input.expression.includes("await")
+    return unparsed && !abandoned && input.expression.includes("await")
       ? runEvaluation({ ...params, replMode: true })
       : classic;
   });
   void evaluation.catch(constVoid);
-  const result = await Promise.race([evaluation, expired]).finally(() => clearTimeout(timer));
+  const result = await orDialog(page, Promise.race([evaluation, expired]), () => {
+    abandoned = true;
+    throw new BrowserControlInterrupted(
+      "A browser dialog is pending. Read preview_status and use preview_dialog first.",
+      "dialogPending",
+    );
+  }).finally(() => clearTimeout(timer));
   if (result.exceptionDetails) {
     const { exception, text } = result.exceptionDetails;
     // A thrown string, boolean or null has a value but no description.
@@ -1573,6 +1726,43 @@ export const evaluate = async (
   return value;
 };
 
+const frameHasText = (frame: Frame, text: string) =>
+  frame
+    .evaluate(`(document.body?.innerText ?? "").includes(${JSON.stringify(text)})`)
+    .then((found) => found === true);
+
+// A document can't tell that the <iframe> around it is hidden, and innerText then still returns its text.
+const isFrameVisible = async (page: Page, frame: Frame) => {
+  for (let current: Frame | null = frame; current && current !== page.mainFrame();) {
+    const element = await current.frameElement();
+    try {
+      if (!(await element.isVisible())) return false;
+      current = current.parentFrame();
+    } finally {
+      await element.dispose().catch(() => {});
+    }
+  }
+  return true;
+};
+
+// A navigation can destroy a context mid-check; that counts as not yet.
+const showsText = async (page: Page, text: string) => {
+  if (await frameHasText(page.mainFrame(), text).catch(() => false)) return true;
+  const found = await Promise.all(
+    page
+      .frames()
+      .filter((frame) => frame !== page.mainFrame())
+      .map((frame) =>
+        // A frame that never answers must not keep the other conditions from being checked again.
+        answered(
+          frameHasText(frame, text).then((has) => has && isFrameVisible(page, frame)),
+          FRAME_TEXT_PROBE_MS,
+        ),
+      ),
+  );
+  return found.includes(true);
+};
+
 export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) => {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const locator = targetLocator(page, input);
@@ -1580,13 +1770,7 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
   const checks: Array<() => Promise<boolean>> = [];
   if (locator !== null) checks.push(async () => (await locator.count()) > 0);
   if (text !== undefined) {
-    // A navigation can destroy the context mid-check; that counts as not yet.
-    checks.push(() =>
-      page
-        .evaluate(`(document.body?.innerText ?? "").includes(${JSON.stringify(text)})`)
-        .then((found) => found === true)
-        .catch(() => false),
-    );
+    checks.push(() => showsText(page, text));
   }
   if (urlIncludes !== undefined) checks.push(async () => page.url().includes(urlIncludes));
   let timer: ReturnType<typeof setTimeout> | undefined;

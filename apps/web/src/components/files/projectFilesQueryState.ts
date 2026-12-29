@@ -157,11 +157,17 @@ export function updateUnsavedProjectFile(
   });
 }
 
-/** Whether a draft waits until the person chooses between it and the file on disk. */
-export const isAnyFileChangedOnDisk = (): boolean =>
+/** Whether a file has typed text that is not on disk, going by the finished saves. */
+export const hasUnsavedProjectFile = (): boolean =>
   [...unsavedFileMounts.keys()].some((atom) => {
     const file = appAtomRegistry.get(atom);
-    return file?.saved === false && file.changedOnDisk;
+    if (file?.saved !== false) return false;
+    const revision = fileContentRevision(file.data.contents);
+    const isFileText =
+      !file.changedOnDisk &&
+      !!file.replaces?.length &&
+      file.replaces.every((replaced) => replaced === revision);
+    return !isFileText;
   });
 
 export function confirmProjectFileQueryData(
@@ -272,6 +278,11 @@ export function useProjectFilePickerQuery(
     limit,
     { allowEmptyQuery: true },
   );
+
+  // The debounce can still be returning the previous checkout under the new project's heading.
+  if (search.searchedTarget.environmentId !== environmentId || search.searchedTarget.cwd !== cwd) {
+    return { entries: [], error: null, isPending: true, matchedQuery: "" };
+  }
 
   return {
     entries: search.entries,

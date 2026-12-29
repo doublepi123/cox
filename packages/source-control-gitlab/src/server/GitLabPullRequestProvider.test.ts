@@ -481,12 +481,18 @@ describe("getChangeRequest base freshness", () => {
     (operation) =>
       Effect.gen(function* () {
         const detailInputs: Array<{ readonly maintainerEdits?: boolean }> = [];
+        const previewInputs: Array<{ readonly cwd: string; readonly number: number }> = [];
+        const preview = { ...detail, body: "preview body" };
         const provider = yield* make.pipe(
           Effect.provide(
             Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
               getMergeRequestDetail: (input) => {
                 detailInputs.push(input);
                 return Effect.succeed(detail);
+              },
+              getMergeRequestPreview: (input) => {
+                previewInputs.push(input);
+                return Effect.succeed(preview);
               },
               getListStates: () => Effect.succeed(new Map()),
 
@@ -498,8 +504,16 @@ describe("getChangeRequest base freshness", () => {
         assert.isDefined(read);
         expect(
           yield* read({ cwd: "/w", repository: "acme/web", host: "gitlab.com", number: 7 }),
-        ).toEqual(detail);
-        expect(detailInputs.map((input) => input.maintainerEdits)).toEqual([false]);
+        ).toEqual(operation === "getChangeRequestPreview" ? preview : detail);
+        if (operation === "getChangeRequestPreview") {
+          expect(previewInputs).toEqual([
+            { cwd: "/w", repository: "acme/web", host: "gitlab.com", number: 7 },
+          ]);
+          expect(detailInputs).toEqual([]);
+        } else {
+          expect(detailInputs.map((input) => input.maintainerEdits)).toEqual([false]);
+          expect(previewInputs).toEqual([]);
+        }
       }),
   );
 
@@ -850,7 +864,11 @@ describe("merge request reads", () => {
 
       expect(yield* Effect.result(provider.getChangeRequest(reference))).toMatchObject({
         _tag: "Failure",
-        failure: { operation: "getChangeRequest", reason: "not-found" },
+        failure: {
+          operation: "getChangeRequest",
+          reason: "not-found",
+          detail: "GitLab project or resource not found.",
+        },
       });
     }),
   );

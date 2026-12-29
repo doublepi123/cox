@@ -776,6 +776,38 @@ describe("source file scroll", () => {
     },
   );
 
+  it("restores manual scrolling on remount but honors a fresh link to the same line", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const contents = Array.from({ length: 2000 }, (_, i) => `const line${i} = ${i};`).join("\n");
+    const relativePath = "linked.ts";
+    state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+    const linkedFile = (requestId: number) => (
+      <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
+        {filePreview(relativePath, { line: 200, requestId })}
+      </div>
+    );
+    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
+    await using screen = await render(linkedFile(1));
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBeGreaterThan(1000));
+    scroller()!.dispatchEvent(new WheelEvent("wheel"));
+    scroller()!.scrollTop = 9000;
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(9000));
+    await screen.rerender(<div />);
+    await vi.waitFor(() => expect(scroller()).toBeNull());
+    await screen.rerender(linkedFile(1));
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(9000));
+    await screen.rerender(linkedFile(2));
+    await vi.waitFor(() => {
+      expect(scroller()?.scrollTop).toBeGreaterThan(1000);
+      expect(scroller()?.scrollTop).toBeLessThan(9000);
+    });
+  });
+
   it("centers a linked line in a scrolled read-only file, and again when the viewer is rebuilt", async () => {
     using _settings = setup();
     const style = document.createElement("style");

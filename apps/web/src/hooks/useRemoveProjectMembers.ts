@@ -91,13 +91,8 @@ export function useRemoveProjectMembers() {
       }
       const projectRef = scopeProjectRef(member.environmentId, member.id);
       await waitForProjectRemoval(projectRef);
-      releaseProjectDraftUploads(
-        projectRef,
-        memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
-      );
-      for (const [id, draft] of Object.entries(
-        useComposerDraftStore.getState().draftThreadsByThreadKey,
-      )) {
+      const drafts = Object.entries(useComposerDraftStore.getState().draftThreadsByThreadKey);
+      for (const [id, draft] of drafts) {
         if (
           draft.environmentId !== member.environmentId ||
           draft.projectId !== member.id ||
@@ -109,8 +104,23 @@ export function useRemoveProjectMembers() {
           draftStore.setDraftThreadContext(draftId, {
             projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
           });
-        } else {
-          draftStore.clearDraftThread(draftId);
+        }
+      }
+      // Move surviving drafts before releasing uploads, so only drafts going with the checkout
+      // lose their files.
+      releaseProjectDraftUploads(
+        projectRef,
+        memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
+      );
+      if (!remainingMember) {
+        for (const [id, draft] of drafts) {
+          if (
+            draft.environmentId !== member.environmentId ||
+            draft.projectId !== member.id ||
+            draft.promotedTo
+          )
+            continue;
+          draftStore.clearDraftThread(DraftId.make(id));
         }
       }
       draftStore.clearProjectDraftThreadId(projectRef);

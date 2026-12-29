@@ -49,6 +49,35 @@ describe("buildBaseRefChoices", () => {
 });
 
 describe("filterBaseRefChoices", () => {
+  it("finds branches for a search with a space", () => {
+    const choices = buildBaseRefChoices(
+      [
+        {
+          name: "fix-login",
+          isRemote: false,
+          current: false,
+          isDefault: false,
+          worktreePath: null,
+        },
+        { name: "release", isRemote: false, current: false, isDefault: false, worktreePath: null },
+      ],
+      [
+        {
+          name: "origin/fix-login-page",
+          remoteName: "origin",
+          isRemote: true,
+          current: false,
+          isDefault: false,
+          worktreePath: null,
+        },
+      ],
+    );
+    expect(filterBaseRefChoices(choices, "fix login").map((choice) => choice.label)).toEqual([
+      "fix-login",
+      "origin/fix-login-page",
+    ]);
+  });
+
   it("finds a Greek branch when the uppercase query prefix ends in sigma", () => {
     const choices = buildBaseRefChoices(
       [

@@ -152,14 +152,44 @@ describe("Oh My Pi environment", () => {
     ["sarvam", "SARVAM_API_KEY"],
     ["neuralwatt", "NEURALWATT_API_KEY"],
     ["fireworks-nexus", "FIREWORKS_NEXUS_API_KEY"],
+    ["stepfun-cn", "STEPFUN_CN_API_KEY"],
+    ["stepfun-plan", "STEPFUN_PLAN_API_KEY"],
+    ["stepfun-plan-cn", "STEPFUN_PLAN_CN_API_KEY"],
   ])("scopes %s credentials and the agent directory", (provider, variable) => {
     const config = settings({ provider, apiKey: "test-omp-key", agentDir: "/isolated/omp" });
-    expect(ompEnvironment(config, { PATH: "/bin", [variable]: "old" })).toEqual({
+    expect(ompEnvironment(config, { PATH: "/bin", [variable]: "old" }, "19.8.16")).toEqual({
       PATH: "/bin",
       PI_CODING_AGENT_DIR: "/isolated/omp",
       [variable]: "test-omp-key",
     });
     expect(ompApiKeyVariable(settings({ model: "openrouter/x" }))).toBe("OPENROUTER_API_KEY");
+  });
+
+  it("isolates StepFun v19.8.16 provider credentials by provider and model prefix", () => {
+    const cases = [
+      ["stepfun-cn", "stepfun-cn/model", "STEPFUN_CN_API_KEY"],
+      ["stepfun-plan", "stepfun-plan/model", "STEPFUN_PLAN_API_KEY"],
+      ["stepfun-plan-cn", "stepfun-plan-cn/model", "STEPFUN_PLAN_CN_API_KEY"],
+    ] as const;
+    for (const [provider, model, variable] of cases) {
+      expect(ompApiKeyVariable(settings({ provider }))).toBe(variable);
+      expect(ompApiKeyVariable(settings({ model }))).toBe(variable);
+      expect(
+        ompEnvironment(
+          settings({ provider, apiKey: "test-omp-key", agentDir: "/isolated/omp" }),
+          {
+            PATH: "/bin",
+            STEPFUN_API_KEY: "old",
+          },
+          "19.8.16",
+        ),
+      ).toEqual({
+        PATH: "/bin",
+        PI_CODING_AGENT_DIR: "/isolated/omp",
+        STEPFUN_API_KEY: "old",
+        [variable]: "test-omp-key",
+      });
+    }
   });
 
   it("rejects an API key for an unknown provider", () => {
@@ -172,6 +202,33 @@ describe("Oh My Pi environment", () => {
 });
 
 effectIt.layer(NodeServices.layer)("prepareOmpConfiguration", (it) => {
+  it.effect("only exposes StepFun credentials to a confirmed compatible CLI", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      for (const provider of ["stepfun-cn", "stepfun-plan", "stepfun-plan-cn"]) {
+        const variable = `${provider.toUpperCase().replaceAll("-", "_")}_API_KEY`;
+        for (const version of [null, "18.20.2", "19.8.15", "19.8.16-rc.1", "19.8.16", "19.9.0"]) {
+          for (const selection of [{ provider, model: "m" }, { model: `${provider}/m` }]) {
+            const prepared = yield* prepareOmpConfiguration(
+              settings({ enabled: true, ...selection, apiKey: "fixture" }),
+              {},
+              baseDir,
+              provider,
+              Effect.succeed(false),
+              version,
+            );
+            const supported = version === "19.8.16" || version === "19.9.0";
+            expect(configuredOmpLaunchArgs(prepared.settings).ok).toBe(supported);
+            expect(prepared.environment[variable]).toBe(supported ? "fixture" : undefined);
+            expect(ompEnvironment(prepared.settings, {})[variable]).toBe(
+              supported ? "fixture" : undefined,
+            );
+          }
+        }
+      }
+    }),
+  );
   it.effect("scopes a per-instance agent directory and sessions under it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

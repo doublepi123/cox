@@ -317,7 +317,7 @@ describe("server browser element refs", () => {
   it("names the string a page threw", async () => {
     await page.setContent("<p>ready</p>");
     await expect(
-      ServerBrowserPage.evaluate(cdp, { expression: "throw 'plain failure'" }, 1_000),
+      ServerBrowserPage.evaluate(page, cdp, { expression: "throw 'plain failure'" }, 1_000),
     ).rejects.toThrow(/plain failure/);
   });
 
@@ -500,6 +500,25 @@ describe("server browser element refs", () => {
     );
     await ServerBrowserPage.click(page, { selector: 'button[data-example=" >> aria-ref=e1"]' });
     expect(await page.locator("button").textContent()).toBe("saved");
+  });
+
+  it("waits for text shown inside an iframe", async () => {
+    await page.setContent('<iframe srcdoc="<p>Hello</p>"></iframe>');
+    await page.frameLocator("iframe").getByText("Hello").waitFor();
+    await ServerBrowserPage.waitFor(page, { text: "Hello", timeoutMs: 1_000 });
+  });
+
+  it("reports iframe element boxes where a click by coordinates reaches them", async () => {
+    await page.setContent(
+      `<body style="margin:0"><header style="height:48px"></header>
+      <iframe style="border:0" srcdoc="<body style='margin:0'><button onclick='top.hit=1'>Save</button>"></iframe>`,
+    );
+    await page.frameLocator("iframe").getByRole("button").waitFor();
+    const { accessibilityTree } = await takeSnapshot();
+    const box = /button "Save".*\[box=([^\]]+)\]/.exec(String(accessibilityTree))?.[1];
+    const [x, y, width, height] = box!.split(",").map(Number) as [number, number, number, number];
+    await ServerBrowserPage.click(page, { x: x + width / 2, y: y + height / 2 });
+    expect(await page.evaluate("window.hit")).toBe(1);
   });
 });
 
@@ -841,6 +860,92 @@ describe("server browser click", () => {
       ).rejects.toBe(detached);
       expect(timeouts).toEqual([100, 40]);
       expect(clicks).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("server browser wake", () => {
+  const page = { waitForLoadState: async () => {} } as unknown as Page;
+  const evaluateCalls = (send: ReturnType<typeof vi.fn>) =>
+    send.mock.calls.filter(([method]) => method === "Runtime.evaluate");
+
+  it("performs one settlement on a responsive page and reports success", async () => {
+    const send = vi.fn(async () => ({}));
+    const cdp = { send } as unknown as CDPSession;
+    expect(await ServerBrowserPage.catchUp(page, cdp)).toBe(true);
+    expect(evaluateCalls(send)).toHaveLength(1);
+  });
+
+  it("reports a real responsive page settled in one evaluation", async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.setContent("<p>ready</p>");
+      await page.bringToFront();
+      const cdp = await page.context().newCDPSession(page);
+      const observe = vi.spyOn(cdp, "send");
+      expect(await ServerBrowserPage.catchUp(page, cdp)).toBe(true);
+      const evaluations = observe.mock.calls.filter(
+        ([name, args]) =>
+          name === "Runtime.evaluate" &&
+          (args as { readonly awaitPromise?: boolean } | undefined)?.awaitPromise === true,
+      );
+      expect(evaluations.length).toBeGreaterThan(0);
+      expect(evaluations.length).toBeLessThanOrEqual(2);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it("reports no paint when a real page paint probe throws", async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      const cdp = await page.context().newCDPSession(page);
+      await page.setContent(
+        `<script>document.getAnimations = () => { throw new Error("animation probe failed"); }</script>`,
+      );
+      await page.bringToFront();
+      expect(await ServerBrowserPage.catchUp(page, cdp)).toBe(false);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it("retries a responsive page once within a bound after the first deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      let settleCalls = 0;
+      const send = vi.fn(async (_method: string, input: { expression?: string }) => {
+        if (input.expression?.includes("visibilityState")) {
+          settleCalls += 1;
+          if (settleCalls === 1) return new Promise(() => {});
+          return {};
+        }
+        return {};
+      });
+      const cdp = { send } as unknown as CDPSession;
+      const pending = ServerBrowserPage.catchUp(page, cdp);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await pending).toBe(true);
+      expect(settleCalls).toBe(2);
+      expect(evaluateCalls(send)).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds the retry on a stalled page and reports no settled paint", async () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn(async () => new Promise(() => {}));
+      const cdp = { send } as unknown as CDPSession;
+      const pending = ServerBrowserPage.catchUp(page, cdp);
+      await vi.advanceTimersByTimeAsync(2_300);
+      expect(await pending).toBe(false);
+      expect(evaluateCalls(send)).toHaveLength(3);
     } finally {
       vi.useRealTimers();
     }

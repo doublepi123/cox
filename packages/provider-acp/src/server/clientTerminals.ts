@@ -21,6 +21,7 @@ const MAX_RETAINED_TERMINALS = 32;
 const MAX_RETAINED_OUTPUT_BYTES = 16 * 1024 * 1024;
 const DEFAULT_OUTPUT_BYTE_LIMIT = 4 * 1024 * 1024;
 const MAX_OUTPUT_BYTE_LIMIT = 8 * 1024 * 1024;
+const OUTPUT_DRAIN_GRACE = "1 second";
 
 const terminalRequestError = (message: string, cause?: unknown) =>
   EffectAcpErrors.AcpRequestError.internalError(
@@ -151,9 +152,11 @@ function acpTerminalCommand(input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly forceKillAfter: Duration.Input;
 }) {
-  const options = {
+  const options: ChildProcess.CommandOptions = {
     cwd: input.request.cwd ?? input.defaultCwd,
     env: input.environment,
+    // ACP has no request to write or close stdin, so a pipe would leave readers waiting forever.
+    stdin: "ignore",
     forceKillAfter: input.forceKillAfter,
   };
   const isShellSource = input.shellCommands === true && (input.request.args?.length ?? 0) === 0;
@@ -200,11 +203,16 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
       Array.from(terminals.values()).reduce((total, terminal) => total + terminal.buffer.bytes, 0) -
       MAX_RETAINED_OUTPUT_BYTES;
     if (excess <= 0) return;
-    for (const terminal of terminals.values()) {
-      const before = terminal.buffer.bytes;
-      trimOutputStart(terminal.buffer, excess);
-      excess -= before - terminal.buffer.bytes;
-      if (excess <= 0) return;
+    // Released snapshots can still render tool cards, but only unreleased
+    // handles can answer terminal/output. Keep creation order within each group.
+    for (const released of [true, false]) {
+      for (const terminal of terminals.values()) {
+        if (terminal.released !== released) continue;
+        const before = terminal.buffer.bytes;
+        trimOutputStart(terminal.buffer, excess);
+        excess -= before - terminal.buffer.bytes;
+        if (excess <= 0) return;
+      }
     }
   };
 
@@ -326,6 +334,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
 
           const pump = (stream: typeof child.stdout) =>
             stream.pipe(
+              // Keep each pipe's UTF-8 decoder independent and preserve literal BOMs.
               Stream.pipeThroughChannel(Channel.decodeText("utf-8", { ignoreBOM: true })),
               Stream.encodeText,
               Stream.runForEach((chunk) =>
@@ -348,6 +357,8 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
                 Effect.all([Fiber.join(stdoutPump), Fiber.join(stderrPump)], {
                   discard: true,
                 }).pipe(
+                  // A background child can inherit the pipes and hold them open indefinitely.
+                  Effect.timeoutOption(OUTPUT_DRAIN_GRACE),
                   Effect.andThen(
                     Effect.sync(() => {
                       record.exitStatus = status;

@@ -1,5 +1,4 @@
 import { toTsv } from "@betteroffice/xlsx/headless";
-import type { ParsedOdsWorkbook } from "./extendedDocumentPreview";
 import { isCompoundOfficeFile } from "./officeEncryptedStreams";
 import { previewUnlock } from "./previewUnlock";
 import { boundedArchive, prepareOffice } from "./officeArchive";
@@ -13,7 +12,7 @@ let epub: Awaited<ReturnType<typeof openEpub>> | undefined;
 let pendingEpubPage: number | undefined;
 let renderingEpub = false;
 let epubAssets: string[] = [];
-let workbook: ParsedOdsWorkbook["sheets"] = [];
+let workbook: Extract<OfficeWorkerResult, { type: "ods" }>["sheets"] = [];
 function reply(result: OfficeWorkerResult) {
   self.postMessage(result, { transfer: "bytes" in result ? [result.bytes] : [] });
 }
@@ -105,7 +104,7 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     workbook = result.sheets;
     reply({
       ...result,
-      sheets: result.sheets.map(({ signedNumberColumns: _signedNumberColumns, ...sheet }) => ({
+      sheets: result.sheets.map((sheet) => ({
         ...sheet,
         rows: sheet.rows.slice(0, PREVIEW_PAGE_ROWS),
       })),

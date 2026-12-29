@@ -7,7 +7,7 @@
       "repo": "pingdotgg/t3code",
       "license": "MIT",
       "commitPrefix": "port(t3)",
-      "lastChecked": "2026-12-25",
+      "lastChecked": "2026-12-29",
       "record": "docs/upstream-sync.json"
     },
     {
@@ -17,7 +17,7 @@
       "repo": "code-yeongyu/oh-my-openagent",
       "license": "LicenseRef-SUL-1.0",
       "commitPrefix": "sync(omo)",
-      "lastChecked": "2026-12-23",
+      "lastChecked": "2026-12-29",
       "sources": [
         {
           "type": "npm",
@@ -26,7 +26,7 @@
         {
           "type": "git-tags",
           "repo": "code-yeongyu/oh-my-openagent",
-          "reviewedThrough": "5.1.188"
+          "reviewedThrough": "v5.1.201"
         }
       ],
       "pins": [
@@ -70,7 +70,7 @@
       "reviewedThrough": "5.1.164",
       "latestSeen": {
         "npm omo-ai": "5.1.164",
-        "tags code-yeongyu/oh-my-openagent": "v5.1.188"
+        "tags code-yeongyu/oh-my-openagent": "v5.1.201"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omo test",
@@ -82,11 +82,11 @@
       "open": [
         {
           "id": "omo-computer-engine-pin",
-          "summary": "The desktop computer engine stays at v5.1.81. The 2026-12-23 review through v5.1.188 kept the senpi-desktop/1 ABI, protocol 1 and the asset names unchanged, but a bump needs a rebuilt patched macOS engine and pnpm desktop:test on macOS and Windows, which this Linux round could not run. GitHub Actions run 51486807416 on main 3490bc0d202 passed both native-omo ubuntu jobs (5.1.108 and latest npm 5.1.164); it does not rebuild or verify the desktop engine."
+          "summary": "The desktop computer engine stays at v5.1.81. The 2026-12-29 review through v5.1.201 found 0 file changes in the shipped crates/senpi-desktop-* since v5.1.188 and the senpi-desktop/1 ABI, protocol 1 and release asset names unchanged; the v5.1.201 release still publishes only senpi-desktop-engine-* assets. The parallel crates/omo-computer-engine changed (13 files, +888/-169; all crates/omo-computer-* 421 files, +41691/-1107), but it is not published as a release asset and cannot be claimed as native support. A bump or migration needs a rebuilt patched and signed macOS engine (v5.1.81-cox.8) and pnpm desktop:test on macOS and Windows, plus the Windows official-engine SHA-256 and native-omo gates; this Linux round could not run those checks. GitHub Actions run 51486807416 on main 3490bc0d202 passed both native-omo ubuntu jobs (5.1.108 and latest npm 5.1.164); it does not rebuild or verify the desktop engine."
         },
         {
           "id": "omo-role-catalog-native",
-          "summary": "npm omo-ai latest is 5.1.164 while tags reached v5.1.188, and the native catalog and desktop engine limits remain open. GitHub Actions run 51486807416 on main 3490bc0d202 passed both native-omo ubuntu jobs (5.1.108 minimum and latest npm 5.1.164). The v5.1.168 role/category retirement and legacy category mappings are version-gated and covered by unit, browser and fixture tests. The active Opus 5.6 role chains and profile lanes are used by every runtime version but covered by unit tests only, because no published 5.1.168 or newer npm package exists; native-omo runs cover 5.1.108 and 5.1.164 only. Recheck when npm publishes and run native-omo against it."
+          "summary": "npm omo-ai latest is 5.1.164 while tags reached v5.1.201, and the native catalog and desktop engine limits remain open. GitHub Actions run 51486807416 on main 3490bc0d202 passed both native-omo ubuntu jobs (5.1.108 minimum and latest npm 5.1.164). The v5.1.188 to v5.1.201 official role and model-profile data files are byte-identical, so the v5.1.168 version-gated role/category retirement and legacy category mappings remain covered by unit, browser and fixture tests. The active Opus 5.6 role chains and profile lanes are used by every runtime version but covered by unit tests only, because no published 5.1.168 or newer npm package exists; native-omo runs cover 5.1.108 and 5.1.164 only. Recheck when npm publishes and run native-omo against it."
         }
       ]
     },
@@ -143,7 +143,7 @@
       "repo": "can1357/oh-my-pi",
       "license": "MIT",
       "commitPrefix": "sync(omp)",
-      "lastChecked": "2026-12-27",
+      "lastChecked": "2026-12-29",
       "sources": [
         {
           "type": "npm",
@@ -183,7 +183,7 @@
           "name": "ci-tested",
           "file": ".github/workflows/ci.yml",
           "pattern": "omp-version: \\[\"[^\"]+\", \"([^\"]+)\"\\]",
-          "value": "19.8.14"
+          "value": "19.8.15"
         },
         {
           "name": "ci-bun",
@@ -192,10 +192,10 @@
           "value": "1.4.4"
         }
       ],
-      "reviewedThrough": "19.8.14",
+      "reviewedThrough": "19.8.15",
       "latestSeen": {
-        "npm @oh-my-pi/pi-coding-agent": "19.8.14",
-        "tags can1357/oh-my-pi": "v19.8.14"
+        "npm @oh-my-pi/pi-coding-agent": "19.8.15",
+        "tags can1357/oh-my-pi": "v19.8.16"
       },
       "checks": [
         "pnpm --filter @t3tools/provider-omp test",
@@ -205,11 +205,15 @@
       "open": [
         {
           "id": "omp-ask-form-notes-images",
-          "summary": "OMP RPC form responses carry named field data only (unchanged through 19.8.14). Native per-card and option notes and inline answer images cannot be returned; Cox identifies this in the form and can send server file paths in free text. Recheck the response schema and requestRpcFormDialog when upgrading."
+          "summary": "OMP RPC form responses carry named field data only (unchanged through 19.8.16). Native per-card and option notes and inline answer images cannot be returned; Cox identifies this in the form and can send server file paths in free text. Recheck the response schema and requestRpcFormDialog when upgrading."
+        },
+        {
+          "id": "untrusted-project",
+          "summary": "OMP 19.8.15 added --untrusted-project (and OMP_UNTRUSTED_PROJECT=1) to ignore project config, prompts, extensions/tools and LSP while defaulting to trusted. Cox launches omp in the project cwd and discovery.ts reads project .omp/config.yml to decide enabled providers; forwarding the flag without coordinating launch cwd/--cwd with project-config discovery would make OMP ignore project config while Cox still enables providers from it. Design that coordination with a minimum 18.20.2 version gate before exposing the flag."
         },
         {
           "id": "omp-authenticated-turns",
-          "summary": "GitHub Actions run 51486807416 on main 3490bc0d202 passed 12/12 native-omp jobs: OMP 18.20.2 and 19.8.12 on Linux x64, Linux arm64, macOS arm64, Windows x64 and standalone musl x64/arm64. The 2026-12-27 local Linux x64 suites passed for 18.20.2 and 19.8.14; macOS, Windows, Linux arm64 and musl standalone binaries were not run in that round. Authenticated model turns, OAuth logins and paid provider requests remain outside the offline fixtures and were not verified in the 2026-12-23, 2026-12-24 or 2026-12-27 rounds."
+          "summary": "GitHub Actions run 51486807416 on main 3490bc0d202 passed 12/12 native-omp jobs: OMP 18.20.2 and 19.8.12 on Linux x64, Linux arm64, macOS arm64, Windows x64 and standalone musl x64/arm64. The 2026-12-29 local Linux x64 suites passed for 18.20.2 and 19.8.15 with npm launcher and Bun 1.4.4, and the checksum-verified v19.8.16 musl x64 standalone binary; macOS, Windows, Linux arm64 and musl arm64 were not run locally. Authenticated model turns, OAuth logins and paid provider requests remain outside the offline fixtures and were not verified in the 2026-12-23, 2026-12-24, 2026-12-27, 2026-12-28 or 2026-12-29 rounds."
         }
       ]
     },
@@ -237,10 +241,10 @@
       "file": "packages/provider-omp/src/server/discoveryProviders.ts",
       "from": "const OMP_DISCOVERY_PROVIDERS",
       "to": "export const ompDiscoveryProviders",
-      "sha256": "aed8edd529136b80b9cc2d54e285713424030f35d3fd66142e79e3419d82196a",
-      "upstreamRef": "19.8.12 (a3ee8733b028615be70b7cad9983c6acb47d6570) and 18.20.2 (7c49c11aa5bbaf3f418406583096168ad5b8c6dc) packages/catalog/src/compat/rules.json providers and envVars, packages/catalog/src/models.json providers and packages/coding-agent/src/config/model-registry.ts implicit and special providers. Excludes the web search tool; includes local endpoints and native cloud credentials.",
+      "sha256": "dd4934d53603489df0f3dc06956f5f89739b79c2f09a5a65a646eea4877e338f",
+      "upstreamRef": "19.8.16 (83588ff44170f7d425c20e3d09a708fb8ee18a76) packages/catalog/src/compat/rules.json providers and envVars, packages/catalog/src/models.json providers and packages/coding-agent/src/config/model-registry.ts implicit and special providers. v19.8.16 adds stepfun-cn=[STEPFUN_CN_API_KEY], stepfun-plan=[STEPFUN_PLAN_API_KEY] and stepfun-plan-cn=[STEPFUN_PLAN_CN_API_KEY]; v19.8.14/v19.8.15 lack all three. Excludes the web search tool; includes local endpoints and native cloud credentials.",
       "claimedRef": null,
-      "syncedOn": "2026-12-24",
+      "syncedOn": "2026-12-29",
       "lastCoxChange": "04cbf708c8b3035ff341d6c39ff4bd6f5da25cb5",
       "test": "packages/provider-omp/src/server/discovery.test.ts",
       "open": []
@@ -434,7 +438,7 @@
       "repo": "router-for-me/CLIProxyAPI",
       "license": "MIT",
       "commitPrefix": "sync(cliproxyapi)",
-      "lastChecked": "2026-12-25",
+      "lastChecked": "2026-12-29",
       "sources": [
         {
           "type": "go",
@@ -450,19 +454,19 @@
           "name": "go-module",
           "file": "native/protocol-bridge/go.mod",
           "pattern": "github\\.com/router-for-me/CLIProxyAPI/v\\d+ (v\\S+)",
-          "value": "v8.1.38"
+          "value": "v8.1.40"
         },
         {
           "name": "license-notice",
           "file": "third-party-licenses.config.json",
           "pattern": "router-for-me/CLIProxyAPI/tree/(v[^\"]+)\"",
-          "value": "v8.1.38"
+          "value": "v8.1.40"
         }
       ],
-      "reviewedThrough": "v8.1.38",
+      "reviewedThrough": "v8.1.40",
       "latestSeen": {
-        "go github.com/router-for-me/CLIProxyAPI/v8": "v8.1.38",
-        "tags router-for-me/CLIProxyAPI": "v8.1.38"
+        "go github.com/router-for-me/CLIProxyAPI/v8": "v8.1.40",
+        "tags router-for-me/CLIProxyAPI": "v8.1.40"
       },
       "checks": [
         "pnpm test:protocol-bridge",
@@ -556,26 +560,26 @@
     {
       "id": "t3-ledger",
       "source": "github main",
-      "target": "a04b1b197514db7adea22b8011257e73ae47d1a0",
+      "target": "7da2a9a46dc42b62994d519fe1807bb501151102",
       "decision": "adopt",
-      "reason": "T3 main advanced 455 commits past the recorded syncedThrough base, so the git-ledger track has actionable work: open a new audit round with one real row per commit, carry the 21 open deferred items, and update attribution records for newly borrowed upstream code and patches before any port.",
-      "evidence": "Baseline detached clean at 10d06bc18b23d83b34061ccf54d9a6e480892f9f; verify --upstream t3 exit 0 ('OK through 703d394c398f16bf503427c23e89f0340ea501f6', open 21); status reports github main a04b1b197514db7adea22b8011257e73ae47d1a0, 455 after syncedThrough; scratch clone confirms base..target 455 commits, 0 merges, 1573 files changed; upstream diff adds third-party-licenses.config.json packageOverride for @microsoft/copilot-sdk 2.0.16 (MIT, Copyright GitHub, Inc.) from #64534 provider-copilot, adds patches/@microsoft__copilot-sdk@2.0.16.patch and bumps @effect__platform-node-shared@4.2.2 / @legendapp__list@3.9.0 patches, and changes office viewer sheet-cells.ts (#63936) while apps/web/src/components/files/office/LICENSE.opencode and LICENSE are unchanged; Cox third-party-licenses.config.json retains 13 customNotices including opencode Office viewers/LICENSE.opencode, libghostty-vt, Symbols Nerd Font Mono, MesloLGS NF, micromark-extension-llm-math and KaTeX fonts, with 46 audit dirs and 25 patches present."
+      "reason": "T3 main advanced 963 commits past Cox syncedThrough a04b1b197514db7adea22b8011257e73ae47d1a0; node scripts/upstream-port.ts verify --upstream t3 passes with 2 open pending-verification items, so the git-ledger track requires a new audit round with one real row for each of the 963 commits, the 2 carried open items, and verification of attribution records and dependency patches before any port.",
+      "evidence": "Baseline detached clean at c811e4fccd03f2dde48bf4d8144b8a2a9e508c2a (HEAD matches, symbolic-ref fails, status clean); checks/t3/verify.log exit 0: OK through a04b1b197514db7adea22b8011257e73ae47d1a0, open 2; checks/t3/status.log exit 0: github main 7da2a9a46dc42b62994d519fe1807bb501151102, 963 after syncedThrough, pending 963; checks/t3/range.log: base..target 963 commits, 0 merges, 2163 files changed (+101712/-22456); checks/t3/license-inspection.log: third-party-licenses.config.json, LICENSE, NOTICE and apps/web/src/components/files/office/LICENSE.opencode are unchanged across base..target, upstream customNotices retain opencode Office viewers, micromark-extension-llm-math, KaTeX mathematical fonts, Symbols Nerd Font Mono and MesloLGS NF (Cox keeps its existing customNotices including apps/web/src/terminal/ghostty/fonts/LICENSE); checks/t3/dependencies-patches.log: new patches @base-ui__react@1.9.0.patch (fa0ad82bbc), micromark-extension-gfm-autolink-literal@2.1.0.patch (fe041fbc57), prosemirror-view@1.42.3.patch (60e99af0fc), ws@8.22.0.patch (3c5f650717), plus modified micromark/GFM, @pierre/diffs, @pierre/trees, @legendapp/list, electron-updater, nitro-ui-renderer and RN patches; commit 927e413401 changes office viewers sheet-cells.ts/spreadsheet.worker.ts/sheet-cells.test.ts and moves isSignedNumberDisplay to @t3tools/client-runtime/signed-number; display-math and terminal changes in this range add no third-party assets or notices; open items 2fe9a2bc0c5d831f452ed094b7498ebe5206f3c5 and 71b997f7c1fa2be6caf7926bf6e8dd5507e83615 remain pending-verification."
     },
     {
       "id": "cliproxyapi-translator",
       "source": "go github.com/router-for-me/CLIProxyAPI/v8",
-      "target": "v8.1.38",
+      "target": "v8.1.40",
       "decision": "adopt",
-      "reason": "v8.1.36→v8.1.38 编译进 native/protocol-bridge 的 57 个 CLIProxyAPI 包保持同一集合但出现实际 translator/thinking/registry/config 变更：OpenAI→Gemini 并行工具调用 thoughtSignature 按两类输入处理——首个 functionCall 走 GeminiReplaySignatureOrBypass 保留已有签名或补 bypass；后续并行调用不再补 bypass，省略缺失/不兼容/bypass 哨兵值，但通过 DecideSignatureCompatibility 判定为 preserve 且非 bypass 的有效 Gemini 签名仍保留并规范化（测试明确要求第 4 个 tool_call 的有效签名保留，不得误删）；Gemini functionDeclarations 大小写与 Protobuf schema 类型（大写名转小写）规范化、Claude→Responses 保留 refusal 流错误详情、models.json 新增 gemini-helium 元数据（Devin catalog 更新仅 LookupDevinModel/executor 使用，bridge 的 LookupModelInfo 不可见）、Claude↔Gemini 兼容模式 thoughtSignature 保留需 context 开关且 bridge 以 context.Background() 调用时保持默认行为；bridge 编译依赖应跟进至 v8.1.38，不复制 proxy server/executor/management API。",
-      "evidence": "checks/cliproxyapi/deps-v8136.txt 与 deps-v8138.txt 均为 57 个 import path 且集合一致；correct-r1/thoughtSignature-evidence.log 记录 compiled-prod-diff.patch:2680-2705 的 openAIToolCallGeminiThoughtSignature 两类分支、compiled-prod-diff.patch:1820-1835 的 antigravity 仅首个 toolCall 设置签名，以及 v8.1.38 internal/translator/gemini/openai/chat-completions/gemini_openai_signature_test.go:56/108 两个子测试：第 56 行 unsigned_parallel_siblings_and_skipped_non_function 断言首调用为 bypass、后续 sibling 省略；第 108 行 sibling_incompatible_and_bypass_dropped_while_valid_gemini_preserved 断言首调用 bypass、第 2 个不兼容签名与第 3 个 bypass 哨兵省略、第 4 个有效 Gemini 签名原样保留。compiled-diff-stat.txt + compiled-prod-diff.patch 审查 v8.1.36..v8.1.38 编译包 31 个文件（21 非测试，+2417/-236），提交 8dbe34fb/de9cd278/5329abc5/6705c845/5fce87f5/2ce2c934/a1acccd4/06675a4b/f0e334a4/fff94cf3；scratch bridge-v8138 仅改 go.mod 版本并 mod tidy 后 go test -count=1 ./... 239 RUN/0 FAIL、go vet exit 0、CGO_ENABLED=0 build exit 0；LICENSE sha256 879792e89cf1bdd6a8d446033ec87e30496f97dcafc4656dc53f641509b346a6 与 v8.1.36 一致。"
+      "reason": "Go module proxy 最新 v8.1.40，review base v8.1.38 之后有 v8.1.39、v8.1.40 两个稳定版本，无降级。Cox 目前 pin v8.1.38 且 native/protocol-bridge/go.mod/go.sum 仍为旧版，存在可执行实现项：需 go get github.com/router-for-me/CLIProxyAPI/v8@v8.1.40 并 go mod tidy，更新 third-party-licenses.config.json 的 CLIProxyAPI sourceUrl 到 tree/v8.1.40、native/protocol-bridge/README.md 版本行，重新生成 PROTOCOL_BRIDGE_NOTICES.txt，并更新 docs/upstreams.json 的两个 pin 与 reviewedThrough/latestSeen/capabilityReviews。编译进 bridge 的 CLIProxyAPI 包由 57 个增至 58 个（新增 sdk/auth/antigravityhttp）；实际进入翻译/签名/注册表代码的变更有：gemini/common 将值为 null 的 unsupported 字段不视为 unsupported；gemini/openai/responses 隔离服务端工具（toolCall/toolResponse）thoughtSignature，禁止其发出 detached reasoning carrier 或回绑到 functionCall，缺失/不兼容/bypass 签名处理更新；sdk/translator/builtin 新增独立 NewResponsesRegistry（Claude/OpenAI -> OpenAIResponse，无 Codex 默认值）；sdk/translator/registry 在调用 TokenCount 回调前释放读锁；antigravity 翻译保留 systemInstruction HTML 字符并缓存流式工具名映射；internal/signature 新增 Vertex protobuf field-2 包装签名清洗接口；internal/registry 导出 CloneModelInfo 并深拷贝 ToolSearch。antigravity 专用 route 目前不在 Cox bridge 的四种协议映射内，但代码已编译进模块依赖，需要确认无行为回归。要求实现 lane 增加针对 OpenAI Responses -> Gemini 服务端工具 thoughtSignature 隔离、null unsupported 字段保留文本、registry token-count 回调重入及（如采用 NewResponsesRegistry）标准 Responses 路由的 bridge/网关回归测试，并运行 pnpm test:protocol-bridge、pnpm build、pnpm --filter cox exec vp test run src/modelServices、node scripts/upstream-port.ts verify。不复制 proxy server、executors、management API。",
+      "evidence": "checks/cliproxyapi/status.log 与 verify.log：verify exit 0（2 pins, upstreams OK），Go source latest v8.1.40，较 v8.1.38 有 2 个稳定版本；checks/cliproxyapi/release-v8.1.39.json、release-v8.1.40.json 已读；Go proxy list 包含 v8.1.38/v8.1.39/v8.1.40，@latest={Version:v8.1.40, Hash:d7cf8b619c3f817540e4b9ec5761bf1eec1cf7b2}；checks/cliproxyapi/deps-v8138.txt 为 57 个 import path，deps-v8140.txt 为 58 个并仅新增 github.com/router-for-me/CLIProxyAPI/v8/sdk/auth/antigravityhttp；go-get-v8140.log 与 mod-tidy-v8140.log 显示 scratch bridge 升到 v8.1.40；go-test-bridge-v8140.log exit 0（ok cox.local/protocol-bridge 0.574s）；baseline-protocol-bridge-test.log exit 0（ok cox.local/protocol-bridge 0.301s）；compiled-diff-v8138-v8140.patch 已审阅上述编译包 diff（sdk/cliproxy/modelcatalog/metadata 与 publication 子包未被 go list -deps 编译，不纳入 bridge 依赖审查）；build-v8140.log exit 0 且 scratch 构建生成 PROTOCOL_BRIDGE_NOTICES.txt 25 条含 github.com/router-for-me/CLIProxyAPI/v8@v8.1.40；LICENSE 在 v8.1.38/v8.1.40 均为 sha256 879792e89cf1bdd6a8d446033ec87e30496f97dcafc4656dc53f641509b346a6；baseline third-party-licenses.config.json customNotice sourceUrl 仍为 tree/v8.1.38，native/protocol-bridge/README.md 仍写 v8.1.38；math/terminal fonts 等其他 customNotices 与 NOTICE 检查无 CLIProxyAPI 相关新增借用资产。"
     },
     {
       "id": "cliproxyapi-tags",
       "source": "tags router-for-me/CLIProxyAPI",
-      "target": "v8.1.38",
+      "target": "v8.1.40",
       "decision": "adopt",
-      "reason": "GitHub tags 与 Go module proxy 当前最新均为 v8.1.38（v8.1.37、v8.1.38 两个稳定版本，位于 review base v8.1.36 之后，无降级）；上一轮 open item cliproxyapi-v8-1-37-ahead 记录的 tag 领先差异已消失，v8.1.37/38 编译包 diff 与 go 源一致，应跟进 v8.1.38 并在记录中关闭该 open item；保持 MIT 许可、PROTOCOL_BRIDGE_NOTICES 与 sourceUrl 归属边界。",
-      "evidence": "checks/cliproxyapi/status.log: tags latest v8.1.38, 2 stable releases after v8.1.36, 1 after v8.1.37 seen on 2026-12-23；verify.log: 2 pins, upstreams OK；release-v8.1.37.txt/release-v8.1.38.txt 已读，tag SHA v8.1.36 49290bde/v8.1.37 8dbe34fb/v8.1.38 41c5a700；compiled-diff-v8136-v8138.patch 基于 tag diff；LICENSE 与上游 go.mod/go.sum 在区间内未变；scratch go test 239 PASS；pnpm test:protocol-bridge、pnpm build、src/modelServices 网关测试因只读 baseline 无 node_modules 未在此运行，已列入实现 lane 检查。"
+      "reason": "GitHub tags 最新为 v8.1.40（tag commit d7cf8b619c3f817540e4b9ec5761bf1eec1cf7b2），review base v8.1.38（41c5a700726273757b3b754fea054f6ebc31e68d）之后有 v8.1.39（3fd0027da3ff6dd85e2f8d9e5d07a7c0e0908789）与 v8.1.40 两个稳定 release（release count=2），无降级；Git 提交距离独立核对为 rev-list --left-right --count v8.1.38...v8.1.40 = 0 behind / 28 ahead（commit distance=28），与固定 sourceResults 中按版本数量计的 aheadBy=2 含义不同，不能混为 Git 提交距离。Go module proxy 同样报告 v8.1.40，上一轮记录的 tag 领先差异不再存在，无需新建 cliproxyapi-v8-1-37-ahead open item。建议 follow v8.1.40：按 translator track 的修复更新 pin、sourceUrl、README、PROTOCOL_BRIDGE_NOTICES.txt 和 docs/upstreams.json，并保留 MIT LICENSE 与 PROTOCOL_BRIDGE_NOTICES/sourceUrl 归属边界，不复制上游 proxy server、executors 或 management API。要求实现 lane 在更新 pin 后运行 pnpm test:protocol-bridge、pnpm build 与 pnpm --filter cox exec vp test run src/modelServices，并验证生成通知包含 CLIProxyAPI/v8@v8.1.40；当前只读 baseline 未内置 bridge 二进制，gateway 全量测试由实现 lane 运行。",
+      "evidence": "checks/cliproxyapi/correct-r1/status.log：status_exit=0，tags latest v8.1.40，2 stable releases after v8.1.38；checks/cliproxyapi/correct-r1/verify.log：verify_exit=0，cliproxyapi: 2 pins / upstreams OK；checks/cliproxyapi/correct-r1/git-distance.log：git rev-list --left-right --count v8.1.38...v8.1.40 输出 0\t28 且 exit=0（0 behind / 28 ahead，明确区别于 2 个 release 计数），v8.1.38=41c5a700726273757b3b754fea054f6ebc31e68d、v8.1.39=3fd0027da3ff6dd85e2f8d9e5d07a7c0e0908789、v8.1.40=d7cf8b619c3f817540e4b9ec5761bf1eec1cf7b2；release-v8.1.39.json 与 release-v8.1.40.json 已读取 release notes；v8.1.38..v8.1.39 与 v8.1.39..v8.1.40 git log 分别 22 与 6 个提交；LICENSE 两端 sha256 均为 879792e89cf1bdd6a8d446033ec87e30496f97dcafc4656dc53f641509b346a6，go.mod/go.sum 在区间内无 diff；checks/cliproxyapi/correct-r1/build-v8140.log 记录 node v26.15.1 / go1.27.4 执行 scratch 构建 exit=0；checks/cliproxyapi/correct-r1/build-notices-check.log 记录 dist/cox-protocol-bridge-linux-x64 20357280 字节、PROTOCOL_BRIDGE_NOTICES.txt 33450 字节，grep -c '^=' 输出 25（exit=0），grep -n '^github.com/router-for-me/CLIProxyAPI/v8@' 在第 59 行为 github.com/router-for-me/CLIProxyAPI/v8@v8.1.40（exit=0）；checks/cliproxyapi/build-v8140.log 为 0 字节（成功脚本无 stdout/stderr），不作为输出/通知证明引用；baseline-protocol-bridge-test.log exit 0；go-test-bridge-v8140.log exit 0。"
     },
     {
       "id": "dsh-runtime",
@@ -604,42 +608,146 @@
     {
       "id": "omp-provider-contract",
       "source": "npm @oh-my-pi/pi-coding-agent",
-      "target": "19.8.14",
-      "decision": "unchanged",
-      "reason": "19.8.12..19.8.14 的 OMP RPC 命令/帧/RpcSessionState（src/modes/rpc、rpc-types、wire/commands）零差异，无新 CLI flag 或协议破坏；新增实验性设置 spotlight.experiment.find（boolean 默认 true，环境变量 PI_SPOTLIGHT_FIND）与 task.agentSpotlightOverrides（record 默认 {}，protocolDefault rpc/acp）不在 Cox 的 OmpSettingsSection/overlay 暴露面内，按动态能力记 not-applicable；steeringTarget 默认从 aside 回退为 steer，compaction.methodOrder 默认把 handoff 排到 snapcompact 前，但 Cox overlay 不写这两个默认且 RPC prompt 使用 streamingBehavior steer/followUp，apps/server/src/modelServices/ompConfig.ts 只管理 modelRoles/retry，不受影响；Cox provider 契约无需改动。",
-      "evidence": "docs/upstream-audit-2026-12-27-omp/README.md: RPC and provider"
+      "target": "19.8.15",
+      "decision": "defer",
+      "reason": "npm 19.8.15（tag v19.8.15）相对 19.8.14 的 packages/coding-agent/src/modes/rpc/rpc-types.ts、wire/commands.ts、wire/state/events/frames 与 RpcSessionState 均无差异；rpc-mode.ts 仅把 reloadPlugins 改用 session.reloadSources，rpc-btw.ts 仅传递 session.settings/ternActions，wire 无新增命令或帧；overlay.ts 的 OMP_VERSION_GATED_SETTINGS 与 apps/server/src/modelServices/ompConfig.ts 无需改动。新增 --untrusted-project（及 OMP_UNTRUSTED_PROJECT）默认仍 trusted，但 Cox 在项目 cwd 启动 omp 且 discovery.ts 读取项目 .omp/config.yml，直接转发会让 OMP 忽略项目配置而 Cox 仍按项目配置启用 provider，需协同处理启动 cwd/--cwd 与项目配置发现，故将该 flag 记 defer open item；btw.ternActions（19.8.15）与 tags v19.8.16 的 compaction.snapcompactReminder、Usage.cacheReadMissing 均未暴露或不影响 decode；扩展 API 仅新增 tool_call_final/getApprovalMode/resolveToolApproval reason 等附加兼容项。",
+      "evidence": "checks/omp/upstream-omp/diff-rpc.patch（19.8.15 仅 rpc-btw/rpc-mode 内部改动，19.8.16 仅 Usage.cacheReadMissing wire 字段）、diff-rpc-types.patch（空）、diff-settings-modules.patch（btw.ternActions、--untrusted-project、settings-ui clearOverride）、diff-context-settings.patch（compaction.snapcompactReminder）、diff-extension-api.patch（附加 API）、project-trust-16.ts（默认 trusted，OMP_UNTRUSTED_PROJECT=1 才关闭）；checks/omp/npm-19.8.15.json、npm-dist-tags.json、release-v19.8.15-full.json、status-omp.log。"
     },
     {
       "id": "omp-bun-runtime",
       "source": "tags can1357/oh-my-pi",
-      "target": "v19.8.14",
+      "target": "v19.8.16",
       "decision": "adopt",
-      "reason": "OMP tags 从 v19.8.12 前进到 v19.8.14（v19.8.13=93dc247fba5eb370a3cc9c4b089cb36c52d3c799，v19.8.14=b5d5c0788df0edc83b960a1765eae2158de9b53e，2 个稳定版本，349 提交）；npm 19.8.14 的 engines.bun 仍为 >=1.4.4、bin 仍为 omp，Cox 的 OMP_MINIMUM_VERSION 18.20.2 与 OMP_BUN_VERSION 1.4.4 保持；v19.8.14 仍发布 omp-linux-musl-x64、omp-linux-musl-arm64 与 SHA256SUMS.txt；需要 actionable 更新：在 provider-omp/native 测试证实 19.8.14 后将 .github/workflows/ci.yml native-omp 的 ci-tested 从 19.8.12 移到 19.8.14，并同步 docs/upstreams.json pin；不绕过 Node/Bun，不在缺少测试证据时宣称原生支持。",
-      "evidence": "docs/upstream-audit-2026-12-27-omp/README.md: Bun and native pins; Checks"
+      "reason": "tags 从 v19.8.14 前进到 v19.8.16（v19.8.15=104132af441ab8eeff2c08f724d4a9b84228667e，v19.8.16=83588ff44170f7d425c20e3d09a708fb8ee18a76，2 个稳定版、936 个提交，其中 694 个非合并提交、242 个合并提交）；npm 19.8.15 与 tag v19.8.16 的 engines.bun 仍为 >=1.4.4、bin 仍为 omp（npm dist/cli.js），仓库 .bun-version 1.5.0 与 19.8.14 相同；v19.8.15/v19.8.16 release 均发布 omp-linux-musl-x64、omp-linux-musl-arm64 与 SHA256SUMS.txt，且 SHA256SUMS 的 LICENSE 行 sha256 16c45f9d667442781f03fa198914cc39abcaa48ec5ed8f644643e554ca2fbf63 与恢复的 raw root LICENSE 一致；v19.8.14/15/16 的 root 与 packages/coding-agent/LICENSE 均为同一 blob 09a0c6c926a81c9d56dc3326cff1e5358c63c6d6（MIT；Copyright (c) 2025 Mario Zechner; Copyright (c) 2025-2026 Can Bölük; Copyright (c) 2026 Stencil Labs, Inc.），coding-agent/natives THIRD-PARTY-NOTICES 原文、crates/natives/LICENSE 与 crates/shell/NOTICE 已保存并记录再分发义务；已核实 cevr/effect-oxlint / oxlint-plugin-effect 0.32.4 自身（MIT 声明、npm tarball integrity/shasum、repo THIRD_PARTY_NOTICES 的 anti-slop/rat-stack MIT 信用，无独立 LICENSE 文件）与 OMP default HEAD=main 83588ff... 匹配固定目标，详见 license 日志。需要 actionable 更新：在 native-omp 测试通过后更新 .github/workflows/ci.yml 与 docs/upstreams.json 的 ci-tested pin；Keep npm CI at published 19.8.15 and test checksum-verified 19.8.16 standalone separately（npm 19.8.16 当前 404，不能把 npm CI 矩阵指向未发布版本）；OMP_MINIMUM_VERSION 18.20.2、OMP_INSTALL_SPEC latest、OMP_BUN_VERSION/ci-bun 1.4.4 保持；保留 checksum 校验，不绕过 Node/Bun，不在缺少测试证据时宣称原生支持。",
+      "evidence": "checks/omp/correct-r1/omp-bun-runtime.license.log"
     },
     {
       "id": "omp-role-chains",
       "source": "tags can1357/oh-my-pi",
-      "target": "v19.8.14",
+      "target": "v19.8.16",
       "decision": "unchanged",
-      "reason": "v19.8.12..v19.8.14 的 packages/catalog/src/compat/rules.json behavior.roleDefaults 完全一致，packages/coding-agent/src/config/model-resolver.ts 与 packages/catalog/src/identity/priority.ts 无 diff，roleDefaults/角色别名无变化；ompRoles.ts 数据指纹 65633b222d26ed5596460bf012220b7671599a0ea0a278411599df3567edaad7 仍与 upstreamRef 19.8.12 匹配，verify 输出 omp-role-chains: data fingerprint 与 upstreams OK；无需数据刷新或版本门控，也不产生 role-chains 动态能力。",
-      "evidence": "docs/upstream-audit-2026-12-27-omp/README.md: Upstream data, role defaults and aliases"
+      "reason": "v19.8.14..v19.8.16（并回溯 v19.8.12）的 packages/catalog/src/compat/rules.json behavior.roleDefaults 完全一致：v19.8.12/14/15/16 的 roleDefaults 规范化 sha256 均为 63db62e77403e713c583e378588934e921fbd114a17bea226117c2578071b02c，两两 diff 为空；behavior.kdl 的 8 个 role-defaults 块（smol/slow/advisor/image/web/speech/dictation/judge）sha256 均为 616776ff83e4f2565df8d7838e6a301d45a02a68aa5880d18405520b96c527b3，本区间全文 diff 仅 reference-isolated-providers 增加 web 与 StepFun exclude-models 前缀/精确项，无 role-defaults 变更；model-resolver.ts（ROLE_PRIORITY_ALIAS 等）与 priority.ts（DEFAULT_MODEL_PROVIDER_ORDER）在 v19.8.12/14/15/16 sha256 均未变（diff 空）；identity/reference.ts 14->16 仅新增 inheritReferenceInput 模态继承逻辑（过滤 audio/video），不改角色优先级。baseline ompRoles.ts 指纹 65633b222d26ed5596460bf012220b7671599a0ea0a278411599df3567edaad7 与 upstreamRef 19.8.12 仍匹配，verify 输出 omp-role-chains: data fingerprint / upstreams OK；无数据刷新或版本门控，也不产生 role-chains 动态能力。",
+      "evidence": "checks/omp/correct-r1/omp-role-chains.proof.log"
     },
     {
       "id": "omp-discovery-providers",
       "source": "tags can1357/oh-my-pi",
-      "target": "v19.8.14",
-      "decision": "unchanged",
-      "reason": "v19.8.12..v19.8.14 的 rules.json provider key 集合与每个 provider 的 envVars 完全一致，models.json providers key 集合一致，model-registry.ts 无 diff（implicit/special providers 未变）；仅 rules.json defaultModel 变化（baseten→moonshotai/Kimi-K3、novita→moonshotai/kimi-k3.1-pro、openai/openai-codex→gpt-6.1-sol），不属于 OMP_DISCOVERY_PROVIDERS 的 provider/env 映射；discoveryProviders.ts 数据指纹 aed8edd529136b80b9cc2d54e285713424030f35d3fd66142e79e3419d82196a 仍匹配 verify；未运行任何凭据/付费检查，provider/env 边界不变。",
-      "evidence": "docs/upstream-audit-2026-12-27-omp/README.md: Upstream data, discovery provider keys and environment mappings"
+      "target": "v19.8.16",
+      "decision": "adopt",
+      "reason": "v19.8.16 的 packages/catalog/src/compat/rules.json providers 与 envVars 新增 stepfun-cn=[STEPFUN_CN_API_KEY]、stepfun-plan=[STEPFUN_PLAN_API_KEY]、stepfun-plan-cn=[STEPFUN_PLAN_CN_API_KEY]，models.json providers 同步新增同一 3 个 provider；这三个映射在 v19.8.15（及 v19.8.14）的 rules.json/models.json 中均不存在，只在 v19.8.16 出现；model-registry.ts 在 v19.8.15 与 v19.8.16 字节相同（14->16 仅改凭据/InputModality 类型，未改 implicit/special provider 集合）。Cox 的 packages/provider-omp/src/server/discoveryProviders.ts（111 项）仍缺少这 3 个 provider（web 按记录有意排除，factory-droid/google-antigravity/google-gemini-cli/llama.cpp 为保留的 model-registry 额外边界），导致 bound cox 模式无法 disable 新 provider。已恢复 catalog MIT 授予：packages/catalog/LICENSE blob f7a04b97f9a0a145a5787e8ea8a36ebd3b1eaef1（Copyright (c) 2025-2026 Can Bölük; Copyright (c) 2026 Stencil Labs, Inc.；v19.8.14/15/16 未变）与 root LICENSE/README 的 Pi（Mario Zechner）继承信用，catalog 无单独 NOTICE/THIRD_PARTY 文件；并核实 cevr/effect-oxlint / oxlint-plugin-effect 0.32.4 自身 MIT 声明、tarball integrity/shasum 与 inherited anti-slop/rat-stack 信用，详见 license 日志。需要 actionable 数据刷新：补充 3 个 provider/env 映射（并在 configuration.ts API_KEY_VARIABLES 同步 provider→env 注入映射以保持凭据边界）；测试必须区分版本与隔离边界：v19.8.16 才含这三个映射（不声称 v19.8.15 已含），默认配置下断言三个 provider 均处于 disabled 列表，并分别以显式 STEPFUN_CN_API_KEY / STEPFUN_PLAN_API_KEY / STEPFUN_PLAN_CN_API_KEY 隔离测试确认仅对应 provider 被启用且不影响其他 provider；更新 docs/upstreams.json sha256/upstreamRef(v19.8.16 83588ff44170f7d425c20e3d09a708fb8ee18a76)/syncedOn；未运行任何凭据或付费检查。",
+      "evidence": "checks/omp/correct-r1/omp-discovery-providers.license.log"
     },
     {
       "id": "omp-desktop-control",
       "source": "tags can1357/oh-my-pi",
-      "target": "v19.8.14",
+      "target": "v19.8.16",
       "decision": "unchanged",
-      "reason": "Cox 在 overlay.ts 保持默认关闭的 overlay.computer = { enabled: false, takeover: \"refuse\" }，configuration.test.ts/overlay.test.ts 多处以该断言锁定；apps/desktop/src/computer/engine.ts 的 COMPUTER_ENGINE_RELEASE v5.1.81 / MAC_COMPUTER_ENGINE_BUILD v5.1.81-cox.3 契约与 apps/desktop/README.md 电脑控制章节在本区间无上游变更；v19.8.12..v19.8.14 的 computer 相关 diff 仅是 OMP 自身工具/原生实现修复（Wayland DMA-BUF 截图、启动时关闭、字体栈），未触及 apps/desktop 或 Cox overlay 契约；无共享 desktop 改动需跨 lane 分配，无原生支持宣称。",
-      "evidence": "docs/upstream-audit-2026-12-27-omp/README.md: Desktop control"
+      "reason": "v19.8.14..v19.8.16 的 OMP computer 相关变更仅限 OMP 自身原生/工具实现与文档：crates/natives/src/desktop 36 个文件、crates/natives/src/clipboard.rs 与 packages/coding-agent/src/utils/clipboard.ts 等 native/clipboard 路径（Wayland xkb/libei、X11/macOS/Windows input/AX/capture、clipboard）以及 docs/computer-use.md、docs/tools/computer.md、site computer 文档 3 个路径；packages/coding-agent/src/tools/computer.ts 与 tools/computer 目录无改动，RPC/settings 的 +/- 行没有 computer 契约或设置键新增（仅 btw.ternActions、compaction.snapcompactReminder 两个非 computer 设置），上游无 apps/desktop 目录或 computer/engine.ts 契约。Cox 的 packages/provider-omp/src/server/overlay.ts 保持默认关闭 overlay.computer={enabled:false,takeover:\"refuse\"}（overlay.test.ts 8 处、configuration.test.ts 3 处断言），apps/desktop/src/computer/engine.ts 保持 COMPUTER_ENGINE_RELEASE v5.1.81 / MAC_COMPUTER_ENGINE_BUILD v5.1.81-cox.8，apps/desktop/README.md 未变；无共享桌面控制改动需跨 lane 分配，无原生支持宣称。",
+      "evidence": "checks/omp/correct-r1/omp-desktop-control.proof.log"
+    },
+    {
+      "id": "omo-runtime",
+      "source": "npm omo-ai",
+      "target": "5.1.164",
+      "decision": "unchanged",
+      "reason": "npm omo-ai latest 仍为 5.1.164（0 个新稳定版本，review base 5.1.164），Cox 受管 CLI 目标版本与 provider-omo 兼容/权限/扩展测试面未变化；tags 5.1.189-5.1.201 全部注明 omo-ai 仍留在 5.1.164 pending npm review。Cox 内存补丁 8 个模式及 supervisor env 模式在 v5.1.201 打包插件仍各匹配一次；无付费回合或凭据。",
+      "evidence": "checks/omo/status.log: npm omo-ai latest 5.1.164, 0 stable releases after 5.1.164; checks/omo/release-notes-189-201.txt: 各 tag 均写 omo-ai remains on 5.1.164 pending npm review; checks/omo/patterns.log: post-commit/git-remote/oneshot/durable-rpc/runtime-constructor/runtime-env/memory-wiring/work-tracker/supervisor-env 均 matches=1, facts/schema discovery=true; checks/omo/verify.log exit 0"
+    },
+    {
+      "id": "omo-role-chains",
+      "source": "tags code-yeongyu/oh-my-openagent",
+      "target": "v5.1.201",
+      "decision": "unchanged",
+      "reason": "tags v5.1.188 到 v5.1.201 区间 official role data 文件 fallback-chains.ts、category/fallback-chains.ts、latest-models.ts 与 builtin-profiles.ts 逐字节一致（sha256 相同），Cox omoRoles.ts 数据指纹 2d43c53720cdec409401e7a6036d1585b4569da180d38a189d376c8253b288e6 与 upstreamRef v5.1.188 仍匹配；5.1.168 版本门控与退休链保留不变，未复制上游实现。",
+      "evidence": "checks/omo/diffs.log: role_data_hashes 四文件 188/201 SHA-256 均相同，role_model_icon_data_diff_files 为空; checks/omo/verify.log: omo-role-chains data fingerprint, 6 pins, upstreams OK"
+    },
+    {
+      "id": "omo-model-profiles",
+      "source": "tags code-yeongyu/oh-my-openagent",
+      "target": "v5.1.201",
+      "decision": "unchanged",
+      "reason": "tags 区间 builtin-profiles.ts 与 latest-models.ts 未变（sha256 6e9fc5169b08ec5ceef1ea834e30ab5d92b5e160dd742150dfda5b56a76d6b2b 与 381630b5aa4b2f6923fefe99478ca0d45d1cb1d694a86cea43614473e014ca93 相同），Daily/Heavy 等 profile lanes 与 model ids 无变化；upstream resolve.ts/describe.ts 仅修复用户自定义模型冒号后缀解析，Cox 使用自有静态 profile 数据和 resolver，未复制上游实现；omoRecommendations.ts 无对应数据变更。",
+      "evidence": "checks/omo/diffs.log: role_data_hashes builtin-profiles.ts 与 latest-models.ts 188/201 相同; checks/omo/verify.log: omo-model-profiles data fingerprint, upstreams OK; checks/omo/upstream-omo git diff --name-only v5.1.188 v5.1.201 -- packages/omo-senpi/src/components/model-profile/builtin-profiles.ts packages/model-core/src/latest-models.ts 为空"
+    },
+    {
+      "id": "omo-desktop-control",
+      "source": "tags code-yeongyu/oh-my-openagent",
+      "target": "v5.1.201",
+      "decision": "defer",
+      "reason": "Cox 使用的官方 senpi-desktop-engine 功能源码 crates/senpi-desktop-* 在 v5.1.188 到 v5.1.201 为 0 文件变更（无 diff 输出，无插入/删除），linux-x64 发行资产字节相同；darwin/win32 校验和随每次发布重建变化但没有源码变更。精确 upstream 改动统计：crates/omo-computer-engine 单 crate 13 files (+888/-169)；全部 crates/omo-computer-* 为 421 files (+41691/-1107)，其中 backends macos/win32/x11/wayland/atspi/fake 合计 310 files (+35374/-688)；旧 diffs.log 的 pathspec（engine+core+session+safety+macos/win32/x11/wayland，不含 backend-atspi 与 backend-fake）为 390 files (+39283/-1104)；另有 crates/omo-memory-file-helper 6 files (+750/-0)。并行新引擎 crates/omo-computer-engine 有实际改动（ABI omo-computer/1、engine.hello、apps.get/release、X11/Wayland/Windows 后端、session.open 被拒后保持关闭），但 v5.1.201 release 仅提供 senpi-desktop-engine-* 资产，没有 omo-computer-engine 资产，不能宣称原生支持或据此迁移。Cox 保持默认关闭 computer control、显式 screen/accessibility/input 授权与急停和弦、Windows 官方引擎 SHA-256 校验、macOS 补丁签名重建（v5.1.81-cox.8）；pin 仍为 v5.1.81，bump/迁移需要重建并签名 macOS 引擎以及 macOS/Windows pnpm desktop:test 证据，本轮 Linux 只读检查无法提供，故按 defer 保留并更新 docs/upstreams.json open item omo-computer-engine-pin。",
+      "evidence": "checks/omo/correct-r2/desktop-diff-stats.log: crates/omo-computer-engine 13 files +888/-169; all crates/omo-computer-* 421 files +41691/-1107; old pathspec (engine+core+session+safety+backends macos/win32/x11/wayland, excluding atspi/fake) 390 files +39283/-1104; backends only including atspi/fake 310 files +35374/-688; per-path macro backend: macos 80 +7122/-212, win32 117 +16627/-11, x11 44 +4518/-461, wayland 38 +4699/-1, atspi 14 +1618/-1, fake 17 +790/-2; core 26 +507/-26, session 69 +4854/-190, safety 3 +68/-34, omo-memory-file-helper 6 +750/-0; shipped crates/senpi-desktop-* 0 files/no shortstat; checks/omo/desktop-assets.log: senpi-desktop-engine-linux-x64 sha256 5c5648588eb8e8adc5b5326d5b398f4301bc4c990b0e586a63a304878b4954ea 在 v5.1.188/v5.1.201 相同，binary env seams 为 SENPI_DESKTOP_*，release assets 仅 senpi-desktop-engine-*; checks/omo/verify.log: pin computer-engine v5.1.81; upstream-omo v5.1.201 crates/senpi-desktop-core/src/protocol.rs ABI=senpi-desktop/1，crates/omo-computer-core/src/hello.rs ABI=omo-computer/1"
+    },
+    {
+      "id": "omo-icon",
+      "source": "tags code-yeongyu/oh-my-openagent",
+      "target": "v5.1.201",
+      "decision": "adopt",
+      "reason": "本地可执行的 notice provenance 修复（非 tag 升级）：上游 .github/assets/omo-icon-light.svg 在 v5.1.69、v5.1.188、v5.1.201 的 Git blob 逐字节一致，真实 SHA-256 为 64 位 0cb99c9fc750827f2c35ae99659de6d40e03ae7b1d79d3c29f1002017fe33b0a；LICENSE.md 未变（Sustainable Use License 1.0）。Cox 分发文件 apps/web/src/components/OmoIcon.NOTICE.txt 第 8 行把 Original SVG SHA-256 写成 66 位的 0cb99c9fc750827f2c35ae99659de6d40e03ae7b1d79d3c29f1002017fe33b0a0a（多出尾部 0a），必须仅将该行更正为完整正确行 Original SVG SHA-256: 0cb99c9fc750827f2c35ae99659de6d40e03ae7b1d79d3c29f1002017fe33b0a，并在现有 web notices manifest 测试（OmoIcon.test.tsx 的 generateThirdPartyLicenseManifest noticeText 断言）增加 exact full-line 回归检查，断言该完整行精确存在且拒绝 66 位错误值；保持 v5.1.69、source commit 2c62d8b85d679e60b17b25dc722d89500fdcdedd、图标 artwork、完整 SUL、MODIFICATION NOTICE 与运行时 pins 全部不变，不做 tag-only 升级。third-party-licenses.config.json customNotices 的 icon-notice 版本 5.1.69 与 noticeFile 一致；无新增 OMO 实现代码或其他资产复制。",
+      "evidence": "checks/omo/correct-r2/icon-proof.log: v5.1.69/v5.1.188/v5.1.201 blob_sha256=0cb99c9fc750827f2c35ae99659de6d40e03ae7b1d79d3c29f1002017fe33b0a len=64; notice line 8 claimed_len=66; exact_full_line_expected=Original SVG SHA-256: 0cb99c9fc750827f2c35ae99659de6d40e03ae7b1d79d3c29f1002017fe33b0a; notice_test_has_exact_digest_line_assertion=0, notice_test_has_digest_assertion=0, notice_test_manifest_checks=6; notice_sha256=0cb5f98294f01c674f695f4d60521663779a98a928a95eb8726555cb157a8f06; config_version=5.1.69, config_source=.../blob/2c62d8b85d679e60b17b25dc722d89500fdcdedd/.github/assets/omo-icon-light.svg; sul_full_license_count=2, modification_notice_count=1; checks/omo/correct-r2/web-manifest-regression-spec.log: exact full-line test spec for OmoIcon.NOTICE.txt line 8 + generateThirdPartyLicenseManifest noticeText; checks/omo/correct-r1/notice-digest-check.log; checks/omo/correct-r1/license-audit-corrected.log; checks/omo/diffs.log icon-188/icon-201 equal; checks/omo/verify.log omo-icon data fingerprint, icon-notice 5.1.69, upstreams OK"
+    },
+    {
+      "id": "openchamber-knowledge",
+      "source": "head openchamber/openchamber",
+      "target": "39b3bfa64cb8a92a48186c26ebb1e2e6e6b72bd7",
+      "decision": "adopt",
+      "reason": "OpenChamber 项目知识/记忆参考为 MIT（Copyright (c) 2025 Bohdan Triapitsyn）；Cox 为独立实现，未复制上游代码。权限/冲突/状态边界已验证：写入需 full-access/default 模式且 RPC 需 AuthFilesystemWriteScope，agent 不可改 settings/pin/sharePlan，revision 及本地/仓库冲突 fail closed，知识状态位于 ~/.cox stateDir，capture/maintenance 默认关闭且仅用户配置后调用模型服务。但默认值边界不一致：上游 agentMemoryToolEnabled 默认 false（off），Cox ProjectKnowledge 空快照/缺失文件默认 memoryEnabled=true，README 明示 Agent memory on by default，会默认向会话注入 SAVE_MEMORY 并允许 agent 读写记忆。需将新项目默认 memoryEnabled 改为 false（保留已保存设置）并更新文档/测试。",
+      "evidence": "checks/references/openchamber-knowledge.log: upstream packages/ui/src/stores/ui/initialState.ts:475 agentMemoryToolEnabled:false, packages/web/server/runtime.ts:753 settings?.agentMemoryToolEnabled === true, session-knowledge/DOCUMENTATION.md:454 默认 off；Cox apps/server/src/project/ProjectKnowledge.ts:119 memoryEnabled:true 与 loadLocal 缺文件返回 empty（:299-302），README.md:284 on by default，ProjectKnowledge.test.ts:60,166 断言 true；写入 full-access 见 apps/server/src/mcp/McpToolAccess.ts:192,247 与 packages/contracts/src/clientRpcPermissions.ts:55；冲突 fail closed 见 ProjectKnowledge.ts:341,618,1292；stateDir 见 apps/server/src/config.ts:141 与 ProjectKnowledge.ts:286；capture/maintenance 默认 false/off 见 MemoryCapture.tsx:46-50 与 ProjectKnowledge.ts:171-176；Cox 相关代码无 OpenChamber 代码/署名引用。"
+    },
+    {
+      "id": "openchamber-workflows",
+      "source": "head openchamber/openchamber",
+      "target": "39b3bfa64cb8a92a48186c26ebb1e2e6e6b72bd7",
+      "decision": "unchanged",
+      "reason": "OpenChamber workflows 参考为 MIT；Cox workflows 独立实现，无上游代码复制或 .openchamber 写入。已验证默认关闭：workflowsEnabled 默认 false，WorkflowRuntime 在 off 时不启动不运行，Workflows.off 拒绝一切操作，WorkflowStudio 所有 action 在 off 时拒绝；保存/运行加载已审核的受管快照（.cox/workflows 经校验后复制到 ~/.cox/workflows/cox-project-*），项目 workflow 要求 fingerprint 匹配与项目审批且执行 Node 服务端代码；upstream-port 仅 manual/studio 授权（.openchamber/workflows/upstream-port.js:1557 manualRun，2242 非 manual 不自动继续）且无触发器/调度，未修改 .openchamber 或 upstream-watch。与上游默认 off 的边界一致，无需变更。",
+      "evidence": "checks/references/openchamber-workflows.log: upstream initialState.ts:488 agentWorkflowToolEnabled:false 与 packages/web/server/lib/workflows/DOCUMENTATION.md；Cox packages/contracts/src/settings.ts:1500 workflowsEnabled decodingDefault false；WorkflowRuntime.ts:1148-1192 与 Workflows.ts:284-300 off 拒绝；ProjectWorkflowSnapshot.ts:8 .cox/workflows、MANAGED_WORKFLOW_PREFIX；WorkflowAdmission.ts:183+ fingerprint/mapping 审批；WorkflowStudio.test.ts:186 全 action off 拒绝；upstream-port.js:1557,2242；docs/upstream-port-workflow.md；grep apps/server/src/workflows 无 .openchamber 引用；docs/user/workflows.md:302 触发器说明。"
+    },
+    {
+      "id": "codex-desktop-control",
+      "source": "head openai/codex",
+      "target": "cfbdbdcc4a6308425c91e70d30fca332f1bdd530",
+      "decision": "adopt",
+      "reason": "Codex 生成协议方法与 generator pin 687a119f0fcaace47e1f1abcc77cec6c813fd6da 完全一致（ClientRequest 107、ClientNotification 1、ServerRequest 10、ServerNotification 85），pin 含 Apache-2.0 LICENSE 与 NOTICE（OpenAI Codex Copyright 2025 OpenAI，并含 Ratatui MIT notice）；但 Cox 的 _generated/{schema,meta,namespaces}.gen.ts 缺少生成器脚本写入的 prelude/Upstream protocol ref 注释，third-party-licenses.config.json 与仓库 NOTICE 均无 OpenAI Codex/OpenAI 归属，重新分发生成协议缺少 Apache-2.0 许可与 NOTICE。管理运行时完整性（GitHub SHA-256/npm SHA-512、codex --version 激活）及 MCP elicitation 需用户授权（URL elicitation 不自动批准、computer-use 需用户选择）已验证，无凭据/付费轮次、无原生支持宣称。需补归属/NOTICE 与生成文件 pin 注释并加检查；不因 head 漂移升级 pin。",
+      "evidence": "checks/references/codex-desktop-control.log: upstream pin LICENSE/NOTICE、scripts/generate.ts:16 UPSTREAM_REF=687a119f... 与 :841-848 prelude、generated files head 无 prelude、method counts 107/1/10/85 匹配 pin、third-party-licenses.config.json grep 无 codex/openai、CodexInstallation.ts:756-795 SHA-256/SHA-512 校验与 :609,:660 --version、CodexProvider.ts:938 enabled:false 分支、CodexMcpElicitation.test.ts:189 URL elicitation 不自动批准。"
+    },
+    {
+      "id": "ghostty-vt",
+      "source": "head ghostty-org/ghostty",
+      "target": "3aec13b768d95ee3c3079915834fcde5d5fc0d21",
+      "decision": "adopt",
+      "reason": "上游 Ghostty MIT（Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors），vendored revision 573c4a21e02311ae87844af26b6a7a179f82858e（libghostty-vt v1.0.2），原始许可证/源码/默认 HEAD 与各依赖授权已逐项核实并记入 correct-r1/ghostty-vt.license.log。实际 wasm32-freestanding 链接集（Cox 脚本无 -Dsimd/-Dvt-features，target.os.tag=freestanding）：Ghostty + uucode 0.2.0（MIT Copyright (c) 2026 Jacob Sandlund，AND Unicode License V3 Copyright (c) 1991-2025 Unicode, Inc.，另含 Bjoern Hoehrmann MIT 与 wcwidth/utf8proc 继承 notices）；wuffs 0.4.0-alpha.10 因 freestanding 强制 kitty_graphics=false 排除，translate_c 2.0.0 仅经 wuffs/non-lib 构建进入，highway 1.2.0 与 simdutf 9.0.0 由 wasm/freestanding 的 cfg.simd=false 排除，aro 0.0.0 为 build-only；但上游 deps/libghostty-vt-third-party.json 合并 7 个目标标记这 5 项 linked，故修复须覆盖全部五项完整 grants/copyright/notices（uucode 必选，另含 wuffs MIT+Apache Copyright 2023 The Wuffs Authors、translate_c MIT Copyright (c) Zig contributors、highway Apache-2.0/BSD-3-Clause Copyright The Highway Project Authors、simdutf Apache-2.0/MIT Copyright 2021 The simdutf authors）。Cox 目前仅含 Ghostty MIT LICENSE，缺所有 linked 第三方许可/版权/通知，须更新 third-party-licenses.config.json/通知文件。技术缺口保持绑定 vendored revision：8 个头文件与 573c 不一致（vt.h/color.h/color_scheme.h/kitty_graphics.h/render.h/sgr.h/terminal.h/unicode.h），构建脚本 Zig 0.15.2 对 573c 要求的 0.17.0 失效且 -Dlib-version-string=0.1.0-dev+rev 与提交 wasm 的 library_version 1.0.2+rev 不一致；须同步 8 头文件、修 Zig 0.17.0 与 1.0.2+revision 重建、验证嵌入 revision/library_version、ABI/浏览器测试。Nerd Fonts SymbolsOnly 3.4.0 LICENSE 与 baseline MIT 一致，数学/终端字体通知已核对；无原生支持宣称。",
+      "evidence": "checks/references/correct-r1/ghostty-vt.license.log"
+    },
+    {
+      "id": "ionic-keyboard-assist",
+      "source": "head ionic-team/ionic-framework",
+      "target": "ed65c196c337367491f4221f028f0923d6e896b4",
+      "decision": "unchanged",
+      "reason": "上游 Ionic MIT（Copyright (c) 2015-present Drifty Co.）；Cox apps/web/src/lib/softwareKeyboard.ts 在阈值 150/宽度不变/scaledHeightDifference 逻辑处标注 Adapted from Ionic 并保留 MIT+Drifty 归属，未复制框架代码；third-party-licenses.config.json customNotice 含 sourceUrl 与 Drifty MIT generatedNotice。hook/useSoftwareKeyboardOpen 与 composer/terminal touch 测试存在，viewport/overlay/zoom/rotation/input focus 边界测试覆盖；无原生支持宣称。无需变更。",
+      "evidence": "checks/references/ionic-keyboard-assist.log: upstream LICENSE、keyboard.ts KEYBOARD_THRESHOLD/scaledHeightDifference；Cox softwareKeyboard.ts:88-89 归属与 :23,:98；third-party-licenses.config.json Ionic customNotice；softwareKeyboard.test.ts 用例；useSoftwareKeyboardOpen.ts 与 ChatComposer.tsx:1252；TerminalTouchKeys.browser.test.tsx 与 ComposerPendingUserInputPanel.navigation.browser.test.tsx。"
+    },
+    {
+      "id": "anti-slop-effect-rules",
+      "source": "head K-Mistele/anti-slop",
+      "target": "82550e3682368fc31b4490c3891f6c6c8e07436c",
+      "decision": "unchanged",
+      "reason": "上游 anti-slop MIT（Copyright (c) 2026 Dillon Mulroy）；Cox 当前 no-unbounded-retry.ts 为独立实现（Cox effectImports resolver + Schedule AST classifier，155 行，不同于上游 257 行 ported 实现及旧 cevr 版本，commit 3b6d91115 重写），本地规则测试覆盖调度边界；THIRD_PARTY_NOTICES.md 含 anti-slop 完整 MIT 文本，require-error-cause.ts 头部保留 anti-slop 归属，cevr 仅历史说明、非当前复制；vite.config.ts jsPlugins 与 index.ts 注册保留，无运行时代码复制。ruleProof 已验证 independent=true attribution=true；无需变更。",
+      "evidence": "checks/references/anti-slop-effect-rules.log 与 license-boundary.log: upstream MIT LICENSE，upstream no-unbounded-retry sha256 e9dacacdea16e83faa77cd573857a6100182546fca05b4ae68377d8df26bd920 257 行（header ported from cevr），Cox no-unbounded-retry sha256 13387bb1dc3d2185291b4b268c4048538b39b4256df2a5fa91fffe2a92f2505f 155 行，git 3b6d91115，本地规则测试，THIRD_PARTY_NOTICES sha256 1dbdc051c34f26b1e34bd219c224cd282010eaf4c9d830b29417cfb27483476d，require-error-cause 归属，vite.config.ts:102 jsPlugins，index.ts:63/68/71；ruleProof={\"base\":\"c811e4fccd03f2dde48bf4d8144b8a2a9e508c2a\",\"target\":\"82550e3682368fc31b4490c3891f6c6c8e07436c\",\"implementation\":\"13387bb1dc3d2185291b4b268c4048538b39b4256df2a5fa91fffe2a92f2505f\",\"notices\":\"1dbdc051c34f26b1e34bd219c224cd282010eaf4c9d830b29417cfb27483476d\",\"independent\":true,\"attribution\":true}"
+    },
+    {
+      "id": "enfect-effect-plugins",
+      "source": "head mpsuesser/enfect",
+      "target": "bda449f0fd051fb977378e3bdf617319fb7abcb8",
+      "decision": "adopt",
+      "reason": "上游 enfect 根 LICENSE 与 plugins/oxlint/LICENSE 均为 MIT（Copyright (c) 2026 Marc Suesser），@enfect/oxlint package license MIT；Cox oxlint-plugin-t3code/rules/prefer-redacted-config.ts 头部标注 Adapted from enfect 的 prefer-redacted-config (MIT)，但 oxlint-plugin-t3code/THIRD_PARTY_NOTICES.md 与 third-party-licenses.config.json 均无 enfect/Marc Suesser 归属或 MIT 许可文本；MIT 要求保留版权与许可声明，第三方通知只覆盖其声明对象（anti-slop 不覆盖 enfect）。这是可修复的缺失通知：需在 THIRD_PARTY_NOTICES（或独立 notice）加入 enfect MIT 文本/版权并加检查；规则已注册且有本地测试，无运行时代码复制。",
+      "evidence": "checks/references/enfect-effect-plugins.log 与 license-boundary.log: upstream LICENSE 与 plugins/oxlint/LICENSE sha256 5a8a4e89ba6cc9be536dc4d4c5d5acd72e5c150b128efdd2044540db535fb9d3，package.json MIT v0.15.0，upstream plugins/oxlint/src/rules/prefer-redacted-config.ts；Cox 规则 header sha256 0ef3c47bf7ea22518ced516374c4cc8f73d3b06a1e9c941c934aa373357e9663，THIRD_PARTY_NOTICES/third-party-licenses.config.json grep enfect/Marc Suesser 无匹配，index.ts:68 注册与 prefer-redacted-config.test.ts。"
+    },
+    {
+      "id": "cocode-interop",
+      "source": "head doublepi123/co_code",
+      "target": "12aec5455a8629e3c7b5a0db64584e000349f0ca",
+      "decision": "unchanged",
+      "reason": "上游 CoCode 为 MIT（Copyright (c) 2026 AndChamber/CoCode contributors）；Cox site/cocode/NOTICE 与 site/cocode/LICENSE 与上游 head 12aec545 一致（仅尾随换行），docs/mobile-cocode-interop.md、Android/iOS 宿主安全不变量、environmentId 固定、原生 cookie handoff、Cloudflare barrier、16 MiB 下载上限、MULTI_PROFILE fail-closed、__coxMobileShell__ 可选能力检测与通知服务/测试均存在；Cox Mobile 应用 ID dev.doublepi.cox.mobile 与 io.cocode.app 区分，未修改 CoCode 客户端。无需变更。",
+      "evidence": "checks/references/cocode-interop.log: upstream LICENSE/NOTICE diff、app id io.cocode.app；Cox verify-release.ts/Android/capacitor app id、docs/mobile-cocode-interop.md、WorkspaceView.kt/WorkspaceDownloads.kt/CoxVaultPlugin.kt/WorkspacePolicy.swift/remoteServerAdmission.ts/mobileShellBridge.ts 关键字、测试文件列表、notifications 测试与 aes128gcm。"
     }
   ]
 }

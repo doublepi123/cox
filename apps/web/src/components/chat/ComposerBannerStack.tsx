@@ -1,11 +1,22 @@
 import { useTranslation } from "../../i18n";
 import { InfoIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ComposerBanner, type ComposerBannerVariant } from "./ComposerBanner";
 import { observeResize } from "~/lib/observeResize";
+import { isEditableFocused } from "~/lib/editableFocus";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { isPreviewFocused } from "~/lib/previewFocus";
+import { getTerminalFocusOwner } from "~/lib/terminalFocus";
 
 /**
  * Where a notice sits in the stack. The machine comes first, then what needs you; the
@@ -28,6 +39,8 @@ export interface ComposerBannerStackItem {
   readonly width?: "fill" | "content";
   readonly dismissLabel?: string;
   readonly onDismiss?: () => void;
+  /** For a card the user opened: Escape dismisses it before reaching window shortcuts such as Stop. */
+  readonly closesOnEscape?: boolean;
 }
 
 const GROUPS = ["environment", "attention"] as const;
@@ -173,6 +186,29 @@ export function NoticeText({
   );
 }
 
+const ESCAPE_LAYER =
+  ':is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-composer-stash-drawer="true"], [data-mcp-app-fullscreen]):not([data-workspace-right-panel]:not([data-open]))';
+
+// Document bubbling gives the editor first refusal and runs before the window stop shortcut.
+function bannerTakesEscape(banner: HTMLElement, event: KeyboardEvent): boolean {
+  if (event.key !== "Escape" || event.defaultPrevented) return false;
+  if (event.isComposing || event.keyCode === 229) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+  // A maximized right panel leaves the chat column mounted but inert.
+  if (banner.closest("[inert]") || banner.getClientRects().length === 0) return false;
+  const doc = banner.ownerDocument;
+  if (doc.querySelector(ESCAPE_LAYER)) return false;
+  if (getTerminalFocusOwner() !== null || isPreviewFocused()) return false;
+  const target = event.target;
+  if (!isElementOfAnyWindow(target)) return false;
+  const column = banner.closest("[data-chat-column]");
+  if (!column || column.querySelector("[data-thread-find-bar]")) return false;
+  // Stop's scope: the main chat also answers keys from the sidebar and panel controls.
+  const pane = column.closest("[data-side-chat-pane]");
+  if (target.closest("[data-side-chat-pane]") !== pane) return false;
+  return !isEditableFocused(target) || target.closest('[data-testid="composer-editor"]') !== null;
+}
+
 function NoticeCard({
   item,
   detached = false,
@@ -181,8 +217,32 @@ function NoticeCard({
   readonly detached?: boolean;
 }) {
   const muted = item.muted === true;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const closesOnEscape = item.closesOnEscape === true && item.onDismiss !== undefined;
+  const dismissOnEscape = useEffectEvent((event: KeyboardEvent) => {
+    const root = rootRef.current;
+    if (!root || !item.onDismiss || !bannerTakesEscape(root, event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (root.contains(root.ownerDocument.activeElement)) {
+      root
+        .closest("[data-chat-column]")
+        ?.querySelector<HTMLElement>('[data-testid="composer-editor"]')
+        ?.focus();
+    }
+    item.onDismiss();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape on the card's own document, which may be a pop-out window
+  useEffect(() => {
+    const doc = rootRef.current?.ownerDocument;
+    if (!closesOnEscape || !doc) return;
+    const onKeyDown = (event: KeyboardEvent) => dismissOnEscape(event);
+    doc.addEventListener("keydown", onKeyDown);
+    return () => doc.removeEventListener("keydown", onKeyDown);
+  }, [closesOnEscape]);
   return (
     <ComposerBanner.Root
+      ref={rootRef}
       role={
         !muted && (item.variant === "error" || item.variant === "warning") ? "alert" : undefined
       }

@@ -192,6 +192,34 @@ function atGuestPage() {
 }
 
 describe("CommandPalette open intents", () => {
+  it.each(["Enter", "1"])("uses the current project filter on immediate %s", async (key) => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    setup({ projects: [makeProject("server"), makeProject("lima")] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ open: "new-thread-in" });
+    const search = page.getByPlaceholder("Search...");
+    await expect.element(search).toHaveFocus();
+    await expect.element(page.getByRole("option", { name: /server/ })).toBeVisible();
+    const input = search.element() as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "li");
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        code: key === "1" ? "Digit1" : "Enter",
+        ctrlKey: key === "1",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(entities.handleNewThread).toHaveBeenCalledWith({
+        environmentId: EnvironmentId.make("local"),
+        projectId: ProjectId.make("lima"),
+      }),
+    );
+  });
+
   it("drags a searched thread into the current composer without navigating", async () => {
     const environmentId = EnvironmentId.make("remote");
     const threadId = ThreadId.make("dragged-thread");
@@ -947,5 +975,38 @@ describe("CommandPalette open intents", () => {
     expect(
       (screen.router?.state.location.search as { readonly env?: string } | undefined)?.env,
     ).toBeUndefined();
+  });
+
+  it.each([
+    { name: "opens the typed thread", text: "alpha 7", opens: "/local/alpha-7" },
+    {
+      name: "keeps a mouse choice that still matches",
+      settled: "alpha",
+      text: "alpha 1",
+      hover: /alpha 12/,
+      opens: "/local/alpha-12",
+    },
+  ])("Enter before the rows follow the text $name", async (row) => {
+    const { settled = "", text, hover, opens } = row;
+    setup({ projects: [makeProject("server")], threads: makeSearchableThreads(20) });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: settled });
+    const oldRow = page.getByRole("option", { name: hover ?? /New thread in\s*server/i });
+    await expect.element(oldRow).toBeVisible();
+    const oldRowElement = oldRow.element();
+
+    // One task: the browser gets no chance to render the deferred rows between the events.
+    const input = page.getByRole("combobox").element() as HTMLInputElement;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setValue.call(input, text);
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    if (hover) oldRowElement.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+
+    await expect.element(oldRow).not.toBeInTheDocument();
+    expect(entities.handleNewThread).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(opens));
   });
 });

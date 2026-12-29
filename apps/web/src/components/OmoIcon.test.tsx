@@ -57,9 +57,18 @@ describe("OmoIcon", () => {
       sourceUrl:
         "https://github.com/code-yeongyu/oh-my-openagent/blob/2c62d8b85d679e60b17b25dc722d89500fdcdedd/.github/assets/omo-icon-light.svg",
     });
+    expect(notice?.noticeText).toContain("Asset: .github/assets/omo-icon-light.svg");
     expect(notice?.noticeText).toContain("MODIFICATION NOTICE");
     expect(notice?.noticeText).toContain("not relicensed under Cox's");
     expect(notice?.noticeText).toContain("free of charge for\nnon-commercial purposes");
+    expect(
+      notice!.noticeText.split("\n").filter((line) => line.startsWith("Original SVG SHA-256:")),
+    ).toEqual([
+      "Original SVG SHA-256: 0cb99c9fc750827f2c35ae99659de6d40e03ae7b1d79d3c29f1002017fe33b0a",
+    ]);
+    expect(notice?.noticeText).not.toContain(
+      "Original SVG SHA-256: 0cb99c9fc750827f2c35ae99659de6d40e03ae7b1d79d3c29f1002017fe33b0a0a",
+    );
     const license = notice!.noticeText.slice(notice!.noticeText.indexOf("# License")).trim();
     expect(bytesToHex(sha256(utf8ToBytes(`${license}\n`)))).toBe(
       "b61ac928f152d13517328263e6bee9175b928f9ab696a2d2ca2b6cfd961ddc32",

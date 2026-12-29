@@ -46,6 +46,7 @@ import {
   decodeLabelNameJson,
   decodeLabelPermissionJson,
   decodeMergeMessagesJson,
+  decodeMergeBlockerJson,
   decodeMergeRequestDetailJson,
   decodeMergeRequestDiffsJson,
   decodeMergeRequestChangesJson,
@@ -224,6 +225,8 @@ export class GitLabMutationRefusedError extends Schema.TaggedError<GitLabMutatio
     cwd: Schema.String,
     operation: Schema.String,
     reasons: Schema.Array(Schema.String),
+    /** Absent when GitLab answered with the reasons itself, or nothing was sent. */
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   get detail(): string {
@@ -393,6 +396,10 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly cwd: string;
       readonly host?: string | undefined;
     }) => Effect.Effect<boolean, GitLabPullRequestCliError>;
+
+    readonly getMergeRequestPreview: (
+      input: ProviderRepositoryRef & { readonly number: number },
+    ) => Effect.Effect<GitLabMergeRequestListItem, GitLabPullRequestCliError>;
 
     readonly getMergeRequestDetail: (input: {
       readonly cwd: string;
@@ -1892,6 +1899,9 @@ export const make = Effect.gen(function* () {
 
   return GitLabPullRequestCli.of({
     getViewerUsername: viewerUsername,
+    getMergeRequestPreview: Effect.fn("GitLabPullRequestCli.getMergeRequestPreview")(
+      mergeRequestDetail,
+    ),
 
     readCheckLogs: Effect.fn("GitLabPullRequestCli.readCheckLogs")(function* (input) {
       return yield* Effect.forEach(
@@ -1932,6 +1942,7 @@ export const make = Effect.gen(function* () {
             }),
             Effect.catchTags({
               GitLabCliCommandError: (error) => Effect.succeed(unavailable(error.detail)),
+              GitLabCliTimeoutError: (error) => Effect.succeed(unavailable(error.detail)),
             }),
           );
         },
@@ -1957,7 +1968,10 @@ export const make = Effect.gen(function* () {
             method: "POST",
           }).pipe(
             Effect.as<string | null>(null),
-            Effect.catchTags({ GitLabCliCommandError: (error) => Effect.succeed(error.detail) }),
+            Effect.catchTags({
+              GitLabCliCommandError: (error) => Effect.succeed(error.detail),
+              GitLabCliTimeoutError: (error) => Effect.succeed(error.detail),
+            }),
           );
           paths.set(path, detail);
         }
@@ -2534,6 +2548,32 @@ export const make = Effect.gen(function* () {
           } = decoded.success;
           return summary;
         }
+        const explainMergeRefusal = (
+          error: GitLabCli.GitLabCliCommandError,
+        ): Effect.Effect<ProviderChangeRequestSummary | void, GitLabPullRequestCliError> =>
+          Effect.gen(function* () {
+            // Without an exit, such as after a timeout, GitLab may not have refused anything.
+            if (!isVcsProcessExitError(error.cause)) return yield* error;
+            const blocker = yield* api({
+              cwd: input.cwd,
+              host: input.host,
+              path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}`,
+            }).pipe(
+              Effect.map((result) => {
+                const decoded = decodeMergeBlockerJson(result.stdout.trim());
+                return Result.isSuccess(decoded) ? decoded.success : null;
+              }),
+              Effect.orElseSucceed(() => null),
+            );
+            if (blocker === null) return yield* error;
+            return yield* new GitLabMutationRefusedError({
+              command: "glab",
+              cwd: input.cwd,
+              operation: "runMergeRequestAction",
+              reasons: [blocker],
+              cause: error,
+            });
+          });
         const executeMr = (subcommand: string, ...flags: ReadonlyArray<string>) =>
           gitlab.execute({
             cwd: input.cwd,
@@ -2574,7 +2614,14 @@ export const make = Effect.gen(function* () {
             }
           }
         }
-        yield* executeMr(subcommand!, ...flags);
+        const executed = executeMr(subcommand!, ...flags);
+        yield* input.action === "merge" && input.mergeTrainsEnabled !== true
+          ? executed.pipe(
+              Effect.catchTags({
+                GitLabCliCommandError: (error) => explainMergeRefusal(error),
+              }),
+            )
+          : executed;
       },
     ),
 

@@ -769,6 +769,18 @@ html[data-cox-desktop]
   }
 }
 
+/* Electron 44.13.2+ crashes the window when a size container inside a content-visibility:auto row has
+   its style update postponed to a layout that never reaches it (electron/electron#56405). Chromium
+   does not postpone containers that set scroll-marker-group. The marker group itself stays hidden:
+   it would take up a flex gap next to a clipped container. */
+@utility container-unskipped {
+  scroll-marker-group: after;
+
+  &::scroll-marker-group {
+    display: none;
+  }
+}
+
 /* Cut-off text runs in the direction of its first letter, so a right-to-left title keeps its
    opening words. A `dir` on the element or above it decides instead. Code and monospace text, such
    as paths and commands, stay left to right. Firefox needs an ellipsis for each side; the other
@@ -3040,6 +3052,8 @@ code {
   --diff-deletion: light-dark(var(--color-orange-600), var(--color-orange-400));
   --diff-addition-foreground: var(--diff-addition);
   --diff-deletion-foreground: var(--diff-deletion);
+  /* Teal, not purple: red-green color blindness turns purple into the blue of added lines. */
+  --diff-selection: light-dark(var(--color-teal-600), var(--color-teal-400));
   --diffs-addition-color-override: var(--diff-addition);
   --diffs-deletion-color-override: var(--diff-deletion);
   --trees-status-added-override: var(--diff-addition);
@@ -3069,6 +3083,8 @@ code {
 .diff-render-surface.file-preview-virtualizer {
   --diffs-search-panel-inset-top: 0px;
   --code-background: inherit;
+  /* No added lines here, so a linked line keeps the default blue, as in the editable file view. */
+  --diff-selection: initial;
 }
 
 /* Pierre's file renderer owns its own surface tokens. Keep the root of a file

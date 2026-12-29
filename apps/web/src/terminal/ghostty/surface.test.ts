@@ -1504,6 +1504,55 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls).toEqual([["\x1b[<64;1;1M".repeat(3)]]);
   });
 
+  it.each([
+    ["at 100% zoom", 120, {}],
+    [
+      "in a browser tab at 110% zoom",
+      109,
+      {
+        devicePixelRatio: 1.1,
+        outerWidth: 900,
+        innerWidth: 818,
+        outerHeight: 700,
+        innerHeight: 506,
+      },
+    ],
+  ])("sends one mouse wheel report per notch of a mechanical wheel %s", async (_, delta, view) => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    const original = {
+      devicePixelRatio: window.devicePixelRatio,
+      innerHeight: window.innerHeight,
+      innerWidth: window.innerWidth,
+      outerHeight: window.outerHeight,
+      outerWidth: window.outerWidth,
+    };
+    try {
+      Object.assign(window, view);
+      surface.write("\x1b[?1000h\x1b[?1006h");
+      harness.flushFrame();
+      for (let notch = 0; notch < 3; notch += 1) {
+        harness.canvas.dispatchEvent(
+          Object.assign(new Event("wheel", { cancelable: true }), {
+            deltaY: delta,
+            deltaMode: 0,
+            wheelDeltaY: -delta,
+            clientX: 5,
+            clientY: 5,
+            buttons: 0,
+          }),
+        );
+      }
+      expect(harness.onData.mock.calls).toEqual([
+        ["\x1b[<65;1;1M"],
+        ["\x1b[<65;1;1M"],
+        ["\x1b[<65;1;1M"],
+      ]);
+    } finally {
+      Object.assign(window, original);
+    }
+  });
+
   it("reports browser Back and Forward as side buttons rather than scrolls", async () => {
     const harness = createHarness();
     const surface = await harness.create();

@@ -13,6 +13,7 @@ import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-markdown";
+import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
@@ -508,6 +509,7 @@ interface MarkdownHtml {
 }
 
 function markdownHtml(markdown: string, options: RenderOptions): MarkdownHtml {
+  const source = options.texDelimiters ? markdownWithWholeDisplayMath(markdown, false) : markdown;
   return {
     markdown,
     options,
@@ -515,7 +517,7 @@ function markdownHtml(markdown: string, options: RenderOptions): MarkdownHtml {
     render: (respell, escapeHtml) =>
       decoder.decode(
         renderToHtml(
-          respell ? respell(markdown) : markdown,
+          respell ? respell(source) : source,
           { ...options, ...(escapeHtml && { escapeHtml }), sourcePositions: true },
           markdown,
         ),
@@ -1114,6 +1116,8 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
       const src = page ? resolveChangeRequestMediaUrl(props.src, page) : props.src;
       props.src = windowsPath(src) ?? normalizeUri(src);
+      // Sanitizing drops the scheme from `src`.
+      if (walk.options.extensions.inert && src.startsWith("attachment:")) props.dataLocalSrc = src;
     } else if (tagName === "code" && isElement(node, "pre")) {
       if (props.dataMeta !== undefined) {
         props.dataCodeMeta = props.dataMeta;
@@ -1902,6 +1906,7 @@ function makeInert(node: Root | Element) {
       continue;
     }
     if (child.tagName === "img") {
+      if (String(child.properties.dataLocalSrc ?? "").startsWith("attachment:")) continue;
       children[index] = { type: "text", value: String(child.properties.alt ?? "") };
       continue;
     }
@@ -1911,7 +1916,9 @@ function makeInert(node: Root | Element) {
     }
     if (
       child.tagName === "code" &&
-      String(child.properties.className ?? "").includes("language-mermaid")
+      [child.properties.className]
+        .flat()
+        .some((name) => String(name).toLowerCase() === "language-mermaid")
     ) {
       child.properties.className = ["language-text"];
     }

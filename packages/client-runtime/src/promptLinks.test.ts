@@ -148,6 +148,37 @@ describe("parseNewThreadLink", () => {
     }
   });
 
+  it("gives the address Git can clone for a Bitbucket Data Center pull request", () => {
+    const link = parse({
+      pr: "https://bitbucket.example.test/projects/WEB/repos/shop/pull-requests/42",
+    });
+    expect(
+      link.ok && link.value.kind === "pull-request" && link.value.pullRequest.repository.url,
+    ).toBe("https://bitbucket.example.test/scm/WEB/shop.git");
+  });
+
+  it("accepts Bitbucket download and fragment pages as repository links", () => {
+    for (const repo of [
+      "https://bitbucket.org/ws/web/downloads",
+      "https://bitbucket.org/ws/web/downloads/",
+      "https://bitbucket.org/ws/web#readme",
+    ]) {
+      expect(parse({ prompt: "x", repo })).toMatchObject({
+        ok: true,
+        value: {
+          repository: {
+            host: "bitbucket.org",
+            path: "ws/web",
+            url: "https://bitbucket.org/ws/web",
+          },
+        },
+      });
+    }
+    expect(parse({ prompt: "x", repo: "https://git.cafe/settings/tokens/releases" }).ok).toBe(
+      false,
+    );
+  });
+
   it("refuses repositories and pull requests it cannot read", () => {
     for (const repo of ["../etc", "https://example.test/a/b", "file:///etc/passwd", "a"]) {
       expect(parse({ prompt: "x", repo }).ok).toBe(false);
@@ -158,7 +189,7 @@ describe("parseNewThreadLink", () => {
       "https://gitlab.com/group/project/-/issues/9",
       "https://gitlab.com/groups/gitlab-org",
       "https://github.com/a/b/c",
-      "https://bitbucket.org/ws/web/downloads",
+      "https://bitbucket.org/ws/web/downloads/app.zip",
       "https://git.cafe/owner/repo/settings",
       "https://git.cafe/owner/repo/commit/0123456",
       "https://git.cafe/owner/repo/commit/0123456/files",
@@ -265,6 +296,10 @@ describe("findPromptLinkPullRequestThread", () => {
         thread("old", "2026-01-01T00:00:00.000Z"),
         thread("parent", "2026-01-02T00:00:00.000Z", false),
         thread("side-chat", "2026-01-03T00:00:00.000Z", true),
+        {
+          ...thread("archived", "2026-01-04T00:00:00.000Z"),
+          archivedAt: "2026-01-04T00:00:00.000Z",
+        },
       ],
       { repository: github("acme/web"), number: 7, url: "https://github.com/acme/web/pull/7" },
     );

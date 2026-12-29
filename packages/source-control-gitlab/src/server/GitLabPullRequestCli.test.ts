@@ -872,6 +872,95 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect("explains a refused merge from GitLab's merge blocker status", () =>
+    Effect.gen(function* () {
+      let apiCalls = 0;
+      mockedExecute.mockImplementation(({ args }) => {
+        if (args[0] === "api") {
+          apiCalls++;
+          return Effect.succeed(
+            output(
+              mergeRequestJson({
+                diff_refs: { base_sha: "base", head_sha: "head", start_sha: "start" },
+                ...(apiCalls > 1 ? { detailed_merge_status: "not_approved" } : {}),
+              }),
+            ),
+          );
+        }
+        if (args[0] === "mr" && args[1] === "merge") {
+          return Effect.fail(
+            new GitLabCli.GitLabCliCommandError({
+              operation: "execute",
+              command: "glab",
+              cwd: "/w",
+              cause: new VcsProcessExitError({
+                operation: "GitLabCli.execute",
+                command: "glab",
+                cwd: "/w",
+                exitCode: 1,
+                detail: "405 Method Not Allowed",
+                failureKind: "command-failed",
+              }),
+            }),
+          );
+        }
+        return Effect.succeed(output(""));
+      });
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const error = yield* cli
+        .runMergeRequestAction({
+          cwd: "/w",
+          repository: "acme/web",
+          number: 7,
+          action: "merge",
+          mergeMethod: "squash",
+        })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "GitLabMutationRefusedError",
+        reasons: ["it still needs approval"],
+      });
+      expect(apiCalls).toBe(2);
+      expect(mockedExecute).toHaveBeenCalledTimes(3);
+    }),
+  );
+
+  it.effect("keeps a merge timeout as a timeout instead of reading a blocker", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockImplementation(({ args }) =>
+        args[0] === "api"
+          ? Effect.succeed(
+              output(
+                mergeRequestJson({
+                  diff_refs: { base_sha: "base", head_sha: "head", start_sha: "start" },
+                }),
+              ),
+            )
+          : Effect.fail(
+              new GitLabCli.GitLabCliTimeoutError({
+                operation: "execute",
+                command: "glab",
+                cwd: "/w",
+                timeoutMs: 1000,
+                cause: new Error("timed out"),
+              }),
+            ),
+      );
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const error = yield* cli
+        .runMergeRequestAction({
+          cwd: "/w",
+          repository: "acme/web",
+          number: 7,
+          action: "merge",
+          mergeMethod: "squash",
+        })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "GitLabCliTimeoutError" });
+      expect(mockedExecute).toHaveBeenCalledTimes(2);
+    }),
+  );
+
   it.effect.each(["merge", "enable-auto-merge"] as const)(
     "does not run %s when GitLab has no diff revisions",
     (action) =>
@@ -1625,6 +1714,27 @@ layer("GitLabPullRequestCli.layer", (it) => {
       );
 
       assert.strictEqual(error._tag, "GitLabDiffRefsUnavailableError");
+    }),
+  );
+
+  it.effect("fetches a preview merge request with one detail call", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output(mergeRequestJson({ description: "preview body" }))),
+      );
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const preview = yield* cli.getMergeRequestPreview({
+        cwd: "/w",
+        host: "gitlab.com",
+        repository: "acme/web",
+        number: 7,
+      });
+      expect(preview).toMatchObject({
+        number: 7,
+        title: "Merge request 7",
+        url: "https://gitlab.com/acme/web/-/merge_requests/7",
+      });
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
     }),
   );
 

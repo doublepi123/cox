@@ -42,3 +42,11 @@ it.each([
   const selected = changeRequestsClosedBy(command);
   expect(selected === "any" ? selected : [...selected]).toEqual(numbers);
 });
+
+it.each([
+  "gitlab.com/acme/projects/core/repos/web",
+  "gitlab.acme.test/acme/projects/core/repos/web",
+  "code.acme.test/acme/projects/core/repos/web",
+])("keeps the GitLab repository %s below a project named projects", (key) => {
+  expect(sourceControlDefinitions.canonicalRepositoryKey(key)).toBe(key);
+});

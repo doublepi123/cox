@@ -1,8 +1,7 @@
 diff --git a/dist/components/CodeView.d.ts b/dist/components/CodeView.d.ts
-index 234ec4b..274ff5e 100644
 --- a/dist/components/CodeView.d.ts
 +++ b/dist/components/CodeView.d.ts
-@@ -158,6 +158,12 @@ interface CodeViewOptions<LAnnotation, Caret> extends CodeViewPassThroughOptions
+@@ -158,6 +158,12 @@
     * final pre-detach state.
     */
    onItemEditComplete?: CodeViewItemEditCompleteHandler<LAnnotation, Caret>;
@@ -15,25 +14,24 @@ index 234ec4b..274ff5e 100644
    /** Render a non-virtualized element at the very start of the scroll content,
     * before the first item. It is always rendered and scrolls with the content.
     * Return the same element across calls and mutate it in place to update;
-@@ -269,6 +275,13 @@ declare class CodeView<LAnnotation = undefined, Caret = undefined> {
-   getSelectedLines(): CodeViewLineSelection | null;
+@@ -270,6 +276,13 @@
    clearSelectedLines(options?: SelectionWriteOptions): void;
    getItem(itemId: string): CodeViewItem<LAnnotation> | undefined;
-+  /**
+   /**
 +   * Open the find panel, or refocus it when open. It searches every diff
 +   * item's lines (including folded files and virtualized rows), and is also
 +   * opened by the primary-modifier+F shortcut while focus is in the viewer.
 +   */
 +  openSearch(): void;
 +  closeSearch(): void;
-   /**
++  /**
     * Returns the editor while this item is being edited. Partial diffs get an
     * editor after their files load; scrolling away or collapsing keeps it.
+    */
 diff --git a/dist/components/CodeView.js b/dist/components/CodeView.js
-index ee5c91c..35fecc4 100644
 --- a/dist/components/CodeView.js
 +++ b/dist/components/CodeView.js
-@@ -18,6 +18,7 @@ import { resolvePreferredHighlighter } from "../utils/resolvePreferredHighlighte
+@@ -18,6 +18,7 @@
  import { roundToDevicePixel } from "../utils/roundToDevicePixel.js";
  import { VirtualizedFile } from "./VirtualizedFile.js";
  import { VirtualizedFileDiff } from "./VirtualizedFileDiff.js";
@@ -41,7 +39,7 @@ index ee5c91c..35fecc4 100644
  //#region src/components/CodeView.ts
  const CODE_VIEW_DIFF_OPTION_KEYS = [
  	"theme",
-@@ -116,6 +117,8 @@ function defineItemOption(target, key, get) {
+@@ -116,6 +117,8 @@
  }
  const DEFAULT_SCROLL_INTERACTION_RESTORE_DELAY_MS = 120;
  const SUB_PIXEL_TOLERANCE = 1;
@@ -50,7 +48,7 @@ index ee5c91c..35fecc4 100644
  const SCROLLING_CODE_OVERFLOW_FIX_VARIABLE = "--diffs-overflow-override";
  function createScrollRebaseConfig(containerHeight, triggerTop, targetTop) {
  	return {
-@@ -213,6 +216,8 @@ var CodeView = class CodeView {
+@@ -213,6 +216,8 @@
  	isReadySubscription;
  	pendingHighlighterTheme;
  	isComponentManaged;
@@ -59,7 +57,7 @@ index ee5c91c..35fecc4 100644
  	slotSnapshotStale = false;
  	constructor(options = { theme: DEFAULT_THEMES }, workerManager, isComponentManaged = false) {
  		this.options = options;
-@@ -395,6 +400,7 @@ var CodeView = class CodeView {
+@@ -395,6 +400,7 @@
  		this.root.addEventListener("touchstart", this.clearPendingScroll, { passive: true });
  		this.root.addEventListener("pointerdown", this.clearPendingScroll, { passive: true });
  		this.root.addEventListener("keydown", this.clearPendingScroll, { passive: true });
@@ -67,7 +65,7 @@ index ee5c91c..35fecc4 100644
  		this.resizeObserver.observe(this.root);
  		this.render(true);
  		window.__INSTANCE = this;
-@@ -467,6 +473,7 @@ var CodeView = class CodeView {
+@@ -467,6 +473,7 @@
  		this.heightDirty = true;
  		this.resetRenderState();
  		if (!this.isComponentManaged) this.flushSlotCoordinator();
@@ -75,7 +73,7 @@ index ee5c91c..35fecc4 100644
  		if (failed) throw failure;
  	}
  	cleanUp() {
-@@ -488,6 +495,8 @@ var CodeView = class CodeView {
+@@ -488,6 +495,8 @@
  		this.root?.removeEventListener("touchstart", this.clearPendingScroll);
  		this.root?.removeEventListener("pointerdown", this.clearPendingScroll);
  		this.root?.removeEventListener("keydown", this.clearPendingScroll);
@@ -84,7 +82,7 @@ index ee5c91c..35fecc4 100644
  		this.root?.style.removeProperty("overflow-anchor");
  		this.container?.remove();
  		this.stickyOffset.remove();
-@@ -629,6 +638,142 @@ var CodeView = class CodeView {
+@@ -629,7 +638,143 @@
  	getItem(itemId) {
  		return this.idToItem.get(itemId)?.item;
  	}
@@ -113,7 +111,7 @@ index ee5c91c..35fecc4 100644
 +		}
 +		return 0;
 +	}
-+	/**
+ 	/**
 +	* Bring a match on screen. A folded file is unfolded by the host through
 +	* `onRevealSearchMatch` (folding is host state); the reveal resumes once the
 +	* item arrives unfolded. Collapsed context around the line is expanded here.
@@ -224,10 +222,11 @@ index ee5c91c..35fecc4 100644
 +		}
 +		return mounted;
 +	}
- 	/**
++	/**
  	* Returns the editor while this item is being edited. Partial diffs get an
  	* editor after their files load; scrolling away or collapsing keeps it.
-@@ -648,6 +793,7 @@ var CodeView = class CodeView {
+ 	*/
+@@ -648,6 +793,7 @@
  		this.render();
  		this.syncItemEditors();
  		this.syncSelection();
@@ -235,7 +234,7 @@ index ee5c91c..35fecc4 100644
  		return true;
  	}
  	updateItemId(oldId, newId) {
-@@ -681,6 +827,7 @@ var CodeView = class CodeView {
+@@ -681,6 +827,7 @@
  		this.renamePendingScrollTarget(oldId, newId);
  		this.renamePendingLayoutAnchor(oldId, newId);
  		this.render();
@@ -243,7 +242,7 @@ index ee5c91c..35fecc4 100644
  		return true;
  	}
  	addItem(input) {
-@@ -690,6 +837,7 @@ var CodeView = class CodeView {
+@@ -690,6 +837,7 @@
  		this.appendItemsInternal(inputs);
  		this.syncItemEditors();
  		this.syncSelection();
@@ -251,7 +250,7 @@ index ee5c91c..35fecc4 100644
  	}
  	removeItem(itemId) {
  		const item = this.idToItem.get(itemId);
-@@ -712,6 +860,7 @@ var CodeView = class CodeView {
+@@ -712,6 +860,7 @@
  			for (const removedItem of removedItemsById?.values() ?? []) removedItem.instance.cleanUp();
  		}
  		this.syncSelection();
@@ -259,7 +258,7 @@ index ee5c91c..35fecc4 100644
  	}
  	/**
  	* Append new records to the viewer while preserving existing layout state.
-@@ -1334,6 +1483,10 @@ var CodeView = class CodeView {
+@@ -1334,6 +1483,10 @@
  		item.item = nextItem;
  		item.version = nextItem.version;
  		item.renderedOptionsRevision = -1;
@@ -270,7 +269,7 @@ index ee5c91c..35fecc4 100644
  		return true;
  	}
  	getMaxScrollTopForHeight(scrollHeight) {
-@@ -1714,6 +1867,10 @@ var CodeView = class CodeView {
+@@ -1714,6 +1867,10 @@
  		this.updateStickyPositioning();
  		this.validateStickyContainerHeight();
  		this.fixContainerFocus();
@@ -281,7 +280,7 @@ index ee5c91c..35fecc4 100644
  		if (fitPerfectly || this.scrollAnimation != null) this.render();
  	};
  	flushManagers(updatedItems) {
-@@ -1808,7 +1965,8 @@ var CodeView = class CodeView {
+@@ -1808,7 +1965,8 @@
  		this.notifyScroll();
  		this.render();
  	};
@@ -291,7 +290,7 @@ index ee5c91c..35fecc4 100644
  		this.pendingScrollTarget = void 0;
  		this.pendingLayoutAnchor = void 0;
  		this.scrollAnimation = void 0;
-@@ -2071,7 +2229,12 @@ var CodeView = class CodeView {
+@@ -2071,7 +2229,12 @@
  			const item = this.items[index];
  			if (item == null) throw new Error("CodeView.recomputeLayout: invalid item index");
  			item.top = runningTop;
@@ -305,7 +304,7 @@ index ee5c91c..35fecc4 100644
  			else item.height = item.instance.updateCodeViewLayout(item.item.file, runningTop, reset, item.item.annotations ?? []);
  			runningTop += item.height;
  			if (index < this.items.length - 1) runningTop += layout.gap;
-@@ -2091,6 +2254,27 @@ var CodeView = class CodeView {
+@@ -2091,6 +2254,27 @@
  		return this.getLayout().gap + this.itemMetricsCache.diffHeaderHeight;
  	}
  };
@@ -335,7 +334,6 @@ index ee5c91c..35fecc4 100644
  	if (item.type === "diff") return item.instance.updateCodeViewLayout(item.item.fileDiff, item.top, void 0, item.item.annotations ?? []);
 diff --git a/dist/components/CodeViewSearch.js b/dist/components/CodeViewSearch.js
 new file mode 100644
-index 0000000..533dcdb
 --- /dev/null
 +++ b/dist/components/CodeViewSearch.js
 @@ -0,0 +1,388 @@
@@ -728,7 +726,6 @@ index 0000000..533dcdb
 +
 +//# sourceMappingURL=CodeViewSearch.js.map
 diff --git a/dist/components/FileDiff.js b/dist/components/FileDiff.js
-index 12f4f89..e33a5ed 100644
 --- a/dist/components/FileDiff.js
 +++ b/dist/components/FileDiff.js
 @@ -1,6 +1,7 @@
@@ -740,7 +737,7 @@ index 12f4f89..e33a5ed 100644
  import { getHighlighterIfLoaded, getSharedHighlighter } from "../highlighter/shared_highlighter.js";
  import { dequeueRender, queueRender } from "../managers/UniversalRenderingManager.js";
  import { areThemesEqual } from "../utils/areThemesEqual.js";
-@@ -724,7 +725,7 @@ var FileDiff = class {
+@@ -724,7 +725,7 @@
  		if (expandUnchanged) this.loadFilesIfNecessary();
  		this.hunksRenderer.setOptions(this.getHunksRendererOptions(this.options));
  		this.syncInteractionOptions();
@@ -749,7 +746,7 @@ index 12f4f89..e33a5ed 100644
  		const { disableErrorHandling = false, disableFileHeader = false } = this.options;
  		if (disableFileHeader) {
  			if (this.headerElement != null) {
-@@ -740,11 +741,22 @@ var FileDiff = class {
+@@ -740,11 +741,22 @@
  			this.removeRenderedCode();
  			this.clearAuxiliaryNodes();
  			try {
@@ -777,10 +774,9 @@ index 12f4f89..e33a5ed 100644
  			} catch (error) {
  				if (disableErrorHandling) throw error;
 diff --git a/dist/components/VirtualizedFile.d.ts b/dist/components/VirtualizedFile.d.ts
-index 90ef575..6caa231 100644
 --- a/dist/components/VirtualizedFile.d.ts
 +++ b/dist/components/VirtualizedFile.d.ts
-@@ -3,7 +3,7 @@ import { TextDocument } from "../editor/textDocument.js";
+@@ -3,7 +3,7 @@
  import { WorkerPoolManager } from "../worker/WorkerPoolManager.js";
  import "../worker/index.js";
  import { File, FileOptions, FileRenderProps } from "./File.js";
@@ -789,7 +785,7 @@ index 90ef575..6caa231 100644
  import { CodeView } from "./CodeView.js";
  //#region src/components/VirtualizedFile.d.ts
  declare class VirtualizedFile<LAnnotation = undefined, Caret = undefined> extends File<LAnnotation, Caret> {
-@@ -41,6 +41,8 @@ declare class VirtualizedFile<LAnnotation = undefined, Caret = undefined> extend
+@@ -41,6 +41,8 @@
      height: number;
    } | undefined;
    getEditorViewport(): HTMLElement | Document | undefined;
@@ -798,7 +794,7 @@ index 90ef575..6caa231 100644
    getNumericScrollAnchor(localViewportTop: number): NumericScrollLineAnchor | undefined;
    getVirtualizedHeight(): number;
    getAdvancedStickySpecs(windowSpecs?: RenderWindow): StickySpecs | undefined;
-@@ -50,7 +52,7 @@ declare class VirtualizedFile<LAnnotation = undefined, Caret = undefined> extend
+@@ -50,7 +52,7 @@
    rerender(): void;
    protected get isComponentManaged(): boolean;
    syncGhostTextRows(): void;
@@ -808,10 +804,9 @@ index 90ef575..6caa231 100644
    protected finalizeRender(): void;
    private updatePendingRender;
 diff --git a/dist/components/VirtualizedFile.js b/dist/components/VirtualizedFile.js
-index 95d4ca8..c4f05c5 100644
 --- a/dist/components/VirtualizedFile.js
 +++ b/dist/components/VirtualizedFile.js
-@@ -23,6 +23,7 @@ var VirtualizedFile = class extends File {
+@@ -23,6 +23,7 @@
  		heights: /* @__PURE__ */ new Map(),
  		checkpoints: [],
  		fileAnnotationHeight: 0,
@@ -819,7 +814,7 @@ index 95d4ca8..c4f05c5 100644
  		ghostTextRows: NO_GHOST_TEXT_ROWS
  	};
  	pendingRender;
-@@ -34,6 +35,8 @@ var VirtualizedFile = class extends File {
+@@ -34,6 +35,8 @@
  		super(options, workerManager, requestOwnerRender);
  		this.virtualizer = virtualizer;
  		this.metrics = metrics;
@@ -828,7 +823,7 @@ index 95d4ca8..c4f05c5 100644
  	}
  	setMetrics(metrics, force = false) {
  		const nextMetrics = computeVirtualFileMetrics(metrics);
-@@ -85,10 +88,12 @@ var VirtualizedFile = class extends File {
+@@ -85,10 +88,12 @@
  		if (this.isAdvancedMode()) throw new Error("VirtualizedFile.setThemeType cannot be used inside CodeView. Update CodeView options instead.");
  		super.setThemeType(themeType);
  	}
@@ -844,7 +839,7 @@ index 95d4ca8..c4f05c5 100644
  		if (this.cache.checkpoints.length > 0) this.cache.checkpoints.length = 0;
  		this.cache.ghostTextRows = NO_GHOST_TEXT_ROWS;
  		if (this.renderRange != null && resetRenderRange) this.renderRange = void 0;
-@@ -134,6 +139,13 @@ var VirtualizedFile = class extends File {
+@@ -134,6 +139,13 @@
  		if (this.code == null) return hasHeightChange;
  		const content = this.code.children[1];
  		if (!(content instanceof HTMLElement)) return hasHeightChange;
@@ -858,7 +853,7 @@ index 95d4ca8..c4f05c5 100644
  		if (this.renderRange != null && shouldRenderFileAnnotations(this.renderRange)) {
  			const nextFileAnnotationHeight = measureFileAnnotationHeight(content) ?? 0;
  			if (nextFileAnnotationHeight !== this.cache.fileAnnotationHeight) {
-@@ -230,6 +242,25 @@ var VirtualizedFile = class extends File {
+@@ -230,6 +242,25 @@
  	getEditorViewport() {
  		return this.virtualizer.type === "simple" ? this.virtualizer.getRoot() : this.virtualizer.getContainerElement();
  	}
@@ -884,7 +879,7 @@ index 95d4ca8..c4f05c5 100644
  	getNumericScrollAnchor(localViewportTop) {
  		const file = this.getLayoutFile();
  		if (file == null || this.renderRange == null) return;
-@@ -366,12 +397,12 @@ var VirtualizedFile = class extends File {
+@@ -366,12 +397,12 @@
  			codeView.instanceChanged(this, true);
  		} else this.getSimpleVirtualizer()?.requestHeightReconcile(this);
  	}
@@ -899,11 +894,33 @@ index 95d4ca8..c4f05c5 100644
  		const file = this.getRenderedFile();
  		if (!this.isSimpleMode()) this.computeApproximateSize(true);
  		else if (shouldUpdateBuffer && previousRenderRange != null && file != null) {
+@@ -562,16 +593,15 @@
+ 				bufferBefore: 0,
+ 				bufferAfter: fileHeight - headerRegion - paddingBottom
+ 			};
+-			const centerLine = Math.floor(measuredFileAnnotationVisible && viewportCenter < fileTop + codeRegionTop ? 0 : (viewportCenter - (fileTop + codeRegionTop)) / lineHeight);
+-			const idealStartHunk = Math.floor(centerLine / hunkLineCount) - Math.floor(totalHunks / 2);
+-			const totalHunksInFile = Math.ceil(lineCount / hunkLineCount);
+-			const startingLine = Math.max(0, Math.min(idealStartHunk, totalHunksInFile)) * hunkLineCount;
+-			const clampedTotalLines = idealStartHunk < 0 ? totalLines + idealStartHunk * hunkLineCount : totalLines;
++			// Start at the window's first hunk. Centering the hunks could end them above the window's last row.
++			const firstVisibleHunk = Math.floor(Math.max(0, top - sourceRowsTop) / (hunkLineCount * lineHeight));
++			const maxStartHunk = Math.max(0, Math.ceil(lineCount / hunkLineCount) - totalHunks);
++			const startingLine = Math.min(firstVisibleHunk, maxStartHunk) * hunkLineCount;
+ 			const bufferBefore = startingLine === 0 ? 0 : fileAnnotationHeight + startingLine * lineHeight;
+-			const renderedLines = Math.min(clampedTotalLines, lineCount - startingLine);
++			const renderedLines = Math.min(totalLines, lineCount - startingLine);
+ 			return {
+ 				startingLine,
+-				totalLines: clampedTotalLines,
++				totalLines,
+ 				bufferBefore,
+ 				bufferAfter: Math.max(0, (lineCount - startingLine - renderedLines) * lineHeight)
+ 			};
 diff --git a/dist/components/VirtualizedFileDiff.js b/dist/components/VirtualizedFileDiff.js
-index eb34dd4..821bb0a 100644
 --- a/dist/components/VirtualizedFileDiff.js
 +++ b/dist/components/VirtualizedFileDiff.js
-@@ -551,7 +551,7 @@ var VirtualizedFileDiff = class extends FileDiff {
+@@ -551,7 +551,7 @@
  	rerender() {
  		if (!this.enabled || this.getInputDiff() == null && this.additionFile == null && this.deletionFile == null) return;
  		const workingDiff = this.getWorkingDiff();
@@ -912,7 +929,7 @@ index eb34dd4..821bb0a 100644
  		if (this.isSimpleMode()) this.pendingRender = void 0;
  		this.forceRenderOverride = true;
  		if (this.isSimpleMode() && this.requestRender()) return;
-@@ -731,7 +731,7 @@ var VirtualizedFileDiff = class extends FileDiff {
+@@ -731,7 +731,7 @@
  		const previousRenderedDiff = this.getRenderedDiff();
  		const { pendingRender } = this;
  		const previousLayoutDiff = pendingRender?.diff ?? previousRenderedDiff;
@@ -922,10 +939,9 @@ index eb34dd4..821bb0a 100644
  			workingDiff,
  			diff: pendingRenderDiff
 diff --git a/dist/components/Virtualizer.d.ts b/dist/components/Virtualizer.d.ts
-index 815eb91..35c2470 100644
 --- a/dist/components/Virtualizer.d.ts
 +++ b/dist/components/Virtualizer.d.ts
-@@ -17,6 +17,16 @@ interface VirtualizerScrollOptions {
+@@ -17,6 +17,16 @@
    top: number;
    behavior?: ScrollBehavior;
  }
@@ -942,7 +958,7 @@ index 815eb91..35c2470 100644
  declare class Virtualizer {
    static __STOP: boolean;
    static __lastScrollPosition: number;
-@@ -41,6 +51,7 @@ declare class Virtualizer {
+@@ -41,6 +51,7 @@
    private scrollHeightDirty;
    private renderedObservers;
    private connectQueue;
@@ -950,7 +966,7 @@ index 815eb91..35c2470 100644
    constructor(config?: Partial<VirtualizerConfig>);
    setup(root: HTMLElement | Document, contentContainer?: Element): void;
    instanceChanged(instance: SubscribedInstance, domDirty: boolean): void;
-@@ -66,7 +77,14 @@ declare class Virtualizer {
+@@ -66,7 +77,14 @@
    /** Return the logical vertical position for the scroll container */
    getScrollTop(): number;
    /** Scroll to a logical vertical position and queue the normal render pass. */
@@ -966,7 +982,7 @@ index 815eb91..35c2470 100644
    private clampScrollTop;
    private getScrollHeight;
    private getHeight;
-@@ -74,5 +92,5 @@ declare class Virtualizer {
+@@ -74,5 +92,5 @@
    private getScrollContainerElement;
  }
  //#endregion
@@ -975,10 +991,9 @@ index 815eb91..35c2470 100644
  //# sourceMappingURL=Virtualizer.d.ts.map
 \ No newline at end of file
 diff --git a/dist/components/Virtualizer.js b/dist/components/Virtualizer.js
-index 4063b99..29ed301 100644
 --- a/dist/components/Virtualizer.js
 +++ b/dist/components/Virtualizer.js
-@@ -2,6 +2,28 @@ import { dequeueRender, queueRender } from "../managers/UniversalRenderingManage
+@@ -2,6 +2,28 @@
  import { createWindowFromScrollPosition } from "../utils/createWindowFromScrollPosition.js";
  import { areVirtualWindowSpecsEqual } from "../utils/areVirtualWindowSpecsEqual.js";
  //#region src/components/Virtualizer.ts
@@ -1007,7 +1022,7 @@ index 4063b99..29ed301 100644
  const DEFAULT_OVERSCROLL_SIZE = 1e3;
  const INTERSECTION_OBSERVER_MARGIN = DEFAULT_OVERSCROLL_SIZE * 4;
  const INTERSECTION_OBSERVER_THRESHOLD = [
-@@ -44,6 +66,7 @@ var Virtualizer = class Virtualizer {
+@@ -44,6 +66,7 @@
  	scrollHeightDirty = true;
  	renderedObservers = 0;
  	connectQueue = /* @__PURE__ */ new Map();
@@ -1015,7 +1030,7 @@ index 4063b99..29ed301 100644
  	constructor(config) {
  		this.config = {
  			...DEFAULT_VIRTUALIZER_CONFIG,
-@@ -61,6 +84,8 @@ var Virtualizer = class Virtualizer {
+@@ -61,6 +84,8 @@
  		});
  		if (root instanceof Document) this.setupWindow();
  		else this.setupElement(contentContainer);
@@ -1024,7 +1039,7 @@ index 4063b99..29ed301 100644
  		window.__INSTANCE = this;
  		window.__TOGGLE = () => {
  			if (Virtualizer.__STOP) {
-@@ -160,6 +185,9 @@ var Virtualizer = class Virtualizer {
+@@ -160,6 +185,9 @@
  	}
  	cleanUp() {
  		dequeueRender(this.computeRenderRangeAndEmit);
@@ -1034,7 +1049,7 @@ index 4063b99..29ed301 100644
  		this.resizeObserver?.disconnect();
  		this.resizeObserver = void 0;
  		this.intersectionObserver?.disconnect();
-@@ -239,12 +267,15 @@ var Virtualizer = class Virtualizer {
+@@ -239,12 +267,15 @@
  				scrollHeight: this.getScrollHeight(),
  				overscrollSize: this.config.overscrollSize
  			});
@@ -1052,7 +1067,7 @@ index 4063b99..29ed301 100644
  		const updatedInstances = /* @__PURE__ */ new Set();
  		for (const instance of wrapperDirty ? this.observers.values() : this.visibleInstances.values()) if (instance.onRender(wrapperDirty)) updatedInstances.add(instance);
  		for (const instance of this.instancesChanged) {
-@@ -259,6 +290,7 @@ var Virtualizer = class Virtualizer {
+@@ -259,6 +290,7 @@
  		for (const instance of this.reconcileQueue) if (instance.reconcileHeights()) instancesHaveChanged = true;
  		this.reconcileQueue.clear();
  		instancesHaveChanged ||= this.instancesChanged.size > 0;
@@ -1060,7 +1075,7 @@ index 4063b99..29ed301 100644
  		if (instancesHaveChanged) this.markDOMDirty();
  		if (instancesHaveChanged || wrapperDirty) queueRender(this.computeRenderRangeAndEmit);
  		updatedInstances.clear();
-@@ -375,7 +407,13 @@ var Virtualizer = class Virtualizer {
+@@ -375,7 +407,13 @@
  		return scrollTop;
  	}
  	/** Scroll to a logical vertical position and queue the normal render pass. */
@@ -1075,7 +1090,7 @@ index 4063b99..29ed301 100644
  		const { root } = this;
  		if (root == null) return;
  		const scrollTop = this.clampScrollTop(top);
-@@ -390,6 +428,52 @@ var Virtualizer = class Virtualizer {
+@@ -390,6 +428,52 @@
  		this.scrollDirty = true;
  		queueRender(this.computeRenderRangeAndEmit);
  	}
@@ -1129,10 +1144,9 @@ index 4063b99..29ed301 100644
  		return Math.max(0, Math.min(scrollTop, this.getScrollHeight() - this.getHeight()));
  	}
 diff --git a/dist/components/web-components.js b/dist/components/web-components.js
-index 6e7b486..5b7290f 100644
 --- a/dist/components/web-components.js
 +++ b/dist/components/web-components.js
-@@ -2,8 +2,17 @@ import { DIFFS_TAG_NAME } from "../constants.js";
+@@ -2,8 +2,17 @@
  import style_default from "../style.js";
  import { getMeasuredScrollbarGutter } from "../utils/scrollbarGutter.js";
  //#region src/components/web-components.ts
@@ -1150,7 +1164,7 @@ index 6e7b486..5b7290f 100644
  	class FileDiffContainer extends HTMLElement {
  		constructor() {
  			super();
-@@ -12,8 +21,10 @@ if (typeof HTMLElement !== "undefined" && customElements.get("diffs-container")
+@@ -12,8 +21,10 @@
  			if (sheet == null) {
  				sheet = new CSSStyleSheet();
  				sheet.replaceSync(style_default);
@@ -1163,10 +1177,9 @@ index 6e7b486..5b7290f 100644
  		connectedCallback() {
  			const shadowRoot = this.shadowRoot ?? this.attachShadow({ mode: "open" });
 diff --git a/dist/editor/editor.js b/dist/editor/editor.js
-index bf17cea..57b4dac 100644
 --- a/dist/editor/editor.js
 +++ b/dist/editor/editor.js
-@@ -79,6 +79,7 @@ var Editor = class {
+@@ -79,6 +79,7 @@
  	#popoverManager;
  	#editorEventDisposes;
  	#globalEventDisposes;
@@ -1174,7 +1187,7 @@ index bf17cea..57b4dac 100644
  	#selectEventDisposes;
  	#detach;
  	#attachState = {
-@@ -133,6 +134,7 @@ var Editor = class {
+@@ -133,6 +134,7 @@
  	#altColumnDrag;
  	#shiftKeyPressed = false;
  	#selectionStart;
@@ -1182,7 +1195,7 @@ index bf17cea..57b4dac 100644
  	#deletedSelectionText = "";
  	#reservedSelections;
  	#initSelections;
-@@ -142,6 +144,7 @@ var Editor = class {
+@@ -142,6 +144,7 @@
  	#scrollingToLineChar;
  	#scrollingToLineFixed = false;
  	#scrollingToLineNoFocus = false;
@@ -1190,7 +1203,7 @@ index bf17cea..57b4dac 100644
  	#retainSearchPanelFocus = false;
  	#fontRemeasureScheduled = false;
  	#themeSelectionRefreshFrame;
-@@ -507,6 +510,7 @@ var Editor = class {
+@@ -507,6 +510,7 @@
  		this.#tokenizer = void 0;
  		this.#globalEventDisposes?.forEach((dispose) => dispose());
  		this.#globalEventDisposes = void 0;
@@ -1198,7 +1211,7 @@ index bf17cea..57b4dac 100644
  		this.#editorEventDisposes?.forEach((dispose) => dispose());
  		this.#editorEventDisposes = void 0;
  		if (!recycle) {
-@@ -600,6 +604,7 @@ var Editor = class {
+@@ -600,6 +604,7 @@
  	}
  	/** @internal */
  	__captureFocusForDOMReplacement() {
@@ -1206,7 +1219,7 @@ index bf17cea..57b4dac 100644
  		const contentElement = this.#contentElement;
  		const shadowActiveElement = this.#fileContainer?.shadowRoot?.activeElement;
  		if (contentElement != null && (this.#contentHasFocus || shadowActiveElement === contentElement || shadowActiveElement != null && contentElement.contains(shadowActiveElement))) this.#replacementFocusRequest = {};
-@@ -681,6 +686,7 @@ var Editor = class {
+@@ -681,6 +686,7 @@
  			if (this.#themeStyleElement !== void 0) shadowRoot.appendChild(this.#themeStyleElement);
  			if (this.#spriteElement !== void 0) shadowRoot.prepend(this.#spriteElement);
  		}
@@ -1214,7 +1227,7 @@ index bf17cea..57b4dac 100644
  		const languageId = fileOrDiff.lang ?? getFiletypeFromFileName(fileOrDiff.name);
  		const contents = "contents" in fileOrDiff ? fileOrDiff.contents : fileOrDiff.additionLines.join("");
  		const previousTextDocument = editSession.document;
-@@ -778,6 +784,7 @@ var Editor = class {
+@@ -778,6 +784,7 @@
  				this.#initSelections = void 0;
  				this.#scrollToPrimaryCaret(false, "center");
  			} else if (this.#scrollingToLine !== void 0) this.#scrollToLine(this.#scrollingToLine, this.#scrollingToLineChar, this.#scrollingToLineNoFocus);
@@ -1222,7 +1235,7 @@ index bf17cea..57b4dac 100644
  			else if (this.#replacementFocusRequest !== void 0) this.#restoreReplacementFocus();
  			else if (this.#selections !== void 0 && this.#selections.length > 0 && this.#contentHasFocus && !this.#retainSearchPanelFocus) this.focus({ preventScroll: true });
  			if (this.#retainSearchPanelFocus) this.#searchPanel?.focus();
-@@ -881,6 +888,7 @@ var Editor = class {
+@@ -881,6 +888,7 @@
  		if (!preserveCarets) this.#carets = void 0;
  		this.#selections = void 0;
  		this.#scrollingToLine = void 0;
@@ -1230,7 +1243,7 @@ index bf17cea..57b4dac 100644
  		this.#markerRenderer?.cleanup();
  		this.#markerRenderer = void 0;
  		this.#searchPanel?.cleanup();
-@@ -944,9 +952,16 @@ var Editor = class {
+@@ -944,9 +952,16 @@
  		this.#themeStyleElement = h("style", { dataset: "editorThemeCss" });
  		this.#spriteElement = createSpriteElement();
  		this.#overlayElement = h("div", { dataset: "editorOverlay" });
@@ -1248,7 +1261,7 @@ index bf17cea..57b4dac 100644
  		};
  		const cancelReplacementFocus = () => {
  			if (this.#replacementFocusRequest == null) return;
-@@ -957,39 +972,45 @@ var Editor = class {
+@@ -957,39 +972,45 @@
  		const finishMouseSelection = (event) => {
  			if (event.pointerType !== "mouse") return;
  			const refocusEditor = this.#isGutterMouseDown;
@@ -1301,7 +1314,7 @@ index bf17cea..57b4dac 100644
  				else if (this.#selections !== void 0 && this.#selections.length === 1) {
  					const previous = this.#selections[0];
  					if (comparePosition(previous.start, selection.start) === 0 && comparePosition(previous.end, selection.end) === 0) selection.direction = previous.direction;
-@@ -1001,20 +1022,23 @@ var Editor = class {
+@@ -1001,20 +1022,23 @@
  				if (this.#reservedSelections !== void 0) this.#updateSelections([...this.#reservedSelections.filter((reservedSelection) => !selectionIntersects(reservedSelection, selection)), selection]);
  				else this.#updateSelections([selection]);
  			}, { passive: true }),
@@ -1329,7 +1342,7 @@ index bf17cea..57b4dac 100644
  	#resetSelectionGesture() {
  		this.#selectEventDisposes?.forEach((dispose) => dispose());
  		this.#selectEventDisposes = void 0;
-@@ -1024,8 +1048,50 @@ var Editor = class {
+@@ -1024,8 +1048,50 @@
  		this.#altColumnDrag = void 0;
  		this.#shiftKeyPressed = false;
  		this.#selectionStart = void 0;
@@ -1380,7 +1393,7 @@ index bf17cea..57b4dac 100644
  	#replaceSelectEventListeners(disposes) {
  		this.#selectEventDisposes?.forEach((dispose) => dispose());
  		this.#selectEventDisposes = disposes;
-@@ -1081,6 +1147,7 @@ var Editor = class {
+@@ -1081,6 +1147,7 @@
  				this.#isContentMouseDown = true;
  				const isAltColumnDrag = e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
  				this.#selectionStart = void 0;
@@ -1388,7 +1401,7 @@ index bf17cea..57b4dac 100644
  				if (isAltColumnDrag) {
  					this.#altColumnDrag = {
  						pointerId: e.pointerId,
-@@ -1091,7 +1158,7 @@ var Editor = class {
+@@ -1091,7 +1158,7 @@
  					this.#reservedSelections = void 0;
  					this.#selections = void 0;
  					this.#updateSelections([]);
@@ -1397,7 +1410,7 @@ index bf17cea..57b4dac 100644
  						const drag = this.#altColumnDrag;
  						if (drag === void 0 || moveEvent.pointerType !== "mouse" || moveEvent.pointerId !== drag.pointerId) return;
  						drag.clientX = moveEvent.clientX;
-@@ -1296,7 +1363,7 @@ var Editor = class {
+@@ -1296,7 +1363,7 @@
  				this.#updateSelections([selection]);
  				this.#setWindowSelection(selection);
  				this.#focus();
@@ -1406,7 +1419,7 @@ index bf17cea..57b4dac 100644
  					if (!this.#isGutterMouseDown) return;
  					const textDocument = this.#editSession?.document;
  					const lineIndex = resolveEditableLine(resolveGutterTarget(e.composedPath()[0], true));
-@@ -1903,7 +1970,11 @@ var Editor = class {
+@@ -1903,7 +1970,11 @@
  			changedDocumentLines: this.#isDiff && !didLineCountChange ? getChangedDocumentLines(textDocument, change) : void 0,
  			documentLineCount: textDocument.lineCount
  		});
@@ -1419,7 +1432,7 @@ index bf17cea..57b4dac 100644
  		if (didLineCountChange || this.#isDiff && this.#diffSyle === "unified") this.#resetCache();
  		if (newLineAnnotations != null) {
  			this.#lineAnnotations = newLineAnnotations;
-@@ -2055,7 +2126,7 @@ var Editor = class {
+@@ -2055,7 +2126,7 @@
  		else this.#scrollToPrimaryCaret();
  	}
  	#setWindowSelection(selection) {
@@ -1428,7 +1441,7 @@ index bf17cea..57b4dac 100644
  		if (winSelection === null) return;
  		let { start, end, direction } = selection;
  		if (comparePosition(start, end) > 0) [start, end] = [end, start];
-@@ -2081,6 +2152,7 @@ var Editor = class {
+@@ -2081,6 +2152,7 @@
  		if (primarySelection === void 0) return;
  		const primaryCaretElement = this.#primaryCaretElement;
  		if (primaryCaretElement !== void 0) {
@@ -1436,7 +1449,7 @@ index bf17cea..57b4dac 100644
  			primaryCaretElement.scrollIntoView({
  				block: scrollPosition,
  				inline: "nearest"
-@@ -2100,6 +2172,17 @@ var Editor = class {
+@@ -2100,6 +2172,17 @@
  		const start = this.#getGutterWidth() + this.#metrics.ch;
  		return `${top}px ${this.#metrics.ch}px 0 ${start}px`;
  	}
@@ -1454,7 +1467,7 @@ index bf17cea..57b4dac 100644
  	#scrollToLine(line, char = 0, noFocus = false) {
  		this.__postponeBgTokenizeToNextFrame();
  		const virtualCaret = h("div", { style: {
-@@ -2110,6 +2193,7 @@ var Editor = class {
+@@ -2110,6 +2193,7 @@
  			scrollMargin: this.#getScrollMargin()
  		} });
  		if (this.#getLineElement(line) !== void 0) {
@@ -1462,7 +1475,7 @@ index bf17cea..57b4dac 100644
  			const [left, wrapLine] = this.#getCharX(line, char);
  			const lineY = this.#getLineY(line) + wrapLine * this.#metrics.lineHeight;
  			virtualCaret.style.top = lineY + "px";
-@@ -2132,6 +2216,19 @@ var Editor = class {
+@@ -2132,6 +2216,19 @@
  			this.#scrollingToLineFixed = false;
  			this.#scrollingToLineNoFocus = false;
  		} else {
@@ -1482,7 +1495,7 @@ index bf17cea..57b4dac 100644
  			const modelLinePosition = this.#virtualizedInstance?.getLinePosition?.(line + 1);
  			if (modelLinePosition !== void 0) {
  				virtualCaret.style.top = modelLinePosition.top + "px";
-@@ -2211,7 +2308,7 @@ var Editor = class {
+@@ -2211,7 +2308,7 @@
  		const anchorIndex = rows.indexOf(anchorContent);
  		const focusIndex = rows.indexOf(focusContent);
  		const [topContent, bottomContent] = focusIndex < anchorIndex ? [focusContent, anchorContent] : [anchorContent, focusContent];
@@ -1491,7 +1504,7 @@ index bf17cea..57b4dac 100644
  		if (winSelection !== null) {
  			const range = document.createRange();
  			range.setStart(topContent, 0);
-@@ -2238,7 +2335,7 @@ var Editor = class {
+@@ -2238,7 +2335,7 @@
  		const anchorContent = this.#contentRowForGutterRow(gutterRow, contentColumn);
  		if (anchorContent === void 0) return false;
  		this.#selectDeletedLines(anchorContent, anchorContent, code);
@@ -1500,7 +1513,7 @@ index bf17cea..57b4dac 100644
  			const moveTarget = moveEvent.composedPath()[0];
  			const moveGutter = moveTarget instanceof HTMLElement ? moveTarget.closest("[data-column-number]") : null;
  			if (moveGutter instanceof HTMLElement && code.contains(moveGutter)) {
-@@ -2252,7 +2349,7 @@ var Editor = class {
+@@ -2252,7 +2349,7 @@
  		return this.#fileContainer?.shadowRoot?.querySelector("pre")?.hasAttribute("data-deleted-text-selection") ?? false;
  	}
  	#deletedTextForClipboard() {
@@ -1510,10 +1523,9 @@ index bf17cea..57b4dac 100644
  	#setDeletedTextSelectionActive(active) {
  		const pre = this.#fileContainer?.shadowRoot?.querySelector("pre");
 diff --git a/dist/editor/searchPanel.d.ts b/dist/editor/searchPanel.d.ts
-index 9542849..1c1a51f 100644
 --- a/dist/editor/searchPanel.d.ts
 +++ b/dist/editor/searchPanel.d.ts
-@@ -15,6 +15,8 @@ interface SearchPanelOptions {
+@@ -15,6 +15,8 @@
    containerElement: HTMLElement;
    defaultQuery: string;
    mode?: SearchPanelMode;
@@ -1523,10 +1535,9 @@ index 9542849..1c1a51f 100644
    scrollToMatch: (nextMatch: MatchRange, retainFocus: boolean) => void;
    applyReplace: (edits: ResolvedTextEdit[]) => void;
 diff --git a/dist/editor/searchPanel.js b/dist/editor/searchPanel.js
-index df1ba63..676751b 100644
 --- a/dist/editor/searchPanel.js
 +++ b/dist/editor/searchPanel.js
-@@ -12,7 +12,7 @@ var SearchPanelWidget = class {
+@@ -12,7 +12,7 @@
  	#navigate;
  	#close;
  	constructor(options) {
@@ -1535,7 +1546,7 @@ index df1ba63..676751b 100644
  		const searchParams = {
  			text: defaultQuery,
  			replaceText: "",
-@@ -278,7 +278,7 @@ var SearchPanelWidget = class {
+@@ -278,7 +278,7 @@
  			]
  		});
  		const applyMode = (next) => {
@@ -1545,10 +1556,9 @@ index df1ba63..676751b 100644
  			this.#inputElement.select();
  		};
 diff --git a/dist/managers/InteractionManager.d.ts b/dist/managers/InteractionManager.d.ts
-index b832524..784c95a 100644
 --- a/dist/managers/InteractionManager.d.ts
 +++ b/dist/managers/InteractionManager.d.ts
-@@ -77,7 +77,7 @@ declare class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -77,7 +77,7 @@
    private interactiveLinesAttr;
    private interactiveLineNumbersAttr;
    private hasPointerListeners;
@@ -1558,10 +1568,9 @@ index b832524..784c95a 100644
    private selectedRangeHighlightSide;
    private selectedRangeLineNumberOnly;
 diff --git a/dist/managers/InteractionManager.js b/dist/managers/InteractionManager.js
-index fbfc10e..6ebef5d 100644
 --- a/dist/managers/InteractionManager.js
 +++ b/dist/managers/InteractionManager.js
-@@ -4,6 +4,7 @@ import { areSelectionPointsEqual } from "../utils/areSelectionPointsEqual.js";
+@@ -4,6 +4,7 @@
  import { createGutterUtilityElement } from "../utils/createGutterUtilityElement.js";
  import { hastToHtml } from "../utils/hastToHtml.js";
  import { isGutterUtilityPath } from "../utils/isGutterUtilityPath.js";
@@ -1569,7 +1578,7 @@ index fbfc10e..6ebef5d 100644
  //#region src/managers/InteractionManager.ts
  var InteractionManager = class {
  	mode;
-@@ -18,7 +19,7 @@ var InteractionManager = class {
+@@ -18,7 +19,7 @@
  	interactiveLinesAttr = false;
  	interactiveLineNumbersAttr = false;
  	hasPointerListeners = false;
@@ -1578,7 +1587,7 @@ index fbfc10e..6ebef5d 100644
  	selectedRange = null;
  	selectedRangeHighlightSide;
  	selectedRangeLineNumberOnly = false;
-@@ -610,7 +611,7 @@ var InteractionManager = class {
+@@ -610,7 +611,7 @@
  		const lineIndex = this.mode === "diff" ? `${indexes[0]},${indexes[1]}` : `${indexes[0]}`;
  		const candidates = this.pre.querySelectorAll(`[data-column-number="${point.lineNumber}"][data-line-index="${lineIndex}"]`);
  		for (const element of candidates) {
@@ -1587,7 +1596,7 @@ index fbfc10e..6ebef5d 100644
  			const target = this.resolvePointerTarget(getElementPath(element));
  			if (!isLinePointerTarget(target)) continue;
  			if (this.mode === "diff" && point.side != null && target.side !== point.side) continue;
-@@ -618,18 +619,21 @@ var InteractionManager = class {
+@@ -618,18 +619,21 @@
  		}
  	}
  	attachDocumentPointerListeners() {
@@ -1619,7 +1628,7 @@ index fbfc10e..6ebef5d 100644
  	}
  	clearPointerSession() {
  		this.pointerSession = { mode: "idle" };
-@@ -683,7 +687,7 @@ var InteractionManager = class {
+@@ -683,7 +687,7 @@
  	}
  	pathFromEventPath(path, excludeUtility) {
  		if (excludeUtility && isGutterUtilityPath(path)) return;
@@ -1628,7 +1637,7 @@ index fbfc10e..6ebef5d 100644
  	}
  	pathFromElement(element, excludeUtility) {
  		const path = getElementPath(element);
-@@ -694,7 +698,7 @@ var InteractionManager = class {
+@@ -694,7 +698,7 @@
  	}
  	pathFromAnnotationSlot(element) {
  		const annotatedLine = annotationRowFromSlot(element)?.previousElementSibling;
@@ -1637,7 +1646,7 @@ index fbfc10e..6ebef5d 100644
  		const point = selectionPointFromAnnotationSlotName(getAnnotationSlotName(element));
  		if (point == null) return;
  		const target = this.targetForSelectionPoint(point);
-@@ -790,7 +794,7 @@ var InteractionManager = class {
+@@ -790,7 +794,7 @@
  			const renderEditorActiveLine = editorActiveLine != null && editorRowRange != null && (editorActiveLine.highlightSide == null || side == null || editorActiveLine.highlightSide === side);
  			if (!renderSelectedLines && !renderEditorActiveLine) continue;
  			const [gutter, content] = code.children;
@@ -1646,7 +1655,7 @@ index fbfc10e..6ebef5d 100644
  			if (content.children.length !== gutter.children.length) throw new Error("InteractionManager.renderSelection: gutter and content children dont match, something is wrong");
  			columns.push({
  				content,
-@@ -830,7 +834,7 @@ var InteractionManager = class {
+@@ -830,7 +834,7 @@
  			for (let i = 0; i < len; i++) {
  				const contentElement = content.children[i];
  				const gutterElement = gutter.children[i];
@@ -1655,7 +1664,7 @@ index fbfc10e..6ebef5d 100644
  				const lineIndex = this.parseLineIndex(contentElement, split);
  				if ((lineIndex ?? 0) > finalLineIndex) break;
  				if (lineIndex == null) continue;
-@@ -839,7 +843,7 @@ var InteractionManager = class {
+@@ -839,7 +843,7 @@
  					gutterElement.setAttribute("data-selected-line", attributeValue);
  					if (!selectedLines.lineNumberOnly) {
  						contentElement.setAttribute("data-selected-line", attributeValue);
@@ -1664,7 +1673,7 @@ index fbfc10e..6ebef5d 100644
  							if (selectedIsSingle) {
  								attributeValue = "last";
  								contentElement.setAttribute("data-selected-line", "first");
-@@ -932,7 +936,7 @@ var InteractionManager = class {
+@@ -932,7 +936,7 @@
  		let lineNumber;
  		let mergeConflictActionTarget;
  		for (const element of path) {
@@ -1673,7 +1682,7 @@ index fbfc10e..6ebef5d 100644
  			if (mergeConflictActionTarget == null && element.hasAttribute("data-merge-conflict-action")) {
  				const resolutionValue = element.getAttribute("data-merge-conflict-action") ?? void 0;
  				const conflictIndexValue = element.getAttribute("data-merge-conflict-conflict-index") ?? void 0;
-@@ -1120,7 +1124,7 @@ function isMergeConflictResolution(value) {
+@@ -1120,7 +1124,7 @@
  }
  function queryHTMLElement(parent, query) {
  	const element = parent?.querySelector(query);
@@ -1682,7 +1691,7 @@ index fbfc10e..6ebef5d 100644
  }
  function getElementPath(element) {
  	const path = [];
-@@ -1133,21 +1137,21 @@ function getElementPath(element) {
+@@ -1133,21 +1137,21 @@
  }
  function closestSelectableRow(element) {
  	const row = element.closest("[data-line], [data-column-number]");
@@ -1712,10 +1721,9 @@ index fbfc10e..6ebef5d 100644
  		return slotName != null && slotName.startsWith("annotation-") ? slotName : void 0;
  	}
 diff --git a/dist/managers/ResizeManager.d.ts b/dist/managers/ResizeManager.d.ts
-index 3efafc4..9e5b751 100644
 --- a/dist/managers/ResizeManager.d.ts
 +++ b/dist/managers/ResizeManager.d.ts
-@@ -5,6 +5,8 @@ interface ResizeManagerSetupOptions {
+@@ -5,6 +5,8 @@
    columnVariables?: ResizeManagerColumnVariableMode;
  }
  declare class ResizeManager {
@@ -1725,10 +1733,9 @@ index 3efafc4..9e5b751 100644
    private static managersByElement;
    private static getResizeObserver;
 diff --git a/dist/managers/ResizeManager.js b/dist/managers/ResizeManager.js
-index 9724cb1..14145d8 100644
 --- a/dist/managers/ResizeManager.js
 +++ b/dist/managers/ResizeManager.js
-@@ -19,6 +19,7 @@ var ResizeManager = class ResizeManager {
+@@ -19,6 +19,7 @@
  		for (const [manager, managerEntries] of entriesByManager) manager.handleResizeEntries(managerEntries);
  	}
  	observedNodes = /* @__PURE__ */ new Map();
@@ -1736,7 +1743,7 @@ index 9724cb1..14145d8 100644
  	setup(pre, { disableAnnotations, columnVariables = "apply" }) {
  		const annotationUpdates = /* @__PURE__ */ new Set();
  		const applyColumnVariables = columnVariables === "apply";
-@@ -212,6 +213,7 @@ var ResizeManager = class ResizeManager {
+@@ -212,6 +213,7 @@
  		this.applyAnnotationUpdates(annotationUpdates);
  		annotationUpdates.clear();
  		this.applyColumnUpdates(codeUpdates);
@@ -1745,10 +1752,9 @@ index 9724cb1..14145d8 100644
  	}
  	applyAnnotationUpdates(annotationUpdates) {
 diff --git a/dist/react/CodeView.d.ts b/dist/react/CodeView.d.ts
-index 12e12c5..684c7a8 100644
 --- a/dist/react/CodeView.d.ts
 +++ b/dist/react/CodeView.d.ts
-@@ -57,6 +57,8 @@ interface CodeViewBaseProps<LAnnotation, Caret> {
+@@ -57,6 +57,8 @@
     * is frozen; re-key the accepted value in place before accepting.
     */
    onItemEditComplete?: CodeViewItemEditCompleteHandler<LAnnotation, Caret>;
@@ -1758,10 +1764,9 @@ index 12e12c5..684c7a8 100644
    renderHeaderPrefix?(item: CodeViewItem<LAnnotation>): ReactNode;
    renderHeaderFilenameSuffix?(item: CodeViewItem<LAnnotation>): ReactNode;
 diff --git a/dist/react/CodeView.js b/dist/react/CodeView.js
-index 4dfed6b..ac35a5a 100644
 --- a/dist/react/CodeView.js
 +++ b/dist/react/CodeView.js
-@@ -24,7 +24,7 @@ function createDefaultCache(controlled) {
+@@ -24,7 +24,7 @@
  	};
  }
  function CodeViewInner(props, ref) {
@@ -1770,7 +1775,7 @@ index 4dfed6b..ac35a5a 100644
  	const controlled = controlledItems !== void 0;
  	const contextCreateEditor = useCreateEditor();
  	const poolManager = useContext(WorkerPoolContext);
-@@ -52,6 +52,9 @@ function CodeViewInner(props, ref) {
+@@ -52,6 +52,9 @@
  		onItemEditChange?.(event, item);
  	});
  	const emitItemEditComplete = useStableCallback((event, item, nextItem) => onItemEditComplete?.(event, item, nextItem) ?? "reject");
@@ -1780,7 +1785,7 @@ index 4dfed6b..ac35a5a 100644
  	const managedOptions = useMemo(() => createManagedCodeViewOptions({
  		options,
  		hasCustomHeader,
-@@ -63,13 +66,15 @@ function CodeViewInner(props, ref) {
+@@ -63,13 +66,15 @@
  		getEditStateKey,
  		createEditor: contextCreateEditor != null ? createEditor : void 0,
  		onItemEditChange: onItemEditChange != null ? emitItemEditChange : void 0,
@@ -1797,7 +1802,7 @@ index 4dfed6b..ac35a5a 100644
  		emitSelectedLinesChange,
  		hasCodeViewFooter,
  		hasCodeViewHeader,
-@@ -78,6 +83,7 @@ function CodeViewInner(props, ref) {
+@@ -78,6 +83,7 @@
  		getEditStateKey,
  		onItemEditChange,
  		onItemEditComplete,
@@ -1805,7 +1810,7 @@ index 4dfed6b..ac35a5a 100644
  		onSelectedLinesChange,
  		options
  	]);
-@@ -302,7 +308,7 @@ function createSlotContentStore() {
+@@ -302,7 +308,7 @@
  		}
  	};
  }
@@ -1814,7 +1819,7 @@ index 4dfed6b..ac35a5a 100644
  	const managedOptions = {
  		...options,
  		controlledSelection,
-@@ -312,6 +318,7 @@ function createManagedCodeViewOptions({ options, hasCustomHeader, hasGutterRende
+@@ -312,6 +318,7 @@
  	if (getEditStateKey != null) managedOptions.getEditStateKey = getEditStateKey;
  	if (onItemEditChange != null) managedOptions.onItemEditChange = onItemEditChange;
  	if (onItemEditComplete != null) managedOptions.onItemEditComplete = onItemEditComplete;
@@ -1823,10 +1828,9 @@ index 4dfed6b..ac35a5a 100644
  	if (hasGutterRenderer) managedOptions.renderGutterUtility = noopRender;
  	if (hasCodeViewHeader) managedOptions.renderCodeViewHeader = noopRender;
 diff --git a/dist/utils/createFileHeaderElement.js b/dist/utils/createFileHeaderElement.js
-index 39fe30e..600442e 100644
 --- a/dist/utils/createFileHeaderElement.js
 +++ b/dist/utils/createFileHeaderElement.js
-@@ -73,12 +73,12 @@ function createMetadataElement(fileDiff) {
+@@ -73,12 +73,12 @@
  		}
  		if (deletions > 0 || additions === 0) children.push(createHastElement({
  			tagName: "span",
@@ -1843,7 +1847,6 @@ index 39fe30e..600442e 100644
  	}
 diff --git a/dist/utils/isHTMLElement.js b/dist/utils/isHTMLElement.js
 new file mode 100644
-index 0000000..ab6129b
 --- /dev/null
 +++ b/dist/utils/isHTMLElement.js
 @@ -0,0 +1,5 @@
@@ -1853,10 +1856,9 @@ index 0000000..ab6129b
 +}
 +export { isHTMLElement };
 diff --git a/dist/utils/parsePatchFiles.js b/dist/utils/parsePatchFiles.js
-index d6da79e..5f8d6d7 100644
 --- a/dist/utils/parsePatchFiles.js
 +++ b/dist/utils/parsePatchFiles.js
-@@ -91,7 +91,13 @@ function _processFile(fileDiffString, { cacheKey, isGitDiff = GIT_DIFF_FILE_BREA
+@@ -91,7 +91,13 @@
  			if (currentFile.deletionLines.length === 1 && oldFile?.contents === "") currentFile.deletionLines.length = 0;
  			for (const line of lines) {
  				if (line.startsWith("diff --git")) {
@@ -1872,7 +1874,6 @@ index d6da79e..5f8d6d7 100644
  						if (throwOnError) throw Error("parsePatchContent: invalid git diff header");
  						else console.error("parsePatchContent: invalid git diff header", line);
 diff --git a/package.json b/package.json
-index 0cc43c4..60b7d17 100644
 --- a/package.json
 +++ b/package.json
 @@ -60,6 +60,18 @@

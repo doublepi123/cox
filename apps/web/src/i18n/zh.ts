@@ -1106,6 +1106,8 @@ export const zh = {
   "Loading folder…": "正在加载文件夹…",
   "Retry loading folder": "重试加载文件夹",
   "This folder is no longer available.": "此文件夹已不可用。",
+  "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.":
+    "此文件夹的名称以空白结尾，项目路径无法保留。请重命名该文件夹后重新选择。",
   "No entries from this folder are available in the partial workspace index.":
     "部分工作区索引中没有此文件夹的条目。",
   "Refresh failed. Retry": "刷新失败。重试",
@@ -6301,6 +6303,8 @@ export const zh = {
   "Run interrupted": "任务已中断",
   "Stopped by user": "由用户停止",
   "Stopped by the provider": "由提供方停止",
+  "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be shown as a diff, and a rewind may not restore it. To save checkpoints again, add large build or cache folders to .gitignore.":
+    "已跳过检查点：某个项目文件夹中的新数据超过 256 MB。该文件夹在此轮次中的更改无法显示为 diff，回退时也可能无法恢复该文件夹。要重新保存检查点，请将较大的构建或缓存文件夹添加到 .gitignore。",
   "Created thread": "已创建对话",
   "Using ChatGPT plan": "正在使用 ChatGPT 订阅",
   "Notice details": "提示详情",
@@ -7357,6 +7361,10 @@ export const zh = {
   "Ran command": "已执行命令",
   "Ran 1 command": "已执行 1 条命令",
   "Ran {count} commands": "已执行 {count} 条命令",
+  "Tried to change 1 file": "尝试更改 1 个文件",
+  "Tried to change {count} files": "尝试更改 {count} 个文件",
+  "Tried to run 1 command": "尝试运行 1 条命令",
+  "Tried to run {count} commands": "尝试运行 {count} 条命令",
   "Running {program}": "正在运行 {program}",
   "Failed {program}": "运行失败 · {program}",
   "Declined {program}": "已拒绝 · {program}",
@@ -7640,6 +7648,9 @@ export const zh = {
   "Worktree location": "工作树位置",
   "Project defaults and overrides": "项目默认值与覆盖设置",
   "Project overview": "项目概览",
+  Browsing: "浏览",
+  "Agent access": "Agent 访问",
+  Recordings: "录制",
   "Default model": "默认模型",
   "No settings found": "未找到设置",
   "No matching settings.": "没有匹配的设置。",
@@ -10267,4 +10278,49 @@ export const zh = {
     "显示聚合中心所汇集的每个 Codex、Claude 和 Grok 账户的额度。{environmentLabel} 会读取它并存储密钥。",
   "The switch applies to this project. Everything below applies to the whole environment.":
     "开关仅作用于这个项目。以下所有设置作用于整个环境。",
+  "Another Git operation or a stale lock is blocking the pull. Wait for Git to finish, or check the repository on the server, then pull again.":
+    "另一个 Git 操作或过期的锁正在阻止拉取。请等待 Git 完成，或在服务器上检查仓库后再拉取。",
+  "Another Git operation or a stale lock is blocking the switch. Wait for Git to finish, or check the repository on the server, then switch again.":
+    "另一个 Git 操作或过期的锁正在阻止切换。请等待 Git 完成，或在服务器上检查仓库后再切换。",
+  "Another Git process kept the repository's config locked. Wait for it to finish, then retry.":
+    "另一个 Git 进程锁住了仓库的配置。请等待其完成，然后重试。",
+  "Both this branch and its upstream have new commits. Merge or rebase the upstream branch, then pull again.":
+    "此分支和其上游都有新提交。请合并或变基上游分支后再拉取。",
+  "The upstream branch was not fetched from the remote. It may have been deleted or renamed. Switch branches, or fix the upstream or fetch settings from a terminal, then pull again.":
+    "远程没有获取到上游分支，它可能已被删除或重命名。请切换分支，或在终端中修正上游或获取设置后再拉取。",
+  "Git command exited with a non-zero status.": "Git 命令以非零状态退出。",
+  "Git could not access the remote repository. Check the remote URL and repository permissions on the server.":
+    "Git 无法访问远程仓库。请在服务器上检查远程 URL 和仓库权限。",
+  "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.":
+    "Git 无法通过远程进行身份验证。请在服务器上检查 Git 凭据或 SSH 访问，然后重试。",
+  "Git could not reach the remote. Check the server's network connection and remote host, then retry.":
+    "Git 无法连接到远程。请在服务器上检查网络连接和远程主机，然后重试。",
+  "Git could not update a local reference. Another Git operation or a stale lock may be blocking the fetch; check the repository on the server, then retry.":
+    "Git 无法更新本地引用。另一个 Git 操作或过期的锁可能阻止了获取；请在服务器上检查仓库，然后重试。",
+  "The pre-push hook {status}. Push this branch from a terminal to see its output.":
+    "pre-push 钩子{status}。请在终端中推送此分支以查看其输出。",
+  "The remote has commits this branch doesn't have. Pull or rebase, then push again.":
+    "远程包含此分支没有的提交。请拉取或变基，然后再次推送。",
+  "The remote rejected the push. Push this branch from a terminal to see the server's message.":
+    "远程拒绝了推送。请在终端中推送此分支以查看服务器的消息。",
+  "There are unresolved conflicts or an unfinished merge or cherry-pick. Finish or abort it, then pull again.":
+    "存在未解决的冲突或未完成的合并或拣选。请完成或中止它后再拉取。",
+  "There are unresolved conflicts. Resolve them and finish any merge, rebase, or similar operation in progress, or abort it, then switch again.":
+    "存在未解决的冲突。请解决冲突并完成任何进行中的合并、变基或类似操作，或中止它，然后再切换。",
+  "This branch is already checked out in another worktree. Use that worktree, switch its branch, or remove it first.":
+    "此分支已在另一个工作树中检出。请使用该工作树、切换其分支，或先将其移除。",
+  "Untracked files would be overwritten by switching branches. Commit, move, or delete them, then switch again.":
+    "切换分支会覆盖未跟踪的文件。请提交、移动或删除它们后再切换。",
+  "Untracked files would be overwritten by the pull. Commit, move, or delete them, then pull again.":
+    "拉取会覆盖未跟踪的文件。请提交、移动或删除它们后再拉取。",
+  "Worktree missing. If moved: git worktree repair <new folder>. If deleted: git worktree remove <folder>. Folder: {folder}":
+    "工作树缺失。如果已移动：git worktree repair <新文件夹>。如果已删除：git worktree remove <文件夹>。文件夹：{folder}",
+  "Your local changes are blocking the pull. Commit, stash, or discard them, then pull again.":
+    "你的本地更改阻止了拉取。请提交、暂存或丢弃这些更改后再拉取。",
+  "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again.":
+    "切换分支会覆盖你的本地更改。请提交、暂存或丢弃这些更改后再切换。",
+  "exited with status {code}": "以状态 {code} 退出",
+  "failed to push some refs": "推送某些引用失败",
+  "git checkout failed": "git checkout 失败",
+  "git pull failed": "git pull 失败",
 } as const;

@@ -19,6 +19,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's realPath keeps the requested letter case on macOS.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeUtil from "node:util";
 import {
   GitActionProgressEvent,
@@ -404,10 +406,8 @@ interface BranchHeadContext {
 }
 
 export function pullRequestRepositoryKey(value: string): string | null {
-  const repositoryUrl = sourceControlDefinitions.parseChangeRequestUrl(value)?.link.repositoryUrl;
-  return repositoryUrl === undefined
-    ? null
-    : sourceControlDefinitions.repositoryKeyFromRemote(repositoryUrl);
+  const link = sourceControlDefinitions.parseChangeRequestUrl(value)?.link;
+  return link === undefined ? null : `${link.host}/${link.repository}`;
 }
 
 /** Null when the host did not name the repository the head lives in. */
@@ -426,6 +426,10 @@ function resolvePullRequestWorktreeLocalBranchName(
   const suffix = sanitizedHeadBranch.length > 0 ? sanitizedHeadBranch : "head";
   return `t3code/pr-${pullRequest.number}/${suffix}`;
 }
+
+// Cleaning first also turns look-alikes such as the full-width slash into a plain one.
+const featureBranchNameFromSubject = (subject: string) =>
+  sanitizeFeatureBranchName(sanitizeBranchFragment(subject).replaceAll("/", "-"));
 
 export function parseRepositoryNameWithOwnerFromRemoteUrl(
   url: string | null,
@@ -1128,13 +1132,13 @@ export const make = Effect.gen(function* () {
           ? yield* readRepositoryInstructions(cwd, "CLAUDE.md")
           : "";
         const examples = [
-          ...(subjects.length > 0
-            ? [["Recent commit subjects from this repository:", ...subjects].join("\n")]
-            : []),
           ...(agentInstructions ? [`Local AGENTS.md:\n${agentInstructions}`] : []),
           // CLAUDE.md is often a symlink or copy of AGENTS.md; skip the duplicate.
           ...(claudeInstructions && claudeInstructions !== agentInstructions
             ? [`Local CLAUDE.md:\n${claudeInstructions}`]
+            : []),
+          ...(subjects.length > 0
+            ? [["Recent commit subjects from this repository:", ...subjects].join("\n")]
             : []),
         ].join("\n\n");
         if (!examples) {
@@ -2731,18 +2735,17 @@ export const make = Effect.gen(function* () {
     const remoteName = yield* gitCore
       .resolvePrimaryRemoteName(cwd)
       .pipe(Effect.orElseSucceed(() => null));
-    if (!remoteName) return baseBranch;
-
-    return yield* gitCore
-      .resolveRemoteTrackingCommit({
-        cwd,
-        refName: baseBranch,
-        fallbackRemoteName: remoteName,
-      })
-      .pipe(
-        Effect.map((resolved) => resolved.commitSha),
-        Effect.orElseSucceed(() => baseBranch),
-      );
+    if (remoteName) {
+      const remote = yield* gitCore
+        .resolveRemoteTrackingCommit({ cwd, refName: baseBranch, fallbackRemoteName: remoteName })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (remote) return remote.commitSha;
+    }
+    // Without a tracking ref, Git resolves a short name to a tag before a local branch.
+    return yield* gitCore.resolveCommit({ cwd, revision: `refs/heads/${baseBranch}` }).pipe(
+      Effect.map((resolved) => resolved.commitSha),
+      Effect.orElseSucceed(() => baseBranch),
+    );
   });
 
   const resolveCommitAndBranchSuggestion = Effect.fn("resolveCommitAndBranchSuggestion")(
@@ -2767,7 +2770,7 @@ export const make = Effect.gen(function* () {
           subject: customCommit.subject,
           body: customCommit.body,
           ...(input.includeBranch
-            ? { branch: sanitizeFeatureBranchName(customCommit.subject) }
+            ? { branch: featureBranchNameFromSubject(customCommit.subject) }
             : {}),
           commitMessage: formatCommitMessage(customCommit.subject, customCommit.body),
         };
@@ -3379,9 +3382,13 @@ export const make = Effect.gen(function* () {
         });
         // Without --path-format, which Git before 2.31 lacks: absolute, or from the physical
         // `checkout`, so a symlinked subdirectory resolves `..` the way Git did.
-        return yield* fileSystem.realPath(
-          path.resolve(yield* fileSystem.realPath(checkout), result.stdout.replace(/\n$/, "")),
+        const resolved = path.resolve(
+          yield* fileSystem.realPath(checkout),
+          result.stdout.replace(/\n$/, ""),
         );
+        // Git records a worktree's repository in the letter case on disk; native realpath corrects
+        // a project path stored in another case.
+        return yield* Effect.promise(() => NodeFSP.realpath(resolved).catch(() => null));
       },
       Effect.orElseSucceed(() => null),
     );
@@ -4347,7 +4354,7 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    const preferredBranch = suggestion.branch ?? sanitizeFeatureBranchName(suggestion.subject);
+    const preferredBranch = suggestion.branch ?? featureBranchNameFromSubject(suggestion.subject);
     const existingBranchNames = yield* gitCore.listLocalBranchNames(cwd);
     const resolvedBranch = resolveAutoFeatureBranchName(
       startPoint === null && branch !== null

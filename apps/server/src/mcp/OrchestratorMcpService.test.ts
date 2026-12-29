@@ -1753,6 +1753,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
+            hasAcceptedReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Effect.succeed(
                 threadId === parentThreadId
@@ -1813,6 +1814,183 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
+  it.effect("replays an accepted delegation after its model leaves the catalog", () =>
+    Effect.gen(function* () {
+      const museInstanceId = ProviderInstanceId.make("muse");
+      const driver = ProviderDriverKind.make("muse");
+      const model = "muse-wonder-1.0";
+      const providers = [providerSnapshot({ instanceId: museInstanceId, driver, model })];
+      let accepted = false;
+      const commands: Array<unknown> = [];
+      const task = {
+        id: taskId,
+        threadId: parentThreadId,
+        origin: "app_owned",
+        childThreadId,
+        providerInstanceId: museInstanceId,
+        model,
+        status: "running",
+        result: null,
+      };
+      const dependencies = Layer.mergeAll(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          recoveredQuestionPending: () => Effect.succeed(false),
+          hasReceipt: () => Effect.succeed(accepted),
+          hasAcceptedReceipt: () => Effect.succeed(accepted),
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? parentProjection(commands.length > 0 ? [task] : [])
+                : childProjection,
+            ),
+          dispatch: (command) => {
+            commands.push(command);
+            return Effect.succeed({
+              sequence: 1,
+              storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+            } as never);
+          },
+        }),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.sync(() => providers),
+          refreshInstance: () => Effect.succeed(providers),
+        }),
+        adapterRegistryLayer([museInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const request = {
+          task: "Summarize the diff.",
+          target: { providerInstanceId: museInstanceId, model },
+          mode: "async" as const,
+          clientRequestId: "delegate-retry",
+        };
+        const first = yield* service.delegateTask(scope, request);
+        providers[0] = providerSnapshot({
+          instanceId: museInstanceId,
+          driver,
+          model: "muse-wonder-1.1",
+        });
+        accepted = true;
+        const retried = yield* service.delegateTask(scope, request);
+        assert.equal(retried.taskId, first.taskId);
+        assert.equal(retried.childThreadId, first.childThreadId);
+        assert.equal(retried.model, model);
+        const dispatchedBeforeFresh = commands.length;
+        accepted = false;
+        const fresh = yield* service
+          .delegateTask(scope, { ...request, clientRequestId: "delegate-fresh" })
+          .pipe(Effect.flip);
+        assert.equal(fresh.code, "model_unavailable");
+        assert.equal(commands.length, dispatchedBeforeFresh);
+        const last = commands.at(-1);
+        assert.isTrue(
+          last !== null && typeof last === "object" && "modelSelection" in last,
+          "delegation command must carry modelSelection",
+        );
+        if (last !== null && typeof last === "object" && "modelSelection" in last) {
+          assert.deepEqual(last.modelSelection, {
+            instanceId: museInstanceId,
+            model,
+          });
+        }
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+    }),
+  );
+
+  it.effect(
+    "replays accepted create_threads without target checks and refuses nonaccepted disabled targets",
+    () =>
+      Effect.gen(function* () {
+        let providers = [
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+        ];
+        const accepted = yield* Ref.make(false);
+        const dispatched = yield* Ref.make(0);
+        const selection = { instanceId: codexInstanceId, model: "gpt-5.4" };
+        const childWithModel = {
+          ...childProjection,
+          thread: { ...childProjection.thread, modelSelection: selection },
+        };
+        const dependencies = Layer.mergeAll(
+          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            recoveredQuestionPending: () => Effect.succeed(false),
+            hasAcceptedReceipt: () => Ref.get(accepted),
+            isProviderInstanceEnabledForProject: ({ instanceId }) =>
+              Effect.succeed(providers.some((provider) => provider.instanceId === instanceId)),
+            assertProviderInstanceEnabled: ({ projectId, instanceId }) =>
+              providers.some((provider) => provider.instanceId === instanceId)
+                ? Effect.void
+                : Effect.fail(
+                    new ThreadManagementService.ThreadManagementProviderInstanceDisabledError({
+                      projectId,
+                      instanceId,
+                    }),
+                  ),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId ? parentProjection([], selection) : childWithModel,
+              ),
+            dispatch: () =>
+              Ref.update(dispatched, (count) => count + 1).pipe(
+                Effect.as({ sequence: 1, storedEvents: [] } as never),
+              ),
+          }),
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.sync(() => providers),
+            refreshInstance: () => Effect.succeed(providers),
+          }),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const request = {
+            threads: [{ target: { providerInstanceId: codexInstanceId } }],
+            clientRequestId: "create-replay-accepted",
+          };
+          const first = yield* service.createThreads(scope, request);
+          const createdId = first.threads[0]?.threadId;
+          assert.isDefined(createdId);
+          assert.equal(yield* Ref.get(dispatched), 2);
+
+          providers = [
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+              enabled: false,
+            }),
+          ];
+          yield* Ref.set(accepted, true);
+          const replayed = yield* service.createThreads(scope, request);
+          assert.equal(replayed.threads[0]?.threadId, createdId);
+          assert.isAbove(yield* Ref.get(dispatched), 2);
+          const dispatchedAfterReplay = yield* Ref.get(dispatched);
+
+          yield* Ref.set(accepted, false);
+          const refused = yield* service
+            .createThreads(scope, { ...request, clientRequestId: "create-fresh-disabled" })
+            .pipe(Effect.flip);
+          assert.equal(refused.code, "provider_unavailable");
+          assert.equal(yield* Ref.get(dispatched), dispatchedAfterReplay);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
+  );
+
   it.effect("keeps only the first line of an explicit delegated task title", () =>
     Effect.gen(function* () {
       const museInstanceId = ProviderInstanceId.make("muse");
@@ -1833,6 +2011,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
+          hasAcceptedReceipt: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
             Effect.succeed(
               threadId === parentThreadId
@@ -1900,6 +2079,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
+          hasAcceptedReceipt: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
             Effect.succeed(
               threadId === parentThreadId
@@ -2061,6 +2241,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
+            hasAcceptedReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Effect.succeed(
                 threadId === parentThreadId
@@ -2182,6 +2363,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
+            hasAcceptedReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Effect.succeed(
                 threadId === parentThreadId
@@ -2301,6 +2483,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
+            hasAcceptedReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Effect.succeed(
                 threadId === parentThreadId
@@ -2398,6 +2581,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
+          hasAcceptedReceipt: () => Effect.succeed(false),
           getThreadRecords: () => Effect.succeed(parentProjection([])),
         }),
         ServerSettings.layerTest(),
@@ -2455,6 +2639,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
+          hasAcceptedReceipt: () => Effect.succeed(false),
           getThreadRecords: () => Effect.succeed(parentProjection([])),
         }),
         ServerSettings.layerTest(),
@@ -2544,6 +2729,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
+          hasAcceptedReceipt: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
             Effect.succeed(
               threadId === parentThreadId
@@ -2653,6 +2839,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
+            hasAcceptedReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId, _sections, filter) =>
               threadId === parentThreadId
                 ? Ref.get(tasks).pipe(
@@ -2788,6 +2975,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
+          hasAcceptedReceipt: () => Effect.succeed(false),
           assertProviderInstanceEnabled: () => Effect.void,
           isProviderInstanceEnabledForProject: () => Effect.succeed(true),
           getThreadRecords: (threadId) =>
@@ -2883,6 +3071,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
+            hasAcceptedReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childProjection),
             isProviderInstanceEnabledForProject: () => Effect.succeed(true),
@@ -3001,6 +3190,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 ),
               ),
             hasReceipt: () => Ref.get(accepted),
+            hasAcceptedReceipt: () => Ref.get(accepted),
             isProviderInstanceEnabledForProject: () =>
               Ref.get(everyCandidateDisabled).pipe(Effect.map((disabled) => !disabled)),
             assertProviderInstanceEnabled: ({ projectId, instanceId }) =>
@@ -3091,6 +3281,10 @@ describe("OrchestratorMcpService provider resolution", () => {
           const altInstanceId = ProviderInstanceId.make("codex-alt");
           const driver = ProviderDriverKind.make("codex");
           const cwd = yield* checkpointWorkspace("mcp-create-retry");
+          const providers = [
+            providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
+            providerSnapshot({ instanceId: altInstanceId, driver, model: "gpt-5.5" }),
+          ];
           const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(
             [codexInstanceId, altInstanceId].map((instanceId) => ({
               instanceId,
@@ -3135,10 +3329,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
                 layerRegistry,
                 layerSettings,
-                providerRegistryLayer([
-                  providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
-                  providerSnapshot({ instanceId: altInstanceId, driver, model: "gpt-5.5" }),
-                ]),
+                providerRegistryLayer(providers),
                 Layer.mock(ProjectService.ProjectService)({}),
                 Layer.mock(SecretRequests.SecretRequests)({}),
                 Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -3187,6 +3378,17 @@ describe("OrchestratorMcpService provider resolution", () => {
             assert.equal(child.providerInstanceId, selection.instanceId);
             assert.equal(child.model, selection.model);
             assert.deepEqual(yield* service.createThreads(scope, request), first);
+
+            const savedSelection = {
+              ...selection,
+              options: [{ id: "_t3/session-mode", value: "ask" }],
+            };
+            yield* orchestrator.dispatch({
+              type: "thread.model-selection.set",
+              commandId: CommandId.make("configure-empty-child"),
+              threadId: child.threadId,
+              modelSelection: savedSelection,
+            });
 
             for (const [index, titleCase] of [
               {
@@ -3244,13 +3446,11 @@ describe("OrchestratorMcpService provider resolution", () => {
             const started = yield* service.createThreads(scope, withPrompt);
             assert.equal(started.threads[0]?.threadId, child.threadId);
             const before = yield* orchestrator.getThreadProjection(child.threadId);
-            assert.deepEqual(before.runs[0]?.modelSelection, selection);
+            assert.deepEqual(before.runs[0]?.modelSelection, savedSelection);
             assert.deepEqual(before.thread.launchedFrom, { threadId: scope.thread!.threadId });
             assert.equal(before.messages.length, 1);
-            const empty = yield* service.createThreads(scope, {
-              ...request,
-              clientRequestId: "empty",
-            });
+            const emptyRequest = { ...request, clientRequestId: "empty" };
+            const empty = yield* service.createThreads(scope, emptyRequest);
             const emojiAtLimit = yield* service.createThreads(scope, {
               threads: [{ ...request.threads[0]!, prompt: `${"a".repeat(76)}😀 and more work.` }],
               clientRequestId: "emoji-title",
@@ -3259,6 +3459,23 @@ describe("OrchestratorMcpService provider resolution", () => {
               emojiAtLimit.threads[0]!.threadId,
             );
             assert.equal(titled.thread.title, `${"a".repeat(76)}...`);
+
+            const selectedIndex = parentEnabled ? 0 : 1;
+            const original = providers[selectedIndex]!;
+            providers[selectedIndex] = providerSnapshot({
+              instanceId: selection.instanceId,
+              driver,
+              model: "gpt-5.6",
+            });
+            assert.deepEqual(yield* service.createThreads(scope, emptyRequest), empty);
+            assert.deepEqual(yield* service.createThreads(scope, withPrompt), started);
+            for (const clientRequestId of ["fresh", "empty"]) {
+              const error = yield* service
+                .createThreads(scope, { ...withPrompt, clientRequestId })
+                .pipe(Effect.flip);
+              assert.equal(error.code, "model_unavailable");
+            }
+            providers[selectedIndex] = original;
 
             yield* settings.updateSettings({
               projectSettingsOverrides: {
@@ -3272,7 +3489,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             });
             assert.deepEqual(yield* service.createThreads(scope, withPrompt), started);
             const after = yield* orchestrator.getThreadProjection(child.threadId);
-            assert.deepEqual(after.thread.modelSelection, selection);
+            assert.deepEqual(after.thread.modelSelection, savedSelection);
             assert.deepEqual(after.runs, before.runs);
             assert.deepEqual(after.messages, before.messages);
 
@@ -3406,6 +3623,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               recoveredQuestionPending: () => Effect.succeed(false),
               hasReceipt: () => Effect.succeed(false),
+              hasAcceptedReceipt: () => Effect.succeed(false),
               assertProviderInstanceEnabled: () => Effect.void,
               isProviderInstanceEnabledForProject: () => Effect.succeed(true),
               getThreadRecords: (threadId) =>
@@ -4317,6 +4535,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               recoveredQuestionPending: () => Effect.succeed(false),
               hasReceipt: () => Effect.succeed("retry" in testCase),
+              hasAcceptedReceipt: () => Effect.succeed("retry" in testCase),
               assertProviderInstanceEnabled: () => Effect.void,
               getThreadRecords: (threadId) =>
                 Effect.succeed(
@@ -4470,6 +4689,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             recoveredQuestionPending: () => Effect.succeed(false),
             hasReceipt: () => Effect.succeed(false),
+            hasAcceptedReceipt: () => Effect.succeed(false),
             assertProviderInstanceEnabled: () => Effect.void,
             getThreadRecords: (threadId) =>
               Effect.succeed(
@@ -4583,6 +4803,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
+          hasAcceptedReceipt: () => Effect.succeed(false),
           assertProviderInstanceEnabled: () => Effect.void,
           getThreadRecords: (threadId) =>
             Effect.succeed(
@@ -4765,6 +4986,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
+          hasAcceptedReceipt: () => Effect.succeed(false),
           assertProviderInstanceEnabled: () => Effect.void,
           getThreadRecords: (threadId) =>
             Effect.succeed(
@@ -4836,6 +5058,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           recoveredQuestionPending: () => Effect.succeed(false),
           hasReceipt: () => Effect.succeed(false),
+          hasAcceptedReceipt: () => Effect.succeed(false),
           assertProviderInstanceEnabled: () => Effect.void,
           getThreadRecords: (threadId) =>
             Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childProjection),
@@ -5062,7 +5285,7 @@ describe("OrchestratorMcpService thread lookup", () => {
     Effect.gen(function* () {
       const { read, send } = yield* failuresFor([]);
       assert.equal(read.code, "thread_not_found");
-      assert.equal(read.message, `Thread ${bareId} is no longer available.`);
+      assert.equal(read.message, `Thread ${bareId} was not found.`);
       assert.equal(send.code, "thread_not_found");
       assert.equal(send.message, `Thread ${bareId} was not found.`);
     }),
@@ -5099,7 +5322,7 @@ describe("OrchestratorMcpService thread lookup", () => {
   it.effect("does not name an mcp: thread that was deleted", () =>
     Effect.gen(function* () {
       const { read, send } = yield* failuresFor([deletedLaunched]);
-      assert.equal(read.message, `Thread ${bareId} is no longer available.`);
+      assert.equal(read.message, `Thread ${bareId} was not found.`);
       assert.equal(send.message, `Thread ${bareId} was not found.`);
     }),
   );

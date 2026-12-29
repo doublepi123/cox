@@ -371,7 +371,7 @@ export interface PullRequestProviderApi {
    * detail). No `unavailableRequirement` at all means a generic sentence.
    */
   readonly unavailableRequirement?: {
-    readonly missing: string;
+    readonly missing?: string;
     readonly unauthenticated?: string;
   };
   readonly mergeMessageRewrite?: (message: string) => string;

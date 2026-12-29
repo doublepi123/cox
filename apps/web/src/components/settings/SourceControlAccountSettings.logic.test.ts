@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
+import { SourceControlProviderKind } from "@t3tools/contracts";
 
 import {
+  accountOverrides,
+  accountRuleCandidates,
   groupHostAccounts,
   emptyHostAccountGroup,
   newOverrideAccount,
@@ -8,6 +11,31 @@ import {
   nextHostAccountChoices,
   withSavedRuleHosts,
 } from "./SourceControlAccountSettings.logic";
+
+it("preserves GitHub spelling for candidates and normalized saved rules", () => {
+  const provider = SourceControlProviderKind.make("github");
+  const identity = {
+    canonicalKey: "github.com/exampleorg/apigateway",
+    locator: {
+      source: "git-remote",
+      remoteName: "origin",
+      remoteUrl: "https://github.com/ExampleOrg/ApiGateway.git",
+    },
+    provider,
+    owner: "ExampleOrg",
+    name: "ApiGateway",
+  } as const;
+  const identities = [identity, { ...identity, owner: "exampleorg" }];
+  expect(accountRuleCandidates(provider, "github.com", identities, undefined)).toEqual({
+    owners: ["ExampleOrg"],
+    repositories: ["ExampleOrg/ApiGateway"],
+  });
+  const choice = { enabled: true, owners: { exampleorg: "work" } };
+  expect(accountRuleCandidates(provider, "github.com", identities, choice).owners).toEqual([]);
+  expect(accountOverrides(choice, provider, "github.com", identities)).toEqual([
+    { kind: "owner", name: "ExampleOrg", account: "work" },
+  ]);
+});
 
 describe("groupHostAccounts", () => {
   it("groups logins by host, keeping broken and environment logins out of the picker", () => {

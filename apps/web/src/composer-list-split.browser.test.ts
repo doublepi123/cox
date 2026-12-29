@@ -1,5 +1,6 @@
 import { Editor } from "@tiptap/core";
 import { TaskList } from "@tiptap/extension-task-list";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it } from "vite-plus/test";
@@ -52,16 +53,27 @@ function placeCaret(editor: Editor, text: string, offset = 0) {
   editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, caret)));
 }
 
+function docShape(node: ProseMirrorNode): unknown {
+  const children: unknown[] = [];
+  node.content.forEach((child) => children.push(docShape(child)));
+  return {
+    type: node.type.name,
+    text: node.isText ? node.text : null,
+    children,
+  };
+}
+
 function storedDraft(editor: Editor) {
   const stored = serializeEditorDoc(editor.state.doc).value;
   using reloaded = makeEditor(stored);
   expect(reloaded.state.doc.toString()).toBe(editor.state.doc.toString());
+  expect(docShape(reloaded.state.doc)).toEqual(docShape(editor.state.doc));
   return stored;
 }
 
 describe("Backspace at the start of a line", () => {
   it.each([
-    ["- a\n```\nl1\nl2\n```", "- a\nl1\nl2"],
+    ["- a\n```\nl1\nl2\n```", "- a\n\nl1\nl2"],
     ["p\n```ts\nl1\n```", "p\nl1"],
   ])("removes the fence of %j rather than joining its code up", (value, expected) => {
     using editor = makeEditor(value);
@@ -106,10 +118,23 @@ describe("blocks that a list item or quote cannot hold", () => {
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
     const lines = buildTiptapContent("one\ntwo", (name) => ({ label: name, description: null }));
     editor.commands.insertContent(lines);
-    expect(storedDraft(editor)).toBe("- a\none\ntwo");
+    expect(storedDraft(editor)).toBe("- a\n\none\ntwo");
   });
 });
 describe("Enter in a list item", () => {
+  it.each([
+    [
+      "- first\n- [x] middle\n  - child\n- last",
+      "- first\n- [ ] \n- [x] middle\n  - child\n- last",
+    ],
+    ["+ [X]\tab", "+ [ ]\t\n+ [X]\tab"],
+  ])("keeps the checked item on the original line for %j", (value, expected) => {
+    using editor = makeEditor(value);
+    placeCaret(editor, value.includes("middle") ? "middle" : "ab", 0);
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
+  });
+
   it.each([
     [
       "8. Plan\n9. Build\n   - Test\n     - Deep",
@@ -197,6 +222,7 @@ describe("Enter in a list item", () => {
 
   it.each([
     ["* [x] done", "* [x] done\n* [ ] "],
+    ["* [x] parent\n  * [x] ", "* [x] parent\n* "],
     ["1. [x] done", "1. [x] done\n2. [ ] "],
     ["* [ ] ", ""],
     ["1. [x] a\n2. [ ] ", "1. [x] a\n"],

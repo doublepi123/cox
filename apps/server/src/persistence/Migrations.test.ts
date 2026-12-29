@@ -8,6 +8,8 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts";
 import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
@@ -182,7 +184,6 @@ describe("runMigrations", () => {
       assert.notInclude(indexNames, "idx_orch_events_correlation_id");
       for (const kept of [
         "idx_orch_events_stream_version",
-        "idx_orch_events_stream_sequence",
         "idx_orch_events_command_id",
         "idx_orchestration_events_agent_stream_sequence",
       ]) {
@@ -389,6 +390,87 @@ describe("runMigrations", () => {
         SELECT payload_json FROM orchestration_events WHERE event_id = 'event-read'
       `;
       assert.deepStrictEqual(JSON.parse(event!.payload_json), JSON.parse(row!.payload_json));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("builds the authored, resuming, multiline search and launch notice schema", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 165 });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+        VALUES ('broken', 'thread-a', 'user', 0, '2026-01-01', '2026-01-01', 'not json')
+      `;
+      const code = "Find `before\nold\\_東京\nafter`.";
+      const stale = "Find `before\nold_東京\nafter`.";
+      const quote = serializeAssistantCitation({
+        version: 1,
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make("thread"),
+        messageId: MessageId.make("message"),
+        text: "東京",
+        start: 0,
+        end: 2,
+        prefix: "",
+        suffix: "",
+      });
+      const insert = (
+        id: string,
+        streaming: number,
+        text: string,
+        searchText: string | null,
+      ) => sql`
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, role, streaming, created_at, updated_at, payload_json, search_text
+        ) VALUES (
+          ${id}, 'thread', 'user', ${streaming}, '2026-12-01T00:00:00.000Z',
+          '2026-12-01T00:00:00.000Z', ${JSON.stringify({ text })}, ${searchText}
+        )
+      `;
+      yield* insert("code", 0, code, stale);
+      yield* insert("quote", 0, `See \`${quote}\`.`, null);
+      yield* insert("streaming", 1, code, stale);
+
+      yield* runMigrations();
+
+      const indexes = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL
+      `;
+      const names = indexes.map((row) => row.name);
+      assert.includeMembers(names, [
+        "orchestration_v2_projection_messages_latest_authored_idx",
+        "orchestration_v2_projection_messages_resuming_idx",
+        "idx_orch_events_command_id",
+      ]);
+      assert.notInclude(names, "idx_orch_events_stream_sequence");
+
+      const tables = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'launch_notices'
+      `;
+      assert.deepStrictEqual(tables, [{ name: "launch_notices" }]);
+
+      const rows = yield* sql<{
+        readonly message_id: string;
+        readonly search_text: string | null;
+        readonly cjk_bigrams: string | null;
+      }>`
+        SELECT message_id, search_text, cjk_bigrams
+        FROM orchestration_v2_projection_messages ORDER BY message_id
+      `;
+      assert.deepStrictEqual(
+        rows.map((row) => ({
+          message_id: row.message_id,
+          search_text: row.search_text,
+          cjk_bigrams: row.cjk_bigrams,
+        })),
+        [
+          { message_id: "broken", search_text: null, cjk_bigrams: null },
+          { message_id: "code", search_text: null, cjk_bigrams: "東京" },
+          { message_id: "quote", search_text: "See `東京`.", cjk_bigrams: "東京" },
+          { message_id: "streaming", search_text: stale, cjk_bigrams: null },
+        ],
+      );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

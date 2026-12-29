@@ -1008,13 +1008,12 @@ describe("AcpRegistryAdapterV2", () => {
       "config",
       "legacy",
       "updated-config",
-      "removed-config",
       "configuration-update",
       "unavailable-before-configuration",
     ] as const)(
       "rejects an unavailable explicit model in a %s catalog before inference",
       (catalog) => {
-        const duringTurn = catalog === "updated-config" || catalog === "removed-config";
+        const duringTurn = catalog === "updated-config";
         const duringConfiguration = catalog === "configuration-update";
         const changesOptions =
           duringConfiguration || catalog === "unavailable-before-configuration";
@@ -1025,7 +1024,7 @@ describe("AcpRegistryAdapterV2", () => {
         };
         return openWithStoredPicks({
           setup: {
-            ...(catalog === "legacy" || catalog === "removed-config"
+            ...(catalog === "legacy"
               ? {
                   models: {
                     currentModelId: "other",
@@ -1049,7 +1048,7 @@ describe("AcpRegistryAdapterV2", () => {
           ...(changesOptions ? { storedModePick: "auto" } : {}),
           rejectedModel: model,
           pickFrames: duringTurn
-            ? prompt(configOptionUpdate(catalog === "removed-config" ? [] : [restrictedOption]))
+            ? prompt(configOptionUpdate([restrictedOption]))
             : duringConfiguration
               ? [
                   outbound("session/set_config_option", {
@@ -1064,6 +1063,75 @@ describe("AcpRegistryAdapterV2", () => {
               : [],
         }).pipe(Effect.provide(layerTest), Effect.scoped);
       },
+    );
+
+    it.effect("keeps a follow-up after the agent removes the model picker", () =>
+      openWithStoredPicks({
+        setup: {
+          models: {
+            currentModelId: "other",
+            availableModels: [{ modelId: "other", name: "Other" }],
+          },
+          configOptions: [
+            {
+              ...modelOption("model", "current"),
+              options: [{ value: "current", name: "Current" }],
+            },
+          ],
+        },
+        storedModel: "current",
+        turnModels: ["current", "current"],
+        pickFrames: [...prompt(configOptionUpdate([])), ...prompt()],
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+
+    it.effect.each(["config", "legacy"] as const)(
+      "keeps the current model when a %s catalog omits it",
+      (catalog) =>
+        openWithStoredPicks({
+          setup:
+            catalog === "legacy"
+              ? { models: { currentModelId: "current", availableModels: [] } }
+              : {
+                  configOptions: [
+                    {
+                      ...modelOption("model", "current"),
+                      options: [{ value: "current", name: "Current" }],
+                    },
+                  ],
+                },
+          storedModel: "current",
+          turnModels: ["current", "current"],
+          pickFrames:
+            catalog === "legacy"
+              ? [...prompt(), ...prompt()]
+              : [
+                  ...prompt(
+                    configOptionUpdate([{ ...modelOption("model", "current"), options: [] }]),
+                  ),
+                  ...prompt(),
+                ],
+        }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+
+    it.effect.each(["initial", "changed"] as const)(
+      "checks %s against the last picker model after the agent withdraws the picker",
+      (next) =>
+        openWithStoredPicks({
+          setup: {
+            models: { currentModelId: "initial", availableModels: [] },
+          },
+          storedModel: "initial",
+          turnModels: ["initial", next],
+          ...(next === "initial" ? { rejectedModel: next } : {}),
+          pickFrames: [
+            ...prompt(
+              configOptionUpdate([modelOption("model", "changed")]),
+              configOptionUpdate([]),
+            ),
+            ...(next === "changed" ? prompt() : []),
+          ],
+        }).pipe(Effect.provide(layerTest), Effect.scoped),
     );
 
     // regression: #19519 models come from session model state, not a hardcoded list

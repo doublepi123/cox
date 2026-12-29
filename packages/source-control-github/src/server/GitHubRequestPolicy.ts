@@ -56,12 +56,27 @@ export class GitHubApiRequestError extends Schema.TaggedError<GitHubApiRequestEr
   }
 }
 
+export function refusedCredentialMessage(
+  host: string,
+  credential?: GitHubCredentials.GitHubCredentialSource,
+): string {
+  if (credential === "settings") return GitHubCredentials.savedTokenRefusedDetail(host);
+  if (credential === "env") {
+    return `GitHub refused the server's environment token for ${host}. Replace or unset it, then restart the server.`;
+  }
+  return `GitHub refused the credential for ${host}. Run \`gh auth login --hostname ${host}\`, or check the account in Settings → Source Control.`;
+}
+
 export class GitHubApiAuthenticationError extends Schema.TaggedError<GitHubApiAuthenticationError>()(
   "GitHubApiAuthenticationError",
-  { host: Schema.String, operation: Schema.String },
+  {
+    host: Schema.String,
+    operation: Schema.String,
+    credential: Schema.optionalKey(GitHubCredentials.GitHubCredentialSource),
+  },
 ) {
   override get message(): string {
-    return `GitHub refused the credential for ${this.host}. Run \`gh auth login --hostname ${this.host}\`, or check the account in Settings → Source Control.`;
+    return refusedCredentialMessage(this.host, this.credential);
   }
 }
 
@@ -557,7 +572,10 @@ export const make = Effect.gen(function* () {
           // The source may hold a newer token than the one that was refused.
           yield* appSignIn.invalidate(host, Redacted.value(held.token));
           yield* credentials.invalidate(host);
-          return yield* new GitHubApiAuthenticationError(context);
+          return yield* new GitHubApiAuthenticationError({
+            ...context,
+            ...(held.source === undefined ? {} : { credential: held.source }),
+          });
         case "NotFound":
           return yield* new GitHubApiNotFoundError({
             ...context,

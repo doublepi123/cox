@@ -30,6 +30,7 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { runUnlessUpdating } from "./providerMaintenanceCommandCoordinator.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
@@ -1141,13 +1142,13 @@ export const layer = Layer.effect(
             }).pipe(Effect.ignoreCause({ log: true })),
           { concurrency: "unbounded", discard: true },
         );
-        // A rename keeps the instance live, so its new label only arrives from a fresh read.
+        // A rename or usage access answer keeps the instance live, so it only arrives from a fresh read.
         const presentation = new Map(
           yield* Effect.forEach(carriedOver.values(), (instance) =>
             Effect.map(
               buildSnapshotSource(instance).getSnapshot,
-              ({ displayName, accentColor }) =>
-                [instance.instanceId, { displayName, accentColor }] as const,
+              ({ displayName, accentColor, usageLimits }) =>
+                [instance.instanceId, { displayName, accentColor, usageLimits }] as const,
             ),
           ),
         );
@@ -1157,8 +1158,14 @@ export const layer = Layer.effect(
             const next = providers.map((provider) => {
               const label = presentation.get(provider.instanceId);
               if (label === undefined) return provider;
-              const { displayName, accentColor } = label;
-              if (provider.displayName === displayName && provider.accentColor === accentColor) {
+              const { displayName, accentColor, usageLimits } = label;
+              const usageChanged =
+                provider.usageLimits?.usageAccessDenied !== usageLimits?.usageAccessDenied;
+              if (
+                provider.displayName === displayName &&
+                provider.accentColor === accentColor &&
+                !usageChanged
+              ) {
                 return provider;
               }
               const next = { ...provider };
@@ -1166,6 +1173,10 @@ export const layer = Layer.effect(
               else next.displayName = displayName;
               if (accentColor === undefined) delete next.accentColor;
               else next.accentColor = accentColor;
+              if (usageChanged) {
+                if (usageLimits === undefined) delete next.usageLimits;
+                else next.usageLimits = usageLimits;
+              }
               return next;
             });
             return [[providers, next] as const, next];
@@ -1478,14 +1489,23 @@ export const layer = Layer.effect(
                 ? [
                     [
                       maintenance.refreshLatestVersionSource.key,
-                      maintenance.refreshLatestVersionSource.run,
+                      maintenance.refreshLatestVersionSource,
                     ] as const,
                   ]
                 : [],
             ),
           ),
-          ([key, run]) => latestVersions.cached(key, Effect.as(run, null)),
-          { concurrency: "unbounded", discard: true },
+          ([key, { lockKey, run }]) =>
+            latestVersions.cached(
+              key,
+              runUnlessUpdating(lockKey, run).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.flatMap((ran) => (ran ? Effect.void : latestVersions.invalidate(key))),
+                Effect.as(null),
+              ),
+            ),
+          { discard: true },
         );
       }
       yield* Effect.forEach(

@@ -543,6 +543,46 @@ export function terminalWheelDeltaRows(
   return { rows, remainder: total - rows };
 }
 
+const BROWSER_ZOOM_LEVELS = [
+  1,
+  0.25,
+  1 / 3,
+  0.5,
+  2 / 3,
+  0.75,
+  0.8,
+  0.9,
+  1.1,
+  1.25,
+  1.5,
+  1.75,
+  2,
+  2.5,
+  3,
+  4,
+  5,
+];
+
+function browserZoomFactor(): number {
+  const { devicePixelRatio, innerHeight, innerWidth, outerHeight, outerWidth } = window;
+  const levels = BROWSER_ZOOM_LEVELS.filter((level) => {
+    const quarters = (devicePixelRatio / level) * 4;
+    return level === 1 || (quarters > 3.99 && Math.abs(quarters - Math.round(quarters)) < 0.01);
+  });
+  const estimate = Math.min(outerWidth / innerWidth, outerHeight / innerHeight);
+  const distance = (level: number) => Math.abs(Math.log(level / estimate));
+  return levels.reduce((best, level) => (distance(level) < distance(best) ? level : best));
+}
+
+const WHEEL_NOTCH_DELTA = 120;
+
+function terminalWheelNotches(event: WheelEvent, zoomFactor: number): number {
+  const { wheelDeltaY = 0 } = event as WheelEvent & { readonly wheelDeltaY?: number };
+  const notchDelta = WHEEL_NOTCH_DELTA / zoomFactor;
+  const notches = Math.round(wheelDeltaY / notchDelta);
+  return Math.abs(wheelDeltaY - notches * notchDelta) < 1.5 ? -notches : 0;
+}
+
 // Ramp from 1 to 15 rows per autoscroll tick over the first 50px past the edge, as xterm.js does.
 const SELECTION_AUTOSCROLL_RAMP_PX = 50;
 const SELECTION_AUTOSCROLL_MAX_ROWS = 15;
@@ -2235,7 +2275,11 @@ export class GhosttyTerminalSurface {
     event.preventDefault();
     const target = this.wheelScrollTarget(event);
     const remainder = target === this.wheelTarget ? this.wheelRemainder : 0;
-    const delta = terminalWheelDeltaRows(event, this.metrics.height, this.rows, remainder);
+    const notches = target === "mouse" ? terminalWheelNotches(event, browserZoomFactor()) : 0;
+    const delta =
+      notches === 0
+        ? terminalWheelDeltaRows(event, this.metrics.height, this.rows, remainder)
+        : { rows: notches, remainder };
     this.wheelTarget = target;
     this.wheelRemainder = delta.remainder;
     this.scrollRows(delta.rows, event, target);

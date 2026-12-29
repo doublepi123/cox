@@ -1,4 +1,4 @@
-import { assert, describe, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 
 import {
   hasSpecificPierreIconForFileName,
@@ -6,6 +6,9 @@ import {
   syntheticFileNameForLanguageId,
   T3_PIERRE_ICONS,
 } from "./pierre-icons";
+
+const iconEntryName = (entry: string | { readonly name: string }) =>
+  typeof entry === "string" ? entry : entry.name;
 
 describe("Pierre file icons", () => {
   it.each(["constructor", "__proto__"])("names %s fences as an ordinary file extension", (id) => {
@@ -65,7 +68,9 @@ describe("Pierre file icons", () => {
       [
         ...Object.values(T3_PIERRE_ICONS.byFileName),
         ...Object.values(T3_PIERRE_ICONS.byFileExtension),
-      ].filter((name) => name.startsWith("t3-")),
+      ]
+        .map(iconEntryName)
+        .filter((name) => name.startsWith("t3-")),
     );
     for (const iconName of customIconNames) {
       assert.include(T3_PIERRE_ICONS.spriteSheet, `id="${iconName}"`);
@@ -81,6 +86,21 @@ describe("Pierre file icons", () => {
   ])("uses the Pierre VS Code icon for %s", (path, iconName) => {
     assert.equal(resolvePierreIconForEntry(path, "file")?.name, iconName);
   });
+
+  it.each([
+    ["C:\\repo\\.gitignore", "/repo/.gitignore", "file-tree-builtin-git"],
+    ["C:\\repo\\package.json", "/repo/package.json", "file-tree-builtin-npm"],
+    ["\\\\server\\share\\Dockerfile", "/repo/Dockerfile", "file-tree-builtin-docker"],
+    ["src\\config\\.prettierrc.json", "src/config/.prettierrc.json", "file-tree-builtin-prettier"],
+  ])(
+    "resolves Windows path %s to the same icon as POSIX path %s",
+    (windowsPath, posixPath, expectedIcon) => {
+      expect(resolvePierreIconForEntry(windowsPath, "file")).toEqual(
+        resolvePierreIconForEntry(posixPath, "file"),
+      );
+      expect(resolvePierreIconForEntry(windowsPath, "file")?.name).toBe(expectedIcon);
+    },
+  );
 
   it.each([
     ["luau", "lua"],

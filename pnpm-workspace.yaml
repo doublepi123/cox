@@ -161,14 +161,18 @@ patchedDependencies:
   app-builder-lib@26.18.0: patches/app-builder-lib@26.18.0.patch
   effect@4.1.6: patches/effect@4.1.6.patch
   html-to-image@1.11.13: patches/html-to-image@1.11.13.patch
+  "@base-ui/react@1.9.0": patches/@base-ui__react@1.9.0.patch
   "@legendapp/list@3.3.5": patches/@legendapp__list@3.3.5.patch
   mdast-util-math@3.0.0: patches/mdast-util-math@3.0.0.patch
   micromark-extension-llm-math@3.1.0: patches/micromark-extension-llm-math@3.1.0.patch
+  micromark-extension-gfm-autolink-literal@2.1.0: patches/micromark-extension-gfm-autolink-literal@2.1.0.patch
   micromark-extension-gfm-table@2.1.1: patches/micromark-extension-gfm-table@2.1.1.patch
   micromark@4.0.2: patches/micromark@4.0.2.patch
   micromark-core-commonmark@2.0.3: patches/micromark-core-commonmark@2.0.3.patch
   micromark-extension-gfm-footnote@2.1.0: patches/micromark-extension-gfm-footnote@2.1.0.patch
   mdast-util-to-hast@13.2.1: patches/mdast-util-to-hast@13.2.1.patch
+  prosemirror-view@1.42.8: patches/prosemirror-view@1.42.8.patch
+  ws@8.22.0: patches/ws@8.22.0.patch
   "@effect/vitest@4.1.6": patches/@effect__vitest@4.1.6.patch
   "@effect/platform-node-shared@4.1.6": patches/@effect__platform-node-shared@4.1.6.patch
   # A browser test's first tester socket can close before opening on a busy runner; the

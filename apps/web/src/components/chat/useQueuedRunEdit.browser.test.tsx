@@ -32,6 +32,7 @@ import { deriveComposerSendState } from "../ChatView.logic";
 import {
   environmentContextRecord,
   terminalContextRecord,
+  terminalContextReference,
   environmentContextReference,
   threadContextReference,
 } from "../../lib/composerContextRecords";
@@ -658,6 +659,36 @@ describe("useQueuedRunEdit", () => {
     expect(move.clearComposer).not.toHaveBeenCalled();
     expect(requireHook(hook).isEditing).toBe(true);
     expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt).toBe("changed");
+  });
+
+  it("hydrates a queued terminal chip and drops its context when removed", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    const draft = {
+      id: "terminal-1",
+      threadId: THREAD_A.threadId,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      terminalId: "term-1",
+      terminalLabel: "Terminal 1",
+      lineStart: 1,
+      lineEnd: 2,
+      text: "npm test",
+    };
+    const messageId = MessageId.make("terminal-edit");
+    const text = `see ${formatInlineContextReference(terminalContextReference(draft))}`;
+    const records = [terminalContextRecord(draft)];
+    await using _screen = await render(
+      view(THREAD_A, "queued", hook, [{ id: messageId, text, context: { version: 1, records } }]),
+    );
+    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
+    const restored = useComposerDraftStore
+      .getState()
+      .getComposerDraft(requireHook(hook).draftTarget);
+    expect(restored?.terminalContexts).toMatchObject([{ id: draft.id, text: draft.text }]);
+    await act(() => requireHook(hook).saveEdit(savedContent("edited"), vi.fn()));
+    expect(mocks.editQueuedRun.mock.calls[0]?.[0]).toMatchObject({
+      input: { edit: { context: { records: [] } } },
+    });
   });
 
   it("lets an edit move to the stash only when the stash can hold all of the message", async () => {

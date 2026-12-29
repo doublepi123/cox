@@ -201,7 +201,17 @@ describe("resolvePathLinkTarget", () => {
     [
       String.raw`.\src\index.ts:12`,
       String.raw`\\server\share\project`,
-      String.raw`\\server\share\project\.\src\index.ts:12`,
+      String.raw`\\server\share\project\src\index.ts:12`,
+    ],
+    [
+      String.raw`./.\src\index.ts:12:7`,
+      String.raw`C:\Users\Jane Doe\project`,
+      String.raw`C:\Users\Jane Doe\project\src\index.ts:12:7`,
+    ],
+    [
+      String.raw`.\src\index.ts:12`,
+      "/home/jane/project",
+      String.raw`/home/jane/project/.\src\index.ts:12`,
     ],
     ["src/index.ts:12", "/home/jane/project", "/home/jane/project/src/index.ts:12"],
     ["./reports/draft.md:2", "/home/jane/project", "/home/jane/project/reports/draft.md:2"],

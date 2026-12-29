@@ -227,6 +227,8 @@ export class TaskFolders extends Context.Service<
       readonly root: string;
       readonly force: boolean;
       readonly forget: boolean;
+      /** Checkouts not on this branch come back on what they had. */
+      readonly resumeBranch?: string | null | undefined;
       /** Anything but permitted leaves the project's teardown command out. */
       readonly projectCommands: ProjectCommandsNow;
       readonly deleteBranch?: string | undefined;
@@ -1075,6 +1077,12 @@ const make = Effect.gen(function* () {
     const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
       input.inspect?.(checkout, phase) ??
       Effect.succeed({ keep: null, force: input.force, allowUntracked: false });
+    // A project's own layout command rebuilds every checkout on the thread's branch.
+    const resumeBranch =
+      input.resumeBranch !== undefined &&
+      (yield* worktreeLayout(taskFolder.projectRoot))?.create === undefined
+        ? input.resumeBranch
+        : undefined;
     const authorizedBindings = input.authorizedWorktreeBindings;
     const authorizedBindingsMatch = Effect.fnUntraced(function* () {
       if (authorizedBindings === undefined) return true;
@@ -1171,7 +1179,7 @@ const make = Effect.gen(function* () {
             kept.push({ path: checkout.worktreePath, reason: blockedAfterInspect });
             return false;
           }
-          return yield* removeCheckout(
+          const removal = removeCheckout(
             checkout,
             force,
             keepBranchIn.has(checkout.repositoryPath) ||
@@ -1179,6 +1187,14 @@ const make = Effect.gen(function* () {
               ? undefined
               : input.deleteBranch,
             allowUntracked,
+          );
+          return yield* (
+            resumeBranch === undefined || git.removeKeepingHead === undefined
+              ? removal
+              : git.removeKeepingHead(
+                  { path: checkout.worktreePath, branch: resumeBranch },
+                  removal,
+                )
           ).pipe(
             Effect.as(true),
             Effect.tap(() => Effect.sync(() => removed.push(checkout.worktreePath))),

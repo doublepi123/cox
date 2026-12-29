@@ -58,7 +58,48 @@ describe("resolveTrackedFolderInput", () => {
       { path: `/srv/${"n".repeat(127)} ${"x".repeat(40)}`, name: "n".repeat(127) },
     ],
   ])("resolves %s", (_label, input, expected) => {
-    expect(resolveTrackedFolderInput(input)).toEqual(expected);
+    expect(
+      resolveTrackedFolderInput({ platform: "linux", workspaceRoot: "/srv/current", ...input }),
+    ).toEqual(expected);
+  });
+
+  it("rejects a picked or resolved folder whose name ends in whitespace", () => {
+    expect(
+      resolveTrackedFolderInput({
+        query: "../demo /./",
+        listedDirectoryPath: "/srv/demo ",
+        exactEntryPath: null,
+        platform: "linux",
+        workspaceRoot: "/srv/current",
+      }),
+    ).toBe("ends-in-whitespace");
+    expect(
+      resolveTrackedFolderInput({
+        query: "/srv/demo /",
+        listedDirectoryPath: "/srv",
+        exactEntryPath: "/srv/demo /",
+        platform: "linux",
+        workspaceRoot: "/srv/current",
+      }),
+    ).toBe("ends-in-whitespace");
+    expect(
+      resolveTrackedFolderInput({
+        query: "/srv/demo ",
+        listedDirectoryPath: null,
+        exactEntryPath: null,
+        platform: "linux",
+        workspaceRoot: "/srv/current",
+      }),
+    ).toEqual({ path: "/srv/demo", name: "demo" });
+    expect(
+      resolveTrackedFolderInput({
+        query: "/srv/team /repo",
+        listedDirectoryPath: null,
+        exactEntryPath: null,
+        platform: "win32",
+        workspaceRoot: "/srv/current",
+      }),
+    ).toEqual({ path: "/srv/team /repo", name: "repo" });
   });
 
   it("resolves dot segments of a typed path so the folder is not named ..", () => {
@@ -67,6 +108,8 @@ describe("resolveTrackedFolderInput", () => {
         query: "/srv/repos/tools/..",
         listedDirectoryPath: null,
         exactEntryPath: null,
+        platform: "linux",
+        workspaceRoot: "/srv/current",
       }),
     ).toEqual({ path: "/srv/repos", name: "repos" });
   });
@@ -77,6 +120,8 @@ describe("resolveTrackedFolderInput", () => {
         query,
         listedDirectoryPath: null,
         exactEntryPath: null,
+        platform: "linux",
+        workspaceRoot: "/srv/current",
       }),
     ).toBeNull();
   });

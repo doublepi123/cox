@@ -342,6 +342,8 @@ export type ServerBrowserViewerOutput =
       readonly _tag: "frame";
       readonly data: Uint8Array;
       readonly ack: Effect.Effect<void>;
+      /** Called once the viewer has the frame, unlike `ack`, which a fast link runs early. */
+      readonly onReceived?: () => void;
     }
   | { readonly _tag: "viewport"; readonly width: number; readonly height: number }
   | {
@@ -350,6 +352,7 @@ export type ServerBrowserViewerOutput =
       readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
       readonly generation: number;
       readonly dialog: {
+        readonly dialogId: string;
         readonly type: string;
         readonly message: string;
         readonly defaultValue: string;
@@ -448,6 +451,21 @@ export class ServerBrowser extends Context.Service<
   }
 >()("cox/preview/ServerBrowser") {}
 
+interface PageSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** An unknown size differs from nothing. */
+const sizesDiffer = (left: PageSize | null | undefined, right: PageSize | null | undefined) =>
+  !!left && !!right && (left.width !== right.width || left.height !== right.height);
+
+interface SentFrame {
+  readonly size: PageSize | null;
+  /** The first frame of a new page size. */
+  readonly resized: boolean;
+}
+
 interface ViewerState {
   readonly id: string;
   readonly canOperate: boolean;
@@ -530,6 +548,8 @@ interface ServerTab {
   setting: PreviewViewportSetting;
   colorScheme: PreviewAppearancePreference;
   zoomFactor: number;
+  /** Set once a resize is done, unlike Playwright's size, which changes before the page does. */
+  announcedSize: PageSize | null;
   loading: boolean;
   closing: boolean;
   recording: Recording | null;
@@ -547,7 +567,7 @@ interface ServerTab {
   capturing: number;
 
   /** Absent for a desktop page, which its window paints. */
-  readonly setPainting: ((painting: boolean) => void) | undefined;
+  readonly setPainting: ((painting: boolean) => void | Promise<void>) | undefined;
   painting: boolean;
   /** When someone last started or stopped to need the page. */
   neededAt: number;
@@ -555,6 +575,7 @@ interface ServerTab {
   working: number;
   /** Settles once a page that paints again has caught up. */
   caughtUp: Promise<unknown>;
+  paintSettled: boolean;
 }
 
 interface ServerDownload {
@@ -745,9 +766,19 @@ const make = Effect.gen(function* () {
     },
   });
 
+  const dialogIds = new WeakMap<object, string>();
+  const dialogIdFor = (dialog: object) => {
+    let dialogId = dialogIds.get(dialog);
+    if (dialogId === undefined) {
+      dialogId = NodeCrypto.randomUUID();
+      dialogIds.set(dialog, dialogId);
+    }
+    return dialogId;
+  };
   const dialogStatus = (tab: ServerTab) =>
     tab.dialog
       ? {
+          dialogId: dialogIdFor(tab.dialog),
           type: tab.dialog.type(),
           message: truncatePreviewText(tab.dialog.message(), 4_000),
           defaultValue: truncatePreviewText(tab.dialog.defaultValue(), 4_000),
@@ -782,9 +813,19 @@ const make = Effect.gen(function* () {
       });
   };
 
+  const settleOnDialog = (tab: ServerTab, work: Promise<unknown>) =>
+    ServerBrowserPage.orDialog(
+      tab.page,
+      tab.dialog ? Promise.race([work, undefined]) : work,
+      constVoid,
+    );
+
   const resolveDialog = async (tab: ServerTab, input: PreviewAutomationDialogInput) => {
     const dialog = tab.dialog;
     if (!dialog) throw new Error("No dialog is pending.");
+    if (input.dialogId !== undefined && input.dialogId !== dialogIdFor(dialog)) {
+      throw new Error("The browser dialog has changed. Read its current status before responding.");
+    }
     if (input.accept) await dialog.accept(input.promptText);
     else await dialog.dismiss();
     if (tab.dialog === dialog) tab.dialog = null;
@@ -852,24 +893,23 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const layoutSize = async (tab: ServerTab) => {
-    // A dialog blocks page script; its close measures again.
+  /** The size last measured. */
+  const currentPageSize = (tab: ServerTab): PageSize | null => {
     const size = tab.page.viewportSize();
-    if (!size) return size;
-    return {
-      width: Math.max(1, Math.round(size.width / tab.zoomFactor)),
-      height: Math.max(1, Math.round(size.height / tab.zoomFactor)),
-    };
+    return (
+      size && {
+        width: Math.max(1, Math.round(size.width / tab.zoomFactor)),
+        height: Math.max(1, Math.round(size.height / tab.zoomFactor)),
+      }
+    );
   };
 
+  const layoutSize = async (tab: ServerTab) => currentPageSize(tab);
+
   const applyZoom = async (tab: ServerTab) => {
-    const size = tab.page.viewportSize();
-    if (!size) return;
-    if (tab.zoomFactor === 1) {
-      await tab.page.setViewportSize(size);
-      return;
-    }
-    const layout = (await layoutSize(tab))!;
+    const layout = currentPageSize(tab);
+    if (!layout) return;
+    // Also for a return to 100%: Playwright skips a size it already set, so it would stay zoomed.
     await tab.cdp.send("Emulation.setDeviceMetricsOverride", {
       width: layout.width,
       height: layout.height,
@@ -881,6 +921,7 @@ const make = Effect.gen(function* () {
   const broadcastViewport = async (tab: ServerTab) => {
     const size = await layoutSize(tab);
     if (!size || tab.closing) return;
+    tab.announcedSize = size;
     for (const viewer of tab.viewers) viewer.push({ _tag: "viewport", ...size });
   };
 
@@ -895,7 +936,7 @@ const make = Effect.gen(function* () {
         .sort((left, right) => right.order - left.order)[0] ??
       UNATTACHED_FILL_VIEWPORT;
     await tab.page.setViewportSize({ width: size.width, height: size.height });
-    await applyZoom(tab);
+    if (tab.zoomFactor !== 1) await applyZoom(tab);
     await broadcastViewport(tab);
   };
 
@@ -1011,6 +1052,7 @@ const make = Effect.gen(function* () {
       setting: snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
       colorScheme: "system",
       zoomFactor: 1,
+      announcedSize: null,
       loading: false,
       closing: false,
       recording: null,
@@ -1025,6 +1067,7 @@ const make = Effect.gen(function* () {
       neededAt: Date.now(),
       working: 0,
       caughtUp: Promise.resolve(),
+      paintSettled: true,
     };
     {
       await page.setViewportSize(fixedViewportSize(tab.setting) ?? UNATTACHED_FILL_VIEWPORT);
@@ -1080,6 +1123,10 @@ const make = Effect.gen(function* () {
       }
       // Same-document navigations (SPA routes) fire no load event.
       if (frame === page.mainFrame() && !tab.loading) void reportLoaded(tab);
+      if (frame === page.mainFrame()) {
+        tab.paintSettled = true;
+        tab.caughtUp = Promise.resolve(true);
+      }
       void recordFrameCopies(tab, frame);
     });
     if (adopted) void page.waitForLoadState("load").then(() => reportLoaded(tab), constVoid);
@@ -1150,6 +1197,7 @@ const make = Effect.gen(function* () {
       });
     });
     page.on("dialog", (dialog) => {
+      dialogIdFor(dialog);
       tab.dialog = dialog;
       broadcastControl(tab);
     });
@@ -1683,8 +1731,10 @@ const make = Effect.gen(function* () {
     tab.neededAt = Date.now();
     if (tab.painting || !needsPainting(tab)) return;
     tab.painting = true;
-    tab.setPainting?.(true);
-    tab.caughtUp = ServerBrowserPage.catchUp(tab.page, tab.cdp);
+    const restoring = tab.setPainting?.(true);
+    tab.caughtUp = Promise.resolve(restoring)
+      .catch(constVoid)
+      .then(() => ServerBrowserPage.catchUp(tab.page, tab.cdp));
   };
 
   // A headless page paints on the CPU whether or not anyone sees it, so an unwatched one stops.
@@ -1708,7 +1758,9 @@ const make = Effect.gen(function* () {
     syncPainting(tab);
     try {
       // `run` then checks that the request has time left and the tab still the same owner.
-      if (agent && !tab.dialog) await tab.caughtUp;
+      if (agent && !tab.dialog) {
+        tab.paintSettled = (await tab.caughtUp) !== false;
+      }
       return await run();
     } finally {
       tab.working -= 1;
@@ -1910,6 +1962,11 @@ const make = Effect.gen(function* () {
     // Chromium would still open the page, although the agent hears that it did not.
     if (performance.now() - startedAt >= timeout)
       throw new DOMException("This navigation expired before it could start.", "TimeoutError");
+    if (tab.dialog)
+      throw new BrowserControlInterrupted(
+        "A browser dialog is pending. Read preview_status and use preview_dialog first.",
+        "dialogPending",
+      );
     const navigation = tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" });
     if (readiness === "none") {
       tab.control.track(navigation);
@@ -1923,7 +1980,7 @@ const make = Effect.gen(function* () {
         .catch((cause: unknown) => {
           if (!(cause instanceof Error && cause.name === "TimeoutError")) throw cause;
         });
-    await navigation.then(ready).catch((cause: unknown) => {
+    const loaded = navigation.then(ready).catch((cause: unknown) => {
       const message = cause instanceof Error ? cause.message : String(cause);
       if (message.includes("Download is starting")) {
         throw new ServerBrowserPage.ServerBrowserOperationError(
@@ -1939,6 +1996,7 @@ const make = Effect.gen(function* () {
       }
       throw ServerBrowserPage.toOperationError(cause, timeout);
     });
+    await ServerBrowserPage.orDialog(tab.page, loaded, constVoid);
   };
 
   const withCaptureLock = <A>(tab: ServerTab, operation: () => Promise<A>): Promise<A> => {
@@ -2352,13 +2410,19 @@ const make = Effect.gen(function* () {
   ): Promise<unknown> => {
     const input = request.input;
     switch (request.operation) {
-      case "status":
-        return statusWithTitle(
+      case "status": {
+        const requested =
           request.tabId === undefined
-            ? latestThreadTab(request.threadId, request.agentSessionId)
-            : tabs.get(tabKey(request.threadId, request.tabId)),
-          request.agentSessionId,
-        );
+            ? undefined
+            : tabs.get(tabKey(request.threadId, request.tabId));
+        // An implicit tabId is the broker's remembered pick, which the user may have closed since.
+        const tab =
+          requested ??
+          (request.tabIdExplicit
+            ? undefined
+            : latestThreadTab(request.threadId, request.agentSessionId));
+        return statusWithTitle(tab, request.agentSessionId);
+      }
       case "open": {
         if (!request.agentSessionId)
           throw new BrowserControlInterrupted(
@@ -2424,7 +2488,7 @@ const make = Effect.gen(function* () {
         return tab.control.agent(
           request.agentSessionId,
           async () => {
-            if (tab.dialog)
+            if (tab.dialog && existing)
               throw new BrowserControlInterrupted(
                 "A browser dialog is pending. Read preview_status and use preview_dialog first.",
                 "dialogPending",
@@ -2434,6 +2498,12 @@ const make = Effect.gen(function* () {
             } else {
               try {
                 await tab.initialNavigation;
+                if (url && !tab.dialog) {
+                  const loaded = tab.page.waitForLoadState("load", {
+                    timeout: navigationTimeout,
+                  });
+                  await ServerBrowserPage.orDialog(tab.page, loaded, constVoid).catch(constVoid);
+                }
               } catch (cause) {
                 if (cause instanceof Error && cause.message.includes("Download is starting")) {
                   throw cause;
@@ -2462,11 +2532,6 @@ const make = Effect.gen(function* () {
                 );
                 tab.onViewerActive = null;
               }
-            }
-            if (!existing && url) {
-              await tab.page
-                .waitForLoadState("load", { timeout: navigationTimeout })
-                .catch(constVoid);
             }
             return statusWithTitle(tab, request.agentSessionId);
           },
@@ -2570,6 +2635,12 @@ const make = Effect.gen(function* () {
     request: PreviewAutomationRequest,
     deadlineMs: number,
   ) => {
+    if (!tab.paintSettled && request.operation !== "navigate") {
+      throw new ServerBrowserPage.ServerBrowserOperationError(
+        "PreviewAutomationExecutionError",
+        "The page did not finish painting after waking.",
+      );
+    }
     // One deadline for the whole action. Time spent queued behind other work, or waiting for a page
     // that wakes up, counts against it.
     const timeoutMs = Math.max(1, Math.floor(deadlineMs - performance.now()));
@@ -2587,6 +2658,8 @@ const make = Effect.gen(function* () {
             deadlineMs - request.timeoutMs,
           ),
         );
+        tab.paintSettled = true;
+        tab.caughtUp = Promise.resolve(true);
         return statusWithTitle(tab, request.agentSessionId);
       }
       case "resize": {
@@ -2653,6 +2726,7 @@ const make = Effect.gen(function* () {
         );
       case "evaluate":
         return ServerBrowserPage.evaluate(
+          tab.page,
           tab.cdp,
           input as PreviewAutomationEvaluateInput,
           timeoutMs,
@@ -2927,7 +3001,7 @@ const make = Effect.gen(function* () {
         const current = tab.page.viewportSize();
         if (current?.width === width && current.height === height) return;
         await tab.page.setViewportSize({ width, height });
-        await applyZoom(tab);
+        if (tab.zoomFactor !== 1) await applyZoom(tab);
         await broadcastViewport(tab);
         return;
       }
@@ -3068,8 +3142,14 @@ const make = Effect.gen(function* () {
     let motion = false;
     const recentFrames: Array<number> = [];
     let lastFrameData: Buffer | null = null;
-    const isDuplicateFrame = (data: Buffer) =>
-      data.byteLength > 0 && lastFrameData !== null && data.equals(lastFrameData);
+    let lastFrame: SentFrame | null = null;
+    let receivedFrame: SentFrame | null = null;
+    // A plain page can draw the same bytes at two sizes; the viewer still needs the second.
+    const isDuplicateFrame = (data: Buffer, size: PageSize | null) =>
+      data.byteLength > 0 &&
+      lastFrameData !== null &&
+      !sizesDiffer(size, lastFrame?.size) &&
+      data.equals(lastFrameData);
     let screencastParams = Promise.resolve();
     let screencastScale = 1;
     let streamPaused = input.paused === true;
@@ -3096,13 +3176,18 @@ const make = Effect.gen(function* () {
       });
       return screencastParams;
     };
-    const pushFrame = (data: Buffer, ack: Effect.Effect<void>) => {
-      if (isDuplicateFrame(data)) {
+    const pushFrame = (data: Buffer, size: PageSize | null, ack: Effect.Effect<void>) => {
+      if (isDuplicateFrame(data, size)) {
         runFork(ack);
         return "duplicate" as const;
       }
-      if (Queue.offerUnsafe(output, { _tag: "frame", data, ack })) {
+      const sent = { size, resized: sizesDiffer(size, lastFrame?.size) };
+      const onReceived = () => {
+        receivedFrame = sent;
+      };
+      if (Queue.offerUnsafe(output, { _tag: "frame", data, ack, onReceived })) {
         if (data.byteLength > 0) lastFrameData = data;
+        lastFrame = sent;
         return "queued" as const;
       }
       runFork(ack);
@@ -3127,6 +3212,7 @@ const make = Effect.gen(function* () {
       const requestedGeneration = liveFrameGeneration;
       const requestedStreamGeneration = streamGeneration;
       let captureGeneration = requestedGeneration;
+      let size: PageSize | null = null;
       const data = await withCaptureLock(tab, () => {
         if (
           viewerClosed ||
@@ -3137,6 +3223,7 @@ const make = Effect.gen(function* () {
           return Promise.resolve(null);
         }
         captureGeneration = liveFrameGeneration;
+        size = tab.announcedSize;
         return ServerBrowserPage.captureViewport(session, {
           format: "jpeg",
           quality,
@@ -3157,10 +3244,38 @@ const make = Effect.gen(function* () {
         }
         return;
       }
-      if (pushFrame(Buffer.from(data, "base64"), Effect.void) === "dropped" && !crispRecovery) {
+      if (
+        pushFrame(Buffer.from(data, "base64"), size, Effect.void) === "dropped" &&
+        !crispRecovery
+      ) {
         mayHaveDropped = true;
         scheduleSettle();
       }
+    };
+    const refusedButtons = new Set<unknown>();
+    let recovering = false;
+    // A press aimed at a picture of another page size would land on something else. Its release
+    // is refused with it, and moves and scrolls still pass, since they can make the page repaint.
+    const refusesPress = (message: Record<string, unknown>, aimedAt: SentFrame | null) => {
+      if (message.type !== "mouse") return false;
+      if (message.action === "up") return refusedButtons.delete(message.button);
+      if (message.action !== "down") return false;
+      const current = currentPageSize(tab);
+      // Chromium can draw the old content once at the new size, then always draws again.
+      const transitional = aimedAt?.resized === true && aimedAt !== lastFrame;
+      if (!transitional && !sizesDiffer(aimedAt?.size, current)) {
+        refusedButtons.delete(message.button);
+        return false;
+      }
+      refusedButtons.add(message.button);
+      // Chromium can draw no frame after a resize, and an idle page never sends another.
+      if (sizesDiffer(lastFrame?.size, current) && !recovering) {
+        recovering = true;
+        void pushStill(true).finally(() => {
+          recovering = false;
+        });
+      }
+      return true;
     };
     const viewer: ViewerState = {
       id: NodeCrypto.randomUUID(),
@@ -3210,6 +3325,7 @@ const make = Effect.gen(function* () {
             if (item._tag === "frame") {
               droppedFrame = true;
               lastFrameData = null;
+              lastFrame = null;
               runFork(item.ack);
             }
           }
@@ -3240,17 +3356,22 @@ const make = Effect.gen(function* () {
       () =>
         Effect.promise(async () => {
           tab.viewers.delete(viewer);
-          await tab.control.disconnect(viewer.id, async () => {
+          const leaving = tab.control.disconnect(viewer.id, async () => {
             await releaseViewerInput(viewer, session);
             viewer.requestedSize = null;
           });
+          if (tab.dialog) {
+            broadcastControl(tab);
+            reportLiveTabs();
+          }
+          await leaving;
           syncPainting(tab);
           broadcastControl(tab);
           reportLiveTabs();
         }),
     );
     if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
-      yield* Effect.promise(() => tab.control.take(viewer.id));
+      yield* Effect.promise(() => settleOnDialog(tab, tab.control.take(viewer.id)));
     }
     broadcastControl(tab);
     pushFileChooser(tab);
@@ -3271,6 +3392,9 @@ const make = Effect.gen(function* () {
       const hadInFlight = framesInFlight > 0;
       framesInFlight += 1;
       const data = Buffer.from(frame.data, "base64");
+      const { deviceWidth, deviceHeight } = frame.metadata;
+      const size =
+        deviceWidth && deviceHeight ? { width: deviceWidth, height: deviceHeight } : null;
       const ack = Effect.promise(() =>
         ackTurn().then(() => {
           framesInFlight -= 1;
@@ -3282,7 +3406,7 @@ const make = Effect.gen(function* () {
       liveFrameGeneration += 1;
       // Set before the duplicate return: Chromium may drop the changed frame behind a duplicate.
       if (hadInFlight) mayHaveDropped = true;
-      if (isDuplicateFrame(data)) {
+      if (isDuplicateFrame(data, size)) {
         runFork(ack);
         if (!motion || settleTimer === null) scheduleSettle();
         return;
@@ -3304,7 +3428,7 @@ const make = Effect.gen(function* () {
         recentFrames.length = 0;
         void startScreencast(1);
       }
-      if (pushFrame(data, ack) === "dropped") mayHaveDropped = true;
+      if (pushFrame(data, size, ack) === "dropped") mayHaveDropped = true;
       scheduleSettle();
     });
     void broadcastViewport(tab).catch(constVoid);
@@ -3337,6 +3461,7 @@ const make = Effect.gen(function* () {
             recentFrames.length = 0;
             screencastScale = 1;
             lastFrameData = null;
+            lastFrame = null;
             const stopping = viewer.pause();
             const releasing =
               tab.control.controller === viewer.id
@@ -3348,6 +3473,7 @@ const make = Effect.gen(function* () {
             return;
           }
           lastFrameData = null;
+          lastFrame = null;
           const generationBeforeStart = liveFrameGeneration;
           await startScreencast(1);
           if (
@@ -3386,8 +3512,10 @@ const make = Effect.gen(function* () {
       output,
       setPaused,
       setFrameCap,
-      input: (raw: unknown) =>
-        Effect.promise(async () => {
+      input: (raw: unknown) => {
+        // Read before the input queues, while it is still the picture the viewer aimed at.
+        const aimedAt = receivedFrame;
+        return Effect.promise(async () => {
           if (!viewer.canOperate) return;
           const message = asRecord(raw);
           if (!message) return;
@@ -3410,6 +3538,7 @@ const make = Effect.gen(function* () {
             ) {
               await resolveDialog(tab, {
                 accept: message.accept,
+                ...(typeof message.dialogId === "string" ? { dialogId: message.dialogId } : {}),
                 ...(typeof message.promptText === "string"
                   ? { promptText: message.promptText }
                   : {}),
@@ -3443,13 +3572,16 @@ const make = Effect.gen(function* () {
                   }),
                 );
               } else {
-                await tab.control.human(viewer.id, () => dispatch(message));
+                await tab.control.human(viewer.id, async () =>
+                  refusesPress(message, aimedAt) ? undefined : dispatch(message),
+                );
               }
             }
           } catch {
             broadcastControl(tab);
           }
-        }),
+        });
+      },
     } satisfies ServerBrowserViewer;
   });
 

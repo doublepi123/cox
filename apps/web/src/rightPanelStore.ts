@@ -870,6 +870,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
 // One counter for every file tab, so a reopened tab never reuses a request a viewer already handled.
 let lastFileRevealRequestId = 0;
 
+export function nextFileRevealRequestId(): number {
+  return ++lastFileRevealRequestId;
+}
+
 function subagentsKeyIds(key: string | undefined): string[] {
   if (!key) return [];
   return key.split(",").filter((id) => id.length > 0);
@@ -1110,7 +1114,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surface = fileSurface(
               relativePath,
               normalizeRevealLine(line),
-              ++lastFileRevealRequestId,
+              nextFileRevealRequestId(),
               preview ? "preview" : "kept",
             );
             const previewIndex = preview
@@ -1577,7 +1581,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         })),
       removeThread: (ref) => {
         const threadKey = scopedThreadKey(ref);
-        rightPanelStorage.forget(threadKey);
+        rightPanelStorage.claim(threadKey);
         set((state) => {
           if (
             !(threadKey in state.byThreadKey) &&

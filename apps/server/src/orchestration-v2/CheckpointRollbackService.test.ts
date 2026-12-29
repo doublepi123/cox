@@ -59,7 +59,11 @@ const layerCheckpointRollbackService = CheckpointRollbackService.layer.pipe(
       layerNoTaskFolders,
       Layer.mock(ServerConfig.ServerConfig)({ worktreesDir: "/synthetic-worktrees" } as never),
       ServerSettings.layerTest(),
-      Layer.mock(GitWorkflow.GitWorkflowService)({}),
+      Layer.mock(GitWorkflow.GitWorkflowService)({
+        removeKeepingHead: (_input, removal) => removal,
+        findSavedWorktreeHead: () => Effect.succeed(null),
+        forgetWorktreeHead: () => Effect.void,
+      }),
       Layer.mock(ProjectStore.ProjectStoreV2)({ get: () => Effect.succeed(unrelatedProject) }),
     ),
   ),
@@ -104,6 +108,7 @@ it.effect.each(["initial", "waiting"])(
         Layer.mergeAll(
           ThreadCommandExecutor.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
+            validateRestore: () => Effect.void,
             restore,
             discardRepositorySnapshots: () => Effect.void,
           }),
@@ -251,6 +256,9 @@ it.effect.each([
             },
           }),
           Layer.mock(GitWorkflow.GitWorkflowService)({
+            removeKeepingHead: (_input, removal) => removal,
+            findSavedWorktreeHead: () => Effect.succeed(null),
+            forgetWorktreeHead: () => Effect.void,
             pruneWorktrees: (input) =>
               Effect.sync(() => {
                 assert.deepEqual(input, { cwd: workspaceRoot, path: worktreePath, branch });
@@ -270,6 +278,7 @@ it.effect.each([
               }),
           }),
           Layer.mock(CheckpointService.CheckpointServiceV2)({
+            validateRestore: () => Effect.void,
             discardRepositorySnapshots: () => Effect.void,
             restore: () =>
               Effect.gen(function* () {
@@ -633,6 +642,7 @@ const seedRollbackHistory = Effect.gen(function* () {
         ThreadCommandExecutor.layer,
         IdAllocator.layer,
         Layer.mock(CheckpointService.CheckpointServiceV2)({
+          validateRestore: () => Effect.void,
           restore: ({ targets }) =>
             Effect.sync(() => {
               restored.push(

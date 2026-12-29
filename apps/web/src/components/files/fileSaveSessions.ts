@@ -28,7 +28,7 @@ import {
   confirmProjectFileQueryData,
   getProjectFileQueryAtom,
   getUnsavedProjectFile,
-  isAnyFileChangedOnDisk,
+  hasUnsavedProjectFile,
   updateUnsavedProjectFile,
 } from "./projectFilesQueryState";
 
@@ -186,6 +186,14 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       }
       release();
     },
+    /** Saves every open file's draft now instead of after the debounce. */
+    flushAll(): void {
+      for (const session of sessions.values()) session.coordinator.flush();
+    },
+    /** Whether a running save sends text that the person has changed since. */
+    isWritingOlderDraft(): boolean {
+      return [...sessions.values()].some((session) => session.coordinator.isWritingOlderDraft);
+    },
     /** Forgets the file's unsaved draft and its visible failure. */
     discard(target: FileSaveTarget): void {
       const key = fileSaveKey(target);
@@ -317,10 +325,12 @@ export function dropFileDraft(target: FileSaveTarget): void {
   clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
 }
 
-// A reload drops a draft that waits for the person's choice. Not on desktop, where a prevented
-// unload keeps the window open without a word.
-if (typeof window !== "undefined" && window.coxDesktop === undefined) {
+// A reload drops every draft, so save now and ask while one is not saved. No question on desktop,
+// where a prevented unload keeps the window open without a word.
+if (typeof window !== "undefined") {
   window.addEventListener?.("beforeunload", (event) => {
-    if (isAnyFileChangedOnDisk()) event.preventDefault();
+    fileSaveSessions.flushAll();
+    if (window.coxDesktop !== undefined) return;
+    if (hasUnsavedProjectFile() || fileSaveSessions.isWritingOlderDraft()) event.preventDefault();
   });
 }

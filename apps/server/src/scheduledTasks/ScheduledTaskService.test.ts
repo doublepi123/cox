@@ -4,10 +4,12 @@ import * as NodeUtil from "node:util";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  MessageId,
   ModelServiceId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  reportedScheduledRunStatus,
   ScheduledTaskError,
   ScheduledTaskId,
   type OrchestrationV2ThreadShell,
@@ -866,6 +868,94 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(run);
       assert.lengthOf((yield* service.list()).tasks, 0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("deleting the thread a run opened ends that run and keeps the task", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    const threadId = ThreadId.make("thread:opened-by-run");
+    const messageId = MessageId.make("message:opened-by-run");
+    yield* insertRow(sql, { id: "task:opens-thread", next: now, enabled: 1, status: "never" }, now);
+    yield* sql`UPDATE scheduled_tasks
+      SET thread_mode = 'new_thread', last_run_status = 'succeeded', last_run_at = ${now},
+        pending_outcome_thread_id = ${threadId}, pending_outcome_message_id = ${messageId}
+      WHERE task_id = 'task:opens-thread'`;
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      assert.equal(reportedScheduledRunStatus((yield* service.list()).tasks[0]!), "running");
+      yield* service.deleteForThread(threadId);
+      const [kept] = (yield* service.list()).tasks;
+      assert.equal(kept?.id, ScheduledTaskId.make("task:opens-thread"));
+      assert.equal(reportedScheduledRunStatus(kept!), "failed");
+      assert.equal(kept?.lastRunInProgress, undefined);
+      assert.equal(kept?.lastRunError, "The run was cancelled.");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("deleting the thread clears an armed one-time preparation retry slot", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    const runAt = "2026-09-09T11:59:00.000Z";
+    const retryAt = "2026-09-09T12:01:00.000Z";
+    const threadId = ThreadId.make("thread:armed-retry");
+    const messageId = MessageId.make("message:armed-retry");
+    yield* insertRow(
+      sql,
+      {
+        id: "task:armed-retry",
+        next: retryAt,
+        enabled: 1,
+        status: "failed",
+        scheduleJson: `{"type":"once","runAt":"${runAt}"}`,
+      },
+      now,
+    );
+    yield* sql`UPDATE scheduled_tasks
+      SET last_run_at = ${now}, pending_outcome_thread_id = ${threadId},
+        pending_outcome_message_id = ${messageId}
+      WHERE task_id = 'task:armed-retry'`;
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.deleteForThread(threadId);
+      const [kept] = (yield* service.list()).tasks;
+      assert.equal(kept?.id, ScheduledTaskId.make("task:armed-retry"));
+      assert.isNull(kept?.nextRunAt);
+      assert.equal(kept?.lastRunStatus, "failed");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

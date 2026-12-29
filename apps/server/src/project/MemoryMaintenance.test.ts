@@ -46,6 +46,18 @@ const state: MemoryMaintenanceState = {
 };
 const start = Date.parse("2026-01-01T00:00:00.000Z");
 
+async function enableMemory(scope: KnowledgeScope) {
+  const current = await readKnowledge(scope);
+  if (!current.memoryEnabled) {
+    await writeKnowledge(
+      scope,
+      current.revision,
+      { type: "settings", memoryEnabled: true },
+      "user",
+    );
+  }
+}
+
 async function addMemory(scope: KnowledgeScope, title: string, body: string) {
   const before = await readKnowledge(scope);
   const after = await writeKnowledge(
@@ -70,6 +82,7 @@ describe("memory scheduling", () => {
     onTestFinished(() => Effect.runPromise(fs.remove(stateDir, { recursive: true, force: true })));
     const projectId = ProjectId.make("local");
     const scope = { stateDir, workspaceRoot: stateDir, projectId };
+    await enableMemory(scope);
     for (let i = 0; i < 2; i++) await addMemory(scope, "Project name", "Cox");
     const before = await readKnowledge(scope);
     const testRuntime = testMemoryRuntime(services());
@@ -169,6 +182,7 @@ describe("agent memory maintenance", () => {
     onTestFinished(() => Effect.runPromise(fs.remove(stateDir, { recursive: true, force: true })));
     const projectId = ProjectId.make("concurrent");
     const scope = { stateDir, workspaceRoot: stateDir, projectId };
+    await enableMemory(scope);
     const memories: KnowledgeEntry[] = [];
     for (let index = 0; index < 10; index++)
       memories.push(
@@ -415,6 +429,7 @@ describe("agent memory maintenance", () => {
     onTestFinished(() => Effect.runPromise(fs.remove(stateDir, { recursive: true, force: true })));
     const projectId = ProjectId.make("permissions");
     const scope = { stateDir, workspaceRoot: stateDir, projectId };
+    await enableMemory(scope);
     for (let index = 0; index < 10; index++)
       await addMemory(
         scope,
@@ -632,6 +647,7 @@ describe("agent memory maintenance", () => {
     onTestFinished(() => Effect.runPromise(fs.remove(stateDir, { recursive: true, force: true })));
     const projectId = ProjectId.make("blocked");
     const scope = { stateDir, workspaceRoot: stateDir, projectId };
+    await enableMemory(scope);
     const launches: MaintenanceLaunch[] = [];
     const runtime: MemoryRuntime = {
       ...testMemoryRuntime(services()),

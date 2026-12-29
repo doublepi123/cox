@@ -1777,7 +1777,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
     const setup = (options: {
       readonly platform?: NodeJS.Platform;
       readonly gitOnPath: string;
-      readonly xcrunGit: string | undefined;
+      readonly xcrunGit: string | null | undefined;
     }) => {
       const files = new Set([options.gitOnPath, ...(options.xcrunGit ? [options.xcrunGit] : [])]);
       const host = { xcrunGit: options.xcrunGit, xcrunCalls: 0 };
@@ -1814,6 +1814,15 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
 
         const linux = setup({ platform: "linux", gitOnPath: "/usr/bin/git", xcrunGit: XCODE_GIT });
         expect(yield* linux.resolve).toBe("git");
+      }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
+    );
+
+    it.effect("never launches the install shim when no developer directory is selected", () =>
+      Effect.gen(function* () {
+        const { host, resolve } = setup({ gitOnPath: "/usr/bin/git", xcrunGit: null });
+        expect(yield* resolve).toBe("/var/empty/git");
+        expect(yield* resolve).toBe("/var/empty/git");
+        expect(host.xcrunCalls).toBe(1);
       }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
     );
 

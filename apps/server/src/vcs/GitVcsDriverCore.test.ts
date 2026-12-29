@@ -349,6 +349,10 @@ describe("Git output collection", () => {
       const error = yield* driver.execute(input).pipe(Effect.flip);
       assert.equal(error.outputLength, 4);
       assert.include(error.detail, "exceeded 3 bytes");
+
+      const gbk = yield* makeDriver({ stdout: Buffer.from("d6d0cec4", "hex") });
+      const cut = yield* gbk.execute({ ...input, appendTruncationMarker: true });
+      assert.equal(cut.stdout, "中\uFFFD");
     }).pipe(
       Effect.provide(
         layerServerConfig.pipe(
@@ -2103,6 +2107,39 @@ describe("pullCurrentBranch", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("says why a pull is blocked", () =>
+    Effect.gen(function* () {
+      const { cwd, updater, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* writeTextFile(updater, "README.md", "remote\n");
+      yield* git(updater, ["commit", "-am", "remote readme"]);
+      yield* git(updater, ["push", "origin", initialBranch]);
+      const driver = yield* makeGitVcsDriverCore();
+      const readFailure = driver.pullCurrentBranch(cwd).pipe(
+        Effect.flip,
+        Effect.map((error) => error.detail),
+      );
+
+      yield* writeTextFile(cwd, "README.md", "uncommitted work\n");
+      assert.match(yield* readFailure, /^Your local changes .+ Commit, stash, or discard/);
+      yield* git(cwd, ["config", "pull.rebase", "true"]);
+      assert.match(yield* readFailure, /^Your local changes .+ Commit, stash, or discard/);
+
+      yield* git(cwd, ["checkout", "README.md"]);
+      yield* writeTextFile(cwd, "remote.txt", "untracked work\n");
+      assert.match(yield* readFailure, /^Untracked files .+ Commit, move, or delete/);
+
+      yield* writeTextFile(cwd, ".git/index.lock", "");
+      assert.match(yield* readFailure, /^Another Git operation or a stale lock/);
+      yield* (yield* FileSystem.FileSystem).remove((yield* Path.Path).join(cwd, ".git/index.lock"));
+
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "local commit"]);
+      assert.match(yield* readFailure, /^Both this branch and its upstream have new commits/);
+      yield* git(cwd, ["merge", remoteHead]).pipe(Effect.flip);
+      assert.match(yield* readFailure, /unresolved conflicts .+ Finish or abort/);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not scan the working tree to pull", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
@@ -2916,9 +2953,11 @@ it.effect("lists a branch being rebased or bisected with its detached worktree",
     const path = yield* Path.Path;
     const rebasing = path.join(cwd, "rebasing");
     const bisecting = path.join(cwd, "bisecting");
+    const rebaseBranch = "topic\u00a0";
+    const bisectBranch = "\u3000topic";
     yield* initRepoWithCommit(cwd);
-    yield* git(cwd, ["worktree", "add", "-b", "rebasing", rebasing]);
-    yield* git(cwd, ["worktree", "add", "-b", "bisecting", bisecting]);
+    yield* git(cwd, ["worktree", "add", "-b", rebaseBranch, rebasing]);
+    yield* git(cwd, ["worktree", "add", "-b", bisectBranch, bisecting]);
     // The exec step fails, so the rebase stops with HEAD detached.
     yield* git(rebasing, ["rebase", "--exec", "false", "--root"]).pipe(Effect.ignore);
     yield* git(bisecting, ["commit", "--allow-empty", "-m", "one"]);
@@ -2930,7 +2969,7 @@ it.effect("lists a branch being rebased or bisected with its detached worktree",
     for (const readCwd of [cwd, rebasing, bisecting]) {
       const refs = yield* driver.listRefs({ cwd: readCwd, refresh: true });
       assert.deepStrictEqual(
-        ["rebasing", "bisecting"].map(
+        [rebaseBranch, bisectBranch].map(
           (name) => refs.refs.find((ref) => ref.name === name)?.worktreePath,
         ),
         [rebasing, bisecting],
@@ -3271,6 +3310,12 @@ it.effect.each([
     name: "held reference lock on Git 2.53",
     stderr: "error: fetching ref refs/remotes/origin/main failed: reference already exists",
     expected: "could not update a local reference",
+    attempts: 2,
+  },
+  {
+    name: "dropped SSH connection",
+    stderr: "Connection closed by 192.0.2.1 port 22",
+    expected: "git fetch origin failed",
     attempts: 2,
   },
   {
@@ -6346,6 +6391,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.isTrue(newOid!.length >= 7 && newSubSha.startsWith(newOid!));
             assert.match(conversionHash!, /^[0-9a-f]{16}$/);
             assert.equal(status, "M");
+
+            const hidden = yield* driver.getReviewDiffPreview({ cwd, baseRef: initialBranch });
+            const [uncommitted, branch] = hidden.sources;
+            assert.deepEqual(uncommitted!.files, []);
+            assert.include(branch!.diff, `-Subproject commit ${oldSubSha}\n`);
+            assert.include(branch!.diff, `+Subproject commit ${newSubSha}\n`);
           }),
         ),
     );
@@ -7052,6 +7103,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["commit", "-m", "add source file"]);
         yield* git(cwd, ["config", "core.splitIndex", "true"]);
         yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "now"]);
+        yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
         yield* git(cwd, ["update-index", "--split-index"]);
         const indexPath = yield* git(cwd, ["rev-parse", "--git-path", "index"]);
         const indexHashBefore = yield* git(cwd, ["hash-object", indexPath]);
@@ -7062,6 +7114,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const sharedIndexesBefore = (yield* fileSystem.readDirectory(gitDir))
           .filter((entry) => entry.startsWith("sharedindex."))
           .sort();
+        assert.isNotEmpty(sharedIndexesBefore);
         yield* fileSystem.rename(
           pathService.join(cwd, "before.ts"),
           pathService.join(cwd, "after.ts"),
@@ -9896,6 +9949,40 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       return { cwd: NodeFS.realpathSync(cwd), driver };
     });
 
+    it.effect("finishes a push or branch switch whose hook prints more than the output cap", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const repo = yield* repoToPush();
+        const hooks = NodePath.join(repo.cwd, ".git", "hooks");
+        const noisyHook = (name: string, exitCode: number) =>
+          NodeFS.writeFileSync(
+            NodePath.join(hooks, name),
+            `#!/bin/sh\nhead -c 1100000 /dev/zero | tr '\\0' x >&2\nexit ${exitCode}\n`,
+            { mode: 0o755 },
+          );
+        NodeFS.mkdirSync(hooks, { recursive: true });
+        yield* git(repo.cwd, ["branch", "other"]);
+
+        noisyHook("pre-push", 1);
+        const refused = yield* repo.driver.pushCurrentBranch(repo.cwd, null).pipe(Effect.flip);
+        assert.deepInclude(refused, { reason: "push_hook_failed" });
+        noisyHook("pre-push", 0);
+        assert.deepInclude(yield* repo.driver.pushCurrentBranch(repo.cwd, null), {
+          status: "pushed",
+        });
+        assert.include(
+          yield* git(repo.cwd, ["ls-remote", "origin", "refs/heads/topic"]),
+          yield* git(repo.cwd, ["rev-parse", "HEAD"]),
+        );
+
+        noisyHook("post-checkout", 0);
+        assert.equal(
+          (yield* repo.driver.switchRef({ cwd: repo.cwd, refName: "other" })).refName,
+          "other",
+        );
+      }),
+    );
+
     // regression: #56332 a failed pre-push hook whose output has its own `error:` line
     it.effect("names a pre-push hook that stopped the push", () =>
       Effect.gen(function* () {
@@ -10126,8 +10213,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* (yield* FileSystem.FileSystem).remove(
           (yield* Path.Path).join(cwd, ".git/index.lock"),
         );
-        yield* git(cwd, ["worktree", "add", yield* makeTmpDir("linked-"), "feature"]);
+        const linked = yield* makeTmpDir("linked-");
+        yield* git(cwd, ["worktree", "add", linked, "feature"]);
         assert.match(yield* readFailure, /another worktree/i);
+        yield* (yield* FileSystem.FileSystem).rename(
+          linked,
+          (yield* Path.Path).join(yield* makeTmpDir("moved-"), "worktree"),
+        );
+        assert.match(
+          yield* readFailure,
+          /worktree missing\..+worktree repair .+worktree remove <folder>\. folder: .+linked-\S+$/i,
+        );
         assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
       }),
     );
@@ -12360,6 +12456,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("keeps an issue-number subject when Git cleanup is strip", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["config", "commit.cleanup", "strip"]);
+        yield* writeTextFile(cwd, "notes.txt", "notes\n");
+        yield* git(cwd, ["add", "notes.txt"]);
+        const commit = yield* driver.commit(cwd, "#123 Update café notes", "");
+        assert.match(commit.commitSha, /^[a-f0-9]{40}$/);
+        assert.equal(yield* git(cwd, ["log", "-1", "--pretty=%s"]), "#123 Update café notes");
+      }),
+    );
+
     it.effect("commits nothing when the checkout moves while the commit stages", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -13002,6 +13112,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(yield* git(cwd, ["show", ":b.txt"]), "committed");
           assert.equal(yield* git(cwd, ["show", ":c.txt"]), "concurrent");
         }),
+    );
+
+    it.effect("keeps commit messages that start with the last comment prefix setting", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["config", "commit.cleanup", "strip"]);
+        yield* git(cwd, ["config", "core.commentString", "//"]);
+        yield* git(cwd, ["config", "core.commentChar", ":"]);
+        yield* writeTextFile(cwd, "README.md", "updated\n");
+        yield* driver.commit(cwd, ":bug: Update café notes", "Details", { stage: {} });
+        assert.equal(
+          yield* git(cwd, ["log", "-1", "--format=%B"]),
+          ":bug: Update café notes\n\nDetails",
+        );
+      }),
     );
 
     it.effect("commits without listing every tracked file", () =>

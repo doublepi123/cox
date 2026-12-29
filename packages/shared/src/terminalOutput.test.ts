@@ -628,10 +628,10 @@ describe("terminalOutputTail", () => {
     const red = { color: TERMINAL_PALETTES.dark[1] };
     const output = normalizeTerminalOutput(`\u001b[31m${"e\u0301".repeat(8)}A`, 16);
     expect(terminalOutputSpans(output.text, TERMINAL_PALETTES.dark)).toEqual([
-      { text: `${"e\u0301".repeat(5)}A`, style: red },
+      { text: `${"e\u0301".repeat(7)}A`, style: red },
     ]);
 
-    const crossStyle = terminalOutputTail("\u001b[0;32me\u001b[0;31m\u0301A\u001b[0m", 13);
+    const crossStyle = terminalOutputTail("\u001b[0;32me\u001b[0;31m\u0301A\u001b[0m", 9);
     expect(terminalOutputSpans(crossStyle.text, TERMINAL_PALETTES.dark)).toEqual([
       { text: "A", style: red },
     ]);
@@ -654,7 +654,7 @@ describe("appendTerminalOutputScreen and formatTerminalOutput", () => {
       (state, chunk) => appendTerminalOutputScreen(state, chunk, 10),
       EMPTY_TERMINAL_OUTPUT_SCREEN,
     );
-    expect(lazy.truncated).toBe(true);
+    expect(lazy.truncated).toBe(false);
     expect(formatTerminalOutput(lazy, 10)).toEqual({
       text: eager.text,
       truncated: eager.truncated,
@@ -664,6 +664,12 @@ describe("appendTerminalOutputScreen and formatTerminalOutput", () => {
 });
 
 describe("terminalOutputSpans", () => {
+  it("keeps a colored background opaque when dimming text", () => {
+    const [span] = terminalOutputSpans("\u001b[2;31;44mtest", TERMINAL_PALETTES.dark);
+    expect(span?.style).toMatchObject({ backgroundColor: "#539bf5" });
+    expect(span?.style?.opacity).toBeUndefined();
+    expect(span?.style?.color).toMatch(/^rgba\(/);
+  });
   it("collapses the rest into plain text past the span limit", () => {
     const text = normalizeTerminalOutput("\u001b[31mx\u001b[32my".repeat(50)).text;
     const spans = terminalOutputSpans(text, TERMINAL_PALETTES.light, 10);
@@ -741,6 +747,29 @@ describe("ported a7f6c68fe9 regression", () => {
     expect(terminalOutputSpans(text, TERMINAL_PALETTES.dark)).toEqual([{ text: "X", style }]);
     for (let cut = 1; cut < input.length; cut += 1) {
       expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe(text);
+    }
+  });
+});
+
+describe("terminalOutput terminal-state budgets", () => {
+  it("keeps eight visible characters when colour restoration exceeds the tail budget", () => {
+    const cropped = feed(["\u001b[31m!xxxxxxxx"], 8);
+    expect(cropped.text).toBe("\u001b[0;31mxxxxxxxx\u001b[0m");
+    expect(cropped.truncated).toBe(true);
+    expect(appendTerminalOutput(cropped, "\r\u001b[Kok", 8).truncated).toBe(true);
+    const styleOnly = feed(["\u001b[31mxxxxxxxx"], 8);
+    expect(styleOnly.text).toBe("\u001b[0;31mxxxxxxxx\u001b[0m");
+    expect(styleOnly.truncated).toBe(false);
+  });
+
+  it("clears stale status text on tabbed redraws and keeps tab expansion split-invariant", () => {
+    expect(feed(["lint:   FAIL\r\tPASS\tok"]).text).toBe("lint:   PASS    ok");
+    const control = "one\tfield\r\ntwo\tfield\r\r\n";
+    const expanded = "one     field\ntwo     field\n";
+    // Cox's screen model expands tabs to eight-column stops, unlike Z's raw fast path; splits agree.
+    expect(feed([control]).text).toBe(expanded);
+    for (let cut = 0; cut <= control.length; cut += 1) {
+      expect(feed([control.slice(0, cut), control.slice(cut)]).text).toBe(expanded);
     }
   });
 });

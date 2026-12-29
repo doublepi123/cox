@@ -124,14 +124,18 @@ it.effect("keeps the probe subprocess alive while gateway model discovery can fi
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("passes plugins enabled by launch --settings to the probe with hooks still off", () =>
+it.effect("passes launch --settings plugins and overrides to the probe with hooks off", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     const workspace = yield* fileSystem.makeTempDirectoryScoped();
     const settingsPath = pathService.join(workspace, "work-settings.json");
     const enabledPlugins = { "work@shop": true };
-    yield* fileSystem.writeFileString(settingsPath, JSON.stringify({ enabledPlugins }));
+    const skillOverrides = { deploy: "off" };
+    yield* fileSystem.writeFileString(
+      settingsPath,
+      JSON.stringify({ enabledPlugins, skillOverrides }),
+    );
     let settingsFile: string | undefined;
     const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
       settingsFile =
@@ -155,12 +159,16 @@ it.effect("passes plugins enabled by launch --settings to the probe with hooks s
       false,
     );
     assert.isDefined(settingsFile);
-    assert.deepEqual(JSON.parse(settingsFile!), { disableAllHooks: true, enabledPlugins });
+    assert.deepEqual(JSON.parse(settingsFile!), {
+      disableAllHooks: true,
+      enabledPlugins,
+      skillOverrides,
+    });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect(
-  "drops launch --settings plugins that would make Claude Code ignore the hook switch",
+  "drops launch --settings plugins and overrides that would make Claude Code ignore the hook switch",
   () =>
     Effect.gen(function* () {
       const workspace = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
@@ -179,10 +187,11 @@ it.effect(
       yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
       const env = { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" };
       const enabledPlugins = { "work@shop": true, "other@shop": { version: "1.0.0" } };
+      const skillOverrides = { deploy: "off", review: false };
       yield* probeClaudeCapabilities(
         yield* decodeClaudeSettings({
           binaryPath: "claude",
-          launchArgs: `--settings '${JSON.stringify({ env, enabledPlugins })}'`,
+          launchArgs: `--settings '${JSON.stringify({ env, enabledPlugins, skillOverrides })}'`,
         }),
         { PATH: process.env.PATH, HOME: workspace },
         workspace,

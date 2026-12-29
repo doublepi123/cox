@@ -281,7 +281,7 @@ a proposed plan with a link back to the conversation.
 - **Thread context.** Open a note, decision or plan and choose **Pin to session context**.
   Cox sends excerpts as reference material on subsequent ordinary messages in that thread,
   not on slash commands, guest chats, delegated runs or scheduled tasks.
-- **Memory.** **Agent memory** is on by default. Turn it off in **Knowledge settings**. Saved settings are preserved. **Project**
+- **Memory.** **Agent memory** is off by default. Turn it on in **Knowledge settings**. Saved settings are preserved. **Project**
   stays in this project; **About you** is shared across memory-enabled projects on this Cox
   server. Only titles enter context automatically. Cox filters out instruction-like memories;
   agents with tool access can look up the full text of other memories. When project knowledge

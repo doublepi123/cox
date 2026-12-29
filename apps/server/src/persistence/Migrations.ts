@@ -485,13 +485,36 @@ const migrationEntries = [
     () => import("./Migrations/164_DeletedThreadCleanupClaims.ts"),
   ],
   [165, "ScheduledTaskCreatedFrom", () => import("./Migrations/165_ScheduledTaskCreatedFrom.ts")],
+  [
+    166,
+    "LatestAuthoredMessageIndex",
+    () => import("./Migrations/166_LatestAuthoredMessageIndex.ts"),
+  ],
+  [167, "FewerEventIndexWrites", () => import("./Migrations/167_FewerEventIndexWrites.ts")],
+  [168, "ResumingMessageIndex", () => import("./Migrations/168_ResumingMessageIndex.ts")],
+  [
+    169,
+    "RefreshMultilineInlineCodeSearchText",
+    () => import("./Migrations/169_RefreshMultilineInlineCodeSearchText.ts"),
+  ],
+  [
+    170,
+    "SharedSessionSubagentIndexes",
+    () => import("./Migrations/170_SharedSessionSubagentIndexes.ts"),
+  ],
+  [171, "LaunchNotices", () => import("./Migrations/171_LaunchNotices.ts")],
+  [
+    172,
+    "ScheduledPreparationRetryRevocation",
+    () => import("./Migrations/172_ScheduledPreparationRetryRevocation.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 73, 74, 88, 99, 111, 117, 118, 121, 124, 132, 140, 142, 144, 147, 148,
-  159, 161,
+  159, 161, 166, 167, 168, 170,
 ]);
 
 const prefetchMigrationPages = Effect.fn("prefetchMigrationPages")(
@@ -607,7 +630,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
       ([id]) => id > latest && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
     );
     const prefetched =
-      latest > 0 && pending.some(([id]) => id === 124 || id === 132 || id === 140)
+      latest > 0 && pending.some(([id]) => id === 124 || id === 132 || id === 140 || id === 167)
         ? yield* prefetchMigrationPages()
         : false;
     return pending.map(([id, name, load], index) => {

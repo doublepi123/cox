@@ -343,6 +343,43 @@ it.effect("only local opt-in at 1 GiB prunes idle steps, including replay copies
   }).pipe(Effect.provide(Layer.merge(layerTest, ServerSettingsService.layerTest()))),
 );
 
+it.effect("keeps a nested tool node while a completed child still refers to it", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sink = yield* EventSink.EventSinkV2;
+    const old = DateTime.subtract(yield* DateTime.now, { days: 31 });
+    const thread = makeThread(ThreadId.make("thread:retention-nested"), old);
+    yield* sink.write({
+      events: [
+        threadCreated(thread, old),
+        itemEvent(thread.id, old, itemSpecs[0], 69),
+        messageUpdated(thread.id, old, "keep"),
+      ],
+    });
+    yield* sql`
+      UPDATE orchestration_v2_projection_turn_items
+      SET node_id = 'node:parent'
+      WHERE thread_id = ${thread.id}
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_nodes
+        (node_id, thread_id, parent_node_id, root_node_id, kind, status, payload_json)
+      VALUES
+        ('node:parent', ${thread.id}, NULL, 'node:root', 'tool_call', 'completed', '{}'),
+        ('node:child', ${thread.id}, 'node:parent', 'node:root', 'tool_call', 'completed', '{}')
+    `;
+    assert.equal((yield* pruneSteps(sql, Effect.void)).deletedStepCount, 1);
+    const nodes = yield* sql<{ readonly node_id: string }>`
+      SELECT node_id FROM orchestration_v2_projection_nodes
+      WHERE thread_id = ${thread.id} ORDER BY node_id
+    `;
+    assert.deepEqual(
+      nodes.map((node) => node.node_id),
+      ["node:child", "node:parent"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a subagent ages out first but not while running or shown by a fork", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -699,5 +736,85 @@ it.effect("an interrupted purge leaves a stream that still decodes", () =>
 
     const stream = yield* eventStore.read({ threadId: thread.id }).pipe(Stream.runCollect);
     assert.equal(Array.from(stream).at(-1)?.event.type, "thread.deleted");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+const blankPayload = {
+  "recent item event": `UPDATE orchestration_events SET payload_json = '' WHERE event_id = 'event:turn-item-compaction:command:2'`,
+  "old run event": `UPDATE orchestration_events SET payload_json = '' WHERE event_id = 'event:prune:run-running'`,
+  "event of a thread left to purge": `UPDATE orchestration_events SET payload_json = '' WHERE event_id = 'event:purge:thread:interrupted'`,
+  "purged deleted thread": `UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = 'thread:purged'`,
+};
+
+it.effect.each(
+  Object.entries(blankPayload).flatMap(([damaged, damage]) =>
+    [false, true].map((offline) => ({ damaged, damage, offline })),
+  ),
+)("history cleanup survives a blank $damaged (offline=$offline)", ({ damage, offline }) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const prune = () => maintenance.compactEventStore(Effect.void, { offline });
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:prune");
+    const purged = makeThread(ThreadId.make("thread:purged"), now);
+    const interrupted = makeThread(ThreadId.make("thread:interrupted"), now);
+    yield* sink.write({
+      events: [itemEvent(threadId, now, itemSpecs[0], 2)],
+    });
+    yield* writeThread(purged, now);
+    yield* deleteThread(purged, now);
+    yield* maintenance.purgeDeletedThread(purged.id);
+    yield* prune();
+    yield* sink.write({
+      events: [
+        {
+          ...threadCreated(interrupted, now),
+          id: EventId.make("event:purge:thread:interrupted"),
+        },
+      ],
+    });
+    yield* deleteThread(interrupted, now);
+
+    yield* sql.unsafe(damage);
+    yield* prune();
+    assert.equal(yield* contentRowCount(interrupted.id), 0);
+    assert.equal((yield* prune()).purgedRowCount, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a live fork keeps its history when the deleted fork between them is damaged", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const forkOf = (id: string, source: ThreadId): OrchestrationV2AppThread => ({
+      ...makeThread(ThreadId.make(id), now),
+      forkedFrom: { type: "run", threadId: source, runId: RunId.make(`run:${source}`) },
+    });
+    const source = makeThread(ThreadId.make("thread:source"), now);
+    const middle = forkOf("thread:middle", source.id);
+    yield* writeThread(source, now);
+    yield* writeThread(middle, now);
+    yield* writeThread(forkOf("thread:leaf", middle.id), now);
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_context_transfers (
+        context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at,
+        payload_json
+      ) VALUES (
+        'transfer:middle', ${source.id}, ${middle.id}, 'fork', 'consumed',
+        ${DateTime.formatIso(now)}, '{}'
+      )
+    `;
+    yield* deleteThread(source, now);
+    yield* deleteThread(middle, now);
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads SET payload_json = ''
+      WHERE thread_id = ${middle.id}
+    `;
+
+    yield* maintenance.compactEventStore();
+    assert.isAbove(yield* contentRowCount(source.id), 0);
   }).pipe(Effect.provide(layerTest)),
 );

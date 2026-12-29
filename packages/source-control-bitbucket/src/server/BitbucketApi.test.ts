@@ -756,7 +756,7 @@ it.effect("never puts a saved token that is unsafe for an HTTP header on the wir
   }).pipe(Effect.provide(layer));
 });
 
-it.effect("reports saved credentials as configured when Bitbucket cannot confirm them", () => {
+it.effect("reports a saved token rejected on /user as rejected, keeping 403 fallback", () => {
   const { execute, layer } = makeLayer({
     response: () => new Response(null, { status: 401 }),
     env: { T3CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0" },
@@ -776,7 +776,9 @@ it.effect("reports saved credentials as configured when Bitbucket cannot confirm
       status: "unknown",
       account: Option.none(),
       host: Option.some("bitbucket.org"),
-      detail: Option.some("An access token is configured."),
+      detail: Option.some(
+        'Bitbucket rejected the configured credentials. Check Settings → Source Control (an access token there takes precedence over an API token); API tokens require "Create API token with scopes" for Bitbucket, not classic Atlassian API tokens.',
+      ),
     });
   }).pipe(Effect.provide(layer));
 });

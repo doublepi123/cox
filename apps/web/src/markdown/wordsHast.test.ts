@@ -645,13 +645,13 @@ describe("wordsHast", () => {
   it("makes a saved file's Markdown inert", () => {
     expect(
       wordsHtml(
-        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y> [**d** e](f)\n\n```mermaid\nA\n```",
+        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y> ![g](attachment:g.png) [**d** e](f)\n\n```mermaid\nA\n```",
         {
           extensions: { inert: true },
         },
       ),
     ).toBe(
-      '<p dir="ltr">a b c  <strong>d</strong> e</p>\n<pre><code class="language-text">A\n</code></pre>',
+      '<p dir="ltr">a b c  <img alt="g" data-local-src="attachment:g.png"> <strong>d</strong> e</p>\n<pre><code class="language-text">A\n</code></pre>',
     );
   });
 
@@ -1152,6 +1152,15 @@ describe("wordsHast", () => {
     const copied = `${markdown}\n\n<p data-sourcepos="0-5">x</p>`;
     expect(blocksHtml(copied)).toEqual([toHtml(wordsHast(copied, options)).trim()]);
   });
+});
+
+it("renders display math with a lone equals line as one formula", () => {
+  const split = wordsHtml("\\[ x_a\n=\ny_b \\]\n\n\\[Note] Identity\n=\nEnd with `\\]`.", {
+    math: true,
+  });
+  expect(split.match(/<svg /g)).toHaveLength(1);
+  expect(split.match(/<h1/g)).toHaveLength(1);
+  expect(split).toContain(">\\]</code>");
 });
 
 it("leaves workspace paths literal when local file links are off", () => {

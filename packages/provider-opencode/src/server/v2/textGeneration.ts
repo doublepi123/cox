@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
+import * as PromptImages from "./promptImages.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
@@ -167,16 +168,20 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
         .remove({ sessionID: session.id })
         .pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true })),
     );
-    const images = (input.attachments ?? []).flatMap((attachment) => {
-      if (attachment.type !== "image") return [];
-      const path = resolveAttachmentPath(attachment);
-      return path === null ? [] : [{ uri: `file://${path}`, name: attachment.name }];
-    });
-    yield* client.session.prompt({
-      sessionID: session.id,
-      text: input.prompt,
-      ...(images.length === 0 ? {} : { files: images }),
-    });
+    const images: Array<PromptImages.PromptImage> = (input.attachments ?? []).flatMap(
+      (attachment) => {
+        if (attachment.type !== "image") return [];
+        const path = resolveAttachmentPath(attachment);
+        return path === null ? [] : [{ path, name: attachment.name }];
+      },
+    );
+    yield* PromptImages.promptWithoutDamagedImages(images, ({ images }) =>
+      client.session.prompt({
+        sessionID: session.id,
+        text: input.prompt,
+        ...PromptImages.promptImageFiles(images),
+      }),
+    );
     return yield* Deferred.await(outcome);
   });
   const result = yield* generate.pipe(

@@ -225,6 +225,31 @@ describe("new thread model fallback", () => {
   });
 });
 
+describe("usage access denied", () => {
+  it("shows no account rows or notices when usage access was denied", () => {
+    const denied = provider({
+      displayName: "Antigravity",
+      usageLimits: {
+        checkedAt: "2026-11-01T00:00:00.000Z",
+        windows: [],
+        needsUsageAccess: true,
+        usageAccessDenied: true,
+      },
+    });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          entry: { target: { label: "Laptop" } },
+          serverConfig: { providers: [denied] },
+        },
+      ],
+    ]);
+    expect(collectLimitAccounts(input)).toEqual([]);
+    expect(collectLimitNotices(input)).toEqual([]);
+  });
+});
+
 describe("limitsNotice", () => {
   it("asks for usage access before reporting limits it could not read", () => {
     expect(

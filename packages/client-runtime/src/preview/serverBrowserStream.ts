@@ -56,7 +56,12 @@ export type PreviewStreamInput =
   | { readonly type: "capture"; readonly action: "screenshot" | "recordingStart" | "recordingStop" }
   | { readonly type: "takeControl" }
   | { readonly type: "releaseControl" }
-  | { readonly type: "dialog"; readonly accept: boolean; readonly promptText?: string }
+  | {
+      readonly type: "dialog";
+      readonly dialogId?: string | undefined;
+      readonly accept: boolean;
+      readonly promptText?: string;
+    }
   | { readonly type: "viewport"; readonly setting: PreviewViewportSetting }
   | {
       readonly type: "mouse";

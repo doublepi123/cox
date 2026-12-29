@@ -241,6 +241,7 @@ export function preAggregateFileRecords(
   options: PreAggregateOptions,
   toDay: (timestampMs: number) => string | null = makeDayFormatter(options.timeZone),
   sourcePath?: string,
+  fileSessionId?: string,
 ): PreAggregatedFileRollup {
   const buckets = new Map<
     string,
@@ -315,7 +316,8 @@ export function preAggregateFileRecords(
       options.priceOverrides,
       modelService?.pricing,
     );
-    if (record.sessionId.length > 0) entry.bucket.sessions.add(record.sessionId);
+    const sessionId = fileSessionId ?? record.sessionId;
+    if (sessionId.length > 0) entry.bucket.sessions.add(sessionId);
   }
   const result: PreAggregatedDayBucket[] = [];
   for (const { day, provider, model, bucket } of buckets.values()) {
@@ -505,7 +507,7 @@ export class UsageAggregator {
     }
   }
 
-  add(input: UsageRecord, sourcePath?: string): boolean {
+  add(input: UsageRecord, sourcePath?: string, sessionId = input.sessionId): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const mapped = this.#mapModel(input);
     const modelService =
@@ -535,7 +537,7 @@ export class UsageAggregator {
     }
     // Keyed usage is counted in finish(), once all its copies are merged.
     if (record.dedupeKey === null) this.#accumulate(bucket, record, modelService?.pricing);
-    if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
+    if (sessionId.length > 0) bucket.sessions.add(sessionId);
     return true;
   }
 

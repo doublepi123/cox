@@ -81,9 +81,19 @@ it("keeps thread pins local and never treats an execution link as a pin", () => 
   expect(context).toContain(note.body);
   expect(context).not.toContain(memory.title);
   expect(context).not.toContain(linked.body);
+  expect(context).not.toContain("cox_project_knowledge_write");
   expect(knowledgeContext(data, other)).toBe("");
   expect(
     knowledgeContext({ ...data, entries: [linked, memory], memoryEnabled: true }, threadId),
+  ).toBe("");
+});
+
+it("emits no memory instructions for a new project with memory off", () => {
+  expect(
+    knowledgeContext({ ...snapshot, entries: [], pins: [], memoryEnabled: false }, threadId),
+  ).toBe("");
+  expect(
+    knowledgeContext({ ...snapshot, entries: [], pins: [], memoryEnabled: false }, other),
   ).toBe("");
 });
 

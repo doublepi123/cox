@@ -1,4 +1,8 @@
-import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
+import {
+  CHECKPOINT_TOO_LARGE_NOTICE,
+  ThreadId,
+  type WorktreeSetupSnapshot,
+} from "@t3tools/contracts";
 import {
   CheckpointRef,
   NodeId,
@@ -24,6 +28,7 @@ import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { setLanguagePreference } from "../../i18n";
 import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
@@ -368,6 +373,58 @@ describe("deriveMessagesTimelineRows", () => {
     expect(single?.kind === "work" && single.displayLabel).toBeFalsy();
   });
 
+  it.each([
+    [["declined", "declined"], "Tried to run 2 commands"],
+    [["declined", "completed"], "Ran 1 command"],
+  ] as const)(
+    "counts only commands that happened in a timeline work group (%j)",
+    (statuses, expected) => {
+      const fixture = makeStreamingTimelineFixture();
+      const source = fixture.visibleTurnItems[0]!;
+      const common = {
+        ...source.item,
+        threadId: fixture.threadId,
+        runId: fixture.runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+      };
+      const items = statuses.map(
+        (status, index) =>
+          ({
+            ...common,
+            id: TurnItemId.make(`command-${index}`),
+            type: "command_execution",
+            status: status === "declined" ? "cancelled" : "completed",
+            ...(status === "declined" ? { toolNonExecutionKind: "declined" } : {}),
+            input: `echo ${index}`,
+            output: "",
+          }) as OrchestrationV2TurnItem,
+      );
+      const entries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: items.map((item, position) => ({
+          ...source,
+          item,
+          position,
+          sourceItemId: item.id,
+        })),
+        optimisticMessages: [],
+      });
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: entries,
+        isWorking: false,
+        runningRunId: fixture.runId,
+        activeTurnStartedAt: fixture.time(0),
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      const toggle = rows.find((row) => row.kind === "work-toggle");
+      expect(toggle?.kind === "work-toggle" && toggle.summary).toBe(expected);
+    },
+  );
+
   it("recovers the failed Sky call stored as a generic js integration", () => {
     const fixture = makeStreamingTimelineFixture();
     const source = fixture.visibleTurnItems.find((row) => row.item.type === "dynamic_tool")!;
@@ -581,6 +638,50 @@ describe("deriveMessagesTimelineRows", () => {
       }
     },
   );
+
+  it("localizes the checkpoint-too-large notice in timeline work entries", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const source = fixture.visibleTurnItems[0]!;
+    const notice: OrchestrationV2ProjectedTurnItem = {
+      ...source,
+      sourceItemId: TurnItemId.make("checkpoint-too-large"),
+      item: {
+        type: "system_notice",
+        id: TurnItemId.make("checkpoint-too-large"),
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        title: null,
+        threadId: fixture.threadId,
+        ordinal: 1,
+        startedAt: null,
+        updatedAt: DateTime.makeUnsafe(fixture.time(1)),
+        completedAt: DateTime.makeUnsafe(fixture.time(1)),
+        runId: fixture.runId,
+        status: "completed",
+        level: "warning",
+        message: CHECKPOINT_TOO_LARGE_NOTICE,
+      },
+    };
+    const label = () => {
+      const [entry] = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [notice],
+        optimisticMessages: [],
+      });
+      if (entry?.kind !== "work") throw new Error("Expected a notice work entry");
+      return entry.entry.label;
+    };
+    try {
+      setLanguagePreference("zh");
+      expect(label()).toContain("已跳过检查点");
+      setLanguagePreference("en");
+      expect(label()).toBe(CHECKPOINT_TOO_LARGE_NOTICE);
+    } finally {
+      setLanguagePreference("system");
+    }
+  });
 
   it.each([
     "lsp --help; which apply_patch",
@@ -5382,7 +5483,10 @@ it.each([false, true])(
   },
 );
 
-it("keeps a long answer visible when a delegated task wakes the thread after it", () => {
+it.each([
+  ["before", 2],
+  ["after", 10],
+])("keeps a long answer visible when a delegated task's row lands %s it", (_, childSecond) => {
   const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
   const work = (id: string, run: string, second: number, wake = false): TimelineEntry => ({
     kind: "work",
@@ -5422,23 +5526,25 @@ it("keeps a long answer visible when a delegated task wakes the thread after it"
       streaming: false,
     },
   });
+  const child: TimelineEntry = {
+    kind: "event",
+    id: "child-review",
+    createdAt: time(childSecond),
+    projectedItem: {
+      item: { type: "subagent", runId: "initial", subagentId: "review", status: "completed" },
+    } as never,
+  };
   const ids = deriveMessagesTimelineRows({
     timelineEntries: [
       work("delegate", "initial", 1),
-      {
-        kind: "event",
-        id: "child-review",
-        createdAt: time(2),
-        projectedItem: {
-          item: { type: "subagent", runId: "initial", subagentId: "review", status: "completed" },
-        } as never,
-      },
+      ...(childSecond < 5 ? [child] : []),
       answer(
         "summary",
         "initial",
         5,
         "### What changes for US tenants\n\n- Calling hours now have a default window.\n- Launches refuse to start without a valid timezone.\n- Sports drops the old regional copy.",
       ),
+      ...(childSecond > 5 ? [child] : []),
       work("review", "wake", 20, true),
       work("check-size", "wake", 21),
       work("read-logs", "wake", 22),

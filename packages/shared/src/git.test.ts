@@ -46,7 +46,7 @@ describe("worktree branch names", () => {
 });
 
 describe("normalizeGitRemoteUrl", () => {
-  it.each(["/team//repo.git", "team//repo.git", "team//repo%2Egit"])(
+  it.each(["/team//repo.git", "team//repo.git"])(
     "matches SCP path %s to its SSH URL with a repeated separator",
     (path) => {
       expect(normalizeGitRemoteUrl(`git@forge.example:${path}`)).toBe(
@@ -54,6 +54,15 @@ describe("normalizeGitRemoteUrl", () => {
       );
     },
   );
+
+  it("keeps a literal SCP percent sign and does not collide with the decoded repository", () => {
+    const literal = normalizeGitRemoteUrl("git@code.example.test:team/repo%2Egit.git");
+    expect(literal).toBe("code.example.test/team/repo%252egit");
+    expect(literal).toBe(
+      normalizeGitRemoteUrl("ssh://git@code.example.test/team/repo%252Egit.git"),
+    );
+    expect(literal).not.toBe(normalizeGitRemoteUrl("git@code.example.test:team/repo.git"));
+  });
 
   it.each(["git@forge.example://", "[::1]:///"])("keeps the fallback for %s", (prefix) => {
     expect(normalizeGitRemoteUrl(`${prefix}team/repo.git`)).toBe(`${prefix}team/repo`);
@@ -105,6 +114,12 @@ describe("normalizeGitRemoteUrl", () => {
     }
     expect(normalizeGitRemoteUrl("ssh://git@code.example.test/owner/repo.git.git")).toBe(
       normalizeGitRemoteUrl("git@code.example.test:owner/repo.git.git"),
+    );
+    const hash = normalizeGitRemoteUrl("ssh://git@code.example.test/team/spec#2026.git");
+    expect(hash).toBe("code.example.test/team/spec%232026");
+    expect(normalizeGitRemoteUrl("git@code.example.test:/team/spec#2026.git")).toBe(hash);
+    expect(normalizeGitRemoteUrl("git@code.example.test:/team/spec%232026.git")).toBe(
+      "code.example.test/team/spec%25232026",
     );
     expect(normalizeGitRemoteUrl("./repositories/repo.git?literal=path")).toBe(
       "./repositories/repo.git?literal=path",
@@ -210,6 +225,12 @@ describe("normalizeGitRemoteUrl", () => {
     );
     expect(normalizeGitRemoteUrl("https://git.example.com/repo.git")).toBe(
       "https://git.example.com/repo",
+    );
+    expect(normalizeGitRemoteUrl("https://git.example.com/repo.git.git")).toBe(
+      "https://git.example.com/repo.git",
+    );
+    expect(normalizeGitRemoteUrl("git+ssh://git@git.example.com/srv/app/.git")).toBe(
+      "git+ssh://git.example.com/srv/app",
     );
     expect(normalizeGitRemoteUrl("https://git.example.com/repo@v2.git")).toBe(
       "https://git.example.com/repo@v2",
@@ -538,6 +559,7 @@ describe("sanitizeFeatureBranchName", () => {
   // regression: #15615 generated branch namespaces are preserved
   it.each([
     ["refine toolbar", "feature/refine-toolbar"],
+    ["Don't lose the user’s draft", "feature/dont-lose-the-users-draft"],
     [" /?. / ", "feature/update"],
     ["fix///", "feature/fix"],
     ["Napraw błąd w żółtym przycisku", "feature/napraw-blad-w-zoltym-przycisku"],

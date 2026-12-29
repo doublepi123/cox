@@ -5,7 +5,11 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { DraftId } from "../composerDraftStore";
 import { render } from "../../test/render";
-import { readWorktreeBaseBranch, setWorktreeBaseBranch } from "../worktreeRepositoryChoiceStore";
+import {
+  readWorktreeBaseBranch,
+  rememberWorktreeRepositories,
+  setWorktreeBaseBranch,
+} from "../worktreeRepositoryChoiceStore";
 import { WorktreeRepositoriesControl } from "./WorktreeRepositoriesControl";
 
 const refresh = vi.fn();
@@ -31,6 +35,23 @@ const project = {
   updatedAt: "2026-12-01T00:00:00.000Z",
   scripts: [],
 } satisfies EnvironmentProject;
+
+it("keeps another tab's repository choice when saving a base branch", () => {
+  const choiceProject = {
+    environmentId: EnvironmentId.make("e6"),
+    id: ProjectId.make("p6"),
+  };
+  const key = `${choiceProject.environmentId}\u0000${choiceProject.id}`;
+  const name = "t3code:worktree-repository-choices:v1";
+  rememberWorktreeRepositories(choiceProject, ["a"]);
+  const current = JSON.parse(localStorage.getItem(name)!);
+  current.state.chosenByProject[key] = ["b"];
+  localStorage.setItem(name, JSON.stringify(current));
+  setWorktreeBaseBranch(choiceProject, "stable");
+  const stored = JSON.parse(localStorage.getItem(name)!).state;
+  expect(stored.chosenByProject[key]).toEqual(["b"]);
+  expect(stored.baseBranchByProject[key]).toBe("stable");
+});
 
 it("focuses the repository filter when the menu opens from the keyboard", async () => {
   await using screen = await render(

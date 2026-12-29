@@ -689,6 +689,34 @@ it("saves a changed effort and drops options when switching models", async () =>
   );
 });
 
+it("keeps live edits from another client when saving the open task", async () => {
+  setupEffortTask();
+  await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+  await userEvent.fill(
+    page.getByRole("dialog").getByRole("textbox", { name: "Name" }),
+    "New title",
+  );
+  const live = {
+    ...effortTasks![0]!,
+    prompt: "Prompt from another client",
+    enabled: false,
+    updatedAt: "2026-09-18T00:00:00.000Z",
+  };
+  effortTasks = [live];
+  await screen.rerender(<ScheduledTasksSettings environmentId={environmentId} taskId={task.id} />);
+  await expect
+    .element(page.getByRole("textbox", { name: "Prompt", exact: true }))
+    .toHaveValue(live.prompt);
+  await page.getByRole("button", { name: "Save task", exact: true }).click();
+  await vi.waitFor(() => expect(savedTasks).toHaveBeenCalledOnce());
+  const submitted = savedTasks.mock.lastCall![0].input;
+  expect({ ...live, ...submitted }).toMatchObject({
+    title: "New title",
+    prompt: live.prompt,
+    enabled: false,
+  });
+});
+
 it("does not offer reasoning effort for runs bound to an existing thread", async () => {
   setupEffortTask();
   effortTasks = [{ ...effortTasks![0]!, threadId: task.threadId }];

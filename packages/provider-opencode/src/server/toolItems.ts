@@ -130,6 +130,19 @@ function openCodeFileOperation(status: string | undefined) {
   }
 }
 
+// For calls without a file status, as in OpenCode 1. There an `edit` without `oldString` may create
+// or overwrite the file, so it stays unknown.
+function statuslessFileOperation(
+  toolName: string,
+  input: Record<string, unknown>,
+  completedMetadata: unknown,
+) {
+  if (toolName === "edit") return recordText(input, "oldString") ? "edit" : undefined;
+  if (toolName !== "write") return undefined;
+  const exists = (completedMetadata as { readonly exists?: unknown } | null | undefined)?.exists;
+  return typeof exists === "boolean" ? (exists ? "edit" : "create") : undefined;
+}
+
 function openCodeFilePatches(metadata: unknown) {
   const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
   const patches: Array<string> = [];
@@ -239,7 +252,8 @@ export function openCodeToolTurnItem(
           ? "create"
           : loneOperation === "delete"
             ? "delete"
-            : filePatches.operation;
+            : (filePatches.operation ??
+              statuslessFileOperation(tool.name, input, tool.completedMetadata));
       return {
         ...base,
         type: "file_change",

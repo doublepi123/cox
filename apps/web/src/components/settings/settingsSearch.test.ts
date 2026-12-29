@@ -429,6 +429,102 @@ describe("searchSettings", () => {
     }
   });
 
+  it("finds a project's icon and checkouts in English and Chinese", () => {
+    for (const [language, query] of [
+      ["en", "project icon"],
+      ["en", "checkouts"],
+      ["zh", "项目图标"],
+      ["zh", "检出"],
+    ] as const) {
+      expect(
+        searchSettings(query, SETTINGS_SEARCH_ITEMS, language).map((item) => item.id),
+        `${language} ${query}`,
+      ).toContain("project-overview");
+    }
+  });
+
+  it("finds settings by their section headings in English and Chinese", () => {
+    for (const [query, id] of [
+      ["text generation", "response-streaming"],
+      ["text generation", "prompt-suggestions"],
+      ["text generation", "text-generation-model"],
+      ["text generation", "thread-title-instructions"],
+      ["notifications", "notifications-only-when-needed"],
+      ["updates", "provider-update-checks"],
+      ["updates", "continue-threads-after-server-update"],
+      ["typography", "code-font"],
+      ["monospace font", "code-font"],
+      ["auto-settle", "auto-settle-inactive-threads"],
+      ["auto-settle", "auto-settle-merged-threads"],
+      ["archive", "project-overview"],
+      ["usage limits", "auto-resume-limited-threads"],
+      ["launch settings", "providers"],
+      ["agent access", "agent-browser-access"],
+      ["recordings", "browser-recording-frame-rate"],
+      ["found in your agents", "mcp-servers"],
+      ["trace diagnostics", "diagnostics"],
+      ["delete old browser artifacts", "storage-artifacts"],
+      ["branch prefix", "worktree-branch-naming"],
+    ] as const) {
+      expect(
+        searchSettings(query).map((item) => item.id),
+        query,
+      ).toContain(id);
+    }
+    for (const [query, id] of [
+      ["文本生成", "response-streaming"],
+      ["通知", "notifications-only-when-needed"],
+      ["更新", "provider-update-checks"],
+      ["字体排版", "code-font"],
+      ["自动标为已搞定", "auto-settle-inactive-threads"],
+      ["归档", "project-overview"],
+    ] as const) {
+      expect(
+        searchSettings(query, SETTINGS_SEARCH_ITEMS, "zh").map((item) => item.id),
+        `zh ${query}`,
+      ).toContain(id);
+    }
+  });
+
+  it("finds Display and Composer headings in English and Chinese", () => {
+    for (const [language, query, id] of [
+      ["en", "display", "language"],
+      ["en", "display", "usage-limits-show-used"],
+      ["en", "display", "time-format"],
+      ["zh", "显示", "language"],
+      ["zh", "显示", "usage-limits-show-used"],
+      ["zh", "显示", "time-format"],
+      ["en", "composer", "skills-in-slash-menu"],
+      ["zh", "输入", "skills-in-slash-menu"],
+    ] as const) {
+      expect(
+        searchSettings(query, SETTINGS_SEARCH_ITEMS, language).map((item) => item.id),
+        `${language} ${query} ${id}`,
+      ).toContain(id);
+    }
+  });
+
+  it("finds all eight Browsing settings in English and Chinese", () => {
+    const expected = [
+      "browser-profiles",
+      "browser-default-profile",
+      "browser-default-viewport",
+      "browser-default-zoom",
+      "browser-default-appearance",
+      "browser-link-target",
+      "browser-search-engine",
+      "browser-auto-show-floating-preview",
+    ];
+    for (const [language, query] of [
+      ["en", "browsing"],
+      ["zh", "浏览"],
+    ] as const) {
+      const ids = searchSettings(query, SETTINGS_SEARCH_ITEMS, language).map((item) => item.id);
+      expect(ids, `${language} ${query}`).toEqual(expect.arrayContaining(expected));
+      for (const id of expected) expect(ids, `${language} ${id}`).toContain(id);
+    }
+  });
+
   it("keeps catalog result ids unique", () => {
     expect(searchSettings("fallback model")[0]).toMatchObject({
       id: "fallback-model",

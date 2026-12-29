@@ -3,10 +3,14 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { describe, expect, it } from "vite-plus/test";
 
 import { extractedTextPath } from "./attachmentPaths.ts";
 import {
+  canReadThreadAttachment,
   chatAttachmentStableKey,
   createAttachmentId,
   createDeterministicAttachmentId,
@@ -159,6 +163,39 @@ describe("attachmentStore", () => {
       expect(NodeFS.existsSync(threadPath)).toBe(true);
     } finally {
       NodeFS.rmSync(attachmentsDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("canReadThreadAttachment", () => {
+  it("allows only a real attachment file owned by the asking thread", async () => {
+    const attachmentsDir = NodeFS.mkdtempSync(
+      NodePath.join(NodeOS.tmpdir(), "t3code-attachment-read-"),
+    );
+    const threadId = "00000000-0000-4000-8000-000000000001";
+    const otherThreadId = "00000000-0000-4000-8000-000000000002";
+    const owned = NodePath.join(
+      attachmentsDir,
+      `${threadId}-00000000-0000-4000-8000-0000000000aa.png`,
+    );
+    const outside = NodePath.join(NodeOS.tmpdir(), `outside-${threadId}.png`);
+    try {
+      NodeFS.writeFileSync(owned, "pixels");
+      NodeFS.writeFileSync(outside, "pixels");
+      const result = await Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const canRead = canReadThreadAttachment(fileSystem, attachmentsDir);
+        return {
+          own: yield* canRead(threadId, owned),
+          other: yield* canRead(otherThreadId, owned),
+          outside: yield* canRead(threadId, outside),
+          missing: yield* canRead(threadId, NodePath.join(attachmentsDir, "missing.png")),
+        };
+      }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise);
+      expect(result).toEqual({ own: true, other: false, outside: false, missing: false });
+    } finally {
+      NodeFS.rmSync(attachmentsDir, { recursive: true, force: true });
+      NodeFS.rmSync(outside, { force: true });
     }
   });
 });

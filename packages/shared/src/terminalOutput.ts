@@ -1305,13 +1305,18 @@ function styleAt(text: string, index: number): { readonly start: number; readonl
   return { start: index, prefix: prefix === sgr("") ? "" : prefix };
 }
 
+const TRAILING_RESET = `${ESC}[0m`;
+const SGR_SEQUENCE = /\u001b\[[0-9;:]*m/gu;
+
 /** Keeps the last `maxChars`, preferring to start on a fresh line. */
 export function terminalOutputTail(
   text: string,
   maxChars: number,
 ): { readonly text: string; readonly truncated: boolean } {
-  if (text.length <= maxChars) return { text, truncated: false };
-  let start = text.length - maxChars;
+  // The line reset is added by serialization, not part of the output budget.
+  const resetChars = text.endsWith(TRAILING_RESET) ? TRAILING_RESET.length : 0;
+  if (text.length - resetChars <= maxChars) return { text, truncated: false };
+  let start = text.length - resetChars - maxChars;
   if (text[start - 1] === "\n") return { text: text.slice(start), truncated: true };
   const newline = text.indexOf("\n", start);
   // Drop the partial first line unless that would discard most of the tail.
@@ -1323,6 +1328,10 @@ export function terminalOutputTail(
   const style = styleAt(text, start);
   let prefix = style.prefix;
   start = style.start;
+  let styleChars = 0;
+  for (const [sequence] of text.slice(0, start).matchAll(SGR_SEQUENCE)) {
+    styleChars += sequence.length;
+  }
   while (start < text.length) {
     if (text.startsWith(`${ESC}[`, start)) {
       const end = text.indexOf("m", start + 2);
@@ -1336,7 +1345,10 @@ export function terminalOutputTail(
     if (!isDetachedTailStart(character, () => previousCharacters(text, start))) break;
     start += character.length;
   }
-  return { text: start < text.length ? prefix + text.slice(start) : "", truncated: true };
+  return {
+    text: start < text.length ? prefix + text.slice(start) : "",
+    truncated: start > styleChars,
+  };
 }
 
 /**
@@ -1347,32 +1359,11 @@ function terminalOutputTailParts(
   parts: readonly [string, ...Array<string>],
   maxChars: number,
 ): { readonly parts: readonly [string, ...Array<string>]; readonly truncated: boolean } {
-  let total = 0;
-  for (const part of parts) total += part.length;
-  if (total <= maxChars) return { parts, truncated: false };
-  const start = total - maxChars;
-  let previousEndedWithNewline = false;
-  let offset = 0;
-  for (let index = 0; index < parts.length; index += 1) {
-    const part = parts[index]!;
-    if (offset + part.length > start) {
-      const localStart = start - offset;
-      if (
-        localStart >= 0 &&
-        (localStart === 0 ? previousEndedWithNewline : part[localStart - 1] === "\n")
-      ) {
-        return { parts: [part.slice(localStart), ...parts.slice(index + 1)], truncated: true };
-      }
-      const newline = part.indexOf("\n", Math.max(0, localStart));
-      if (newline !== -1) {
-        if (offset + newline - start >= maxChars / 4) break;
-        return { parts: [part.slice(newline + 1), ...parts.slice(index + 1)], truncated: true };
-      }
-    }
-    if (part.length > 0) previousEndedWithNewline = part.endsWith("\n");
-    offset += part.length;
-  }
-  return { parts: [terminalOutputTail(parts.join(""), maxChars).text], truncated: true };
+  const joined = parts.join("");
+  const resetChars = joined.endsWith(TRAILING_RESET) ? TRAILING_RESET.length : 0;
+  if (joined.length - resetChars <= maxChars) return { parts, truncated: false };
+  const tail = terminalOutputTail(joined, maxChars);
+  return { parts: [tail.text], truncated: tail.truncated };
 }
 
 export function appendTerminalOutputScreen(
@@ -1418,7 +1409,7 @@ export function appendTerminalOutputScreen(
     for (const part of settled.parts) total += part.length;
     if (terminal.lines.length > 1) total += terminal.lines.length - 1;
     for (const line of terminal.lines) {
-      total += serializedLineLength(line);
+      total += lineLength(line);
       if (total > maxChars) {
         truncated = true;
         break;
@@ -1469,6 +1460,27 @@ export function appendTerminalOutput(
     text: formatted.text,
     truncated: formatted.truncated,
   };
+}
+
+export class TerminalOutputBuffer {
+  private state: TerminalOutputState = EMPTY_TERMINAL_OUTPUT;
+  private readonly maxChars: number;
+
+  constructor(maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS) {
+    this.maxChars = maxChars;
+  }
+
+  get truncated(): boolean {
+    return this.state.truncated;
+  }
+
+  append(chunk: string): void {
+    this.state = appendTerminalOutput(this.state, chunk, this.maxChars);
+  }
+
+  read(): TerminalOutputState {
+    return this.state;
+  }
 }
 
 /** Rebuilds state from empty, including cursor/style/pending escapes, so later raw chunks fold identically. */
@@ -1629,6 +1641,8 @@ function contrastRatio(a: Rgb, b: Rgb): number {
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 }
 
+const DIM_OPACITY = 0.65;
+
 function spanStyle(pen: string, palette: ReadonlyArray<string>): TerminalSpanStyle | null {
   if (pen === "") return null;
   const attributes = parsePen(pen);
@@ -1648,6 +1662,14 @@ function spanStyle(pen: string, palette: ReadonlyArray<string>): TerminalSpanSty
       color = luminance(background) > 0.3 ? "#1f2328" : "#ffffff";
     }
   }
+  // Span opacity would fade the background too; terminals dim only the text.
+  const dimmedForeground =
+    attributes.dim && backgroundColor !== undefined && color !== undefined
+      ? parseCssColor(color)
+      : undefined;
+  if (dimmedForeground !== undefined) {
+    color = `rgba(${dimmedForeground.join(",")},${DIM_OPACITY})`;
+  }
   const textDecorationLine = attributes.underline
     ? attributes.strike
       ? "underline line-through"
@@ -1659,7 +1681,7 @@ function spanStyle(pen: string, palette: ReadonlyArray<string>): TerminalSpanSty
     ...(color === undefined ? {} : { color }),
     ...(backgroundColor === undefined ? {} : { backgroundColor }),
     ...(attributes.bold ? { fontWeight: "600" } : {}),
-    ...(attributes.dim ? { opacity: 0.65 } : {}),
+    ...(attributes.dim && dimmedForeground === undefined ? { opacity: DIM_OPACITY } : {}),
     ...(attributes.italic ? { fontStyle: "italic" } : {}),
     ...(textDecorationLine === undefined ? {} : { textDecorationLine }),
   };

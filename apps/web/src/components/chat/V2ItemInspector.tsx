@@ -549,7 +549,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           <ToolOutput {...outputState} />
         )
       ) : null}
-      {item.type === "system_notice" ? <StructuredValue value={item.message} /> : null}
+      {item.type === "system_notice" ? <StructuredValue value={t(item.message)} /> : null}
       {item.type === "error" ? (
         <StructuredValue value={providerErrorPresentation(item, undefined, locale).detail} />
       ) : null}

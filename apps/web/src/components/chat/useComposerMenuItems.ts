@@ -19,6 +19,7 @@ import type {
   ProjectId,
   ProviderDriverKind,
   PullRequestListInput,
+  ProviderInstanceId,
   ServerProvider,
   ServerProviderSlashCommand,
   ServerProviderSlashCommandSubcommand,
@@ -53,6 +54,9 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
 import { rankPullRequestMatches } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
+import { matchComposerModelItems } from "./composerModelMentions";
+import type { ModelEsque } from "./providerIconUtils";
+import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
   searchSlashCommandItems,
   slashCommandItemsForPromptPosition,
@@ -123,6 +127,7 @@ export function useComposerMenuItems({
   selectedProviderSkills,
   selectedProviderSlashCommands,
   showSkillsInSlashMenu,
+  modelMentions,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -146,6 +151,10 @@ export function useComposerMenuItems({
   readonly selectedProviderSlashCommands: ServerProvider["slashCommands"];
   readonly showSkillsInSlashMenu: boolean;
   readonly questionAttachmentTarget: DraftId | null;
+  readonly modelMentions?: {
+    readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+    readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
+  };
 }) {
   const { t } = useTranslation();
   // Thread mentions rank by recency as of when the composer mounted.
@@ -248,6 +257,11 @@ export function useComposerMenuItems({
           excludeThreadId: activeThreadId,
           query: pathTriggerQuery,
           now,
+        }),
+        ...matchComposerModelItems({
+          instanceEntries: modelMentions?.instanceEntries ?? [],
+          modelOptionsByInstance: modelMentions?.modelOptionsByInstance ?? new Map<never, never>(),
+          query: pathTriggerQuery,
         }),
         ...matchComposerProjectItems({ projects, environmentId, query: pathTriggerQuery }).map(
           (item) => ({

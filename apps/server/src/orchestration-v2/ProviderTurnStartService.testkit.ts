@@ -35,6 +35,9 @@ export const layer = Layer.mergeAll(
   Layer.mock(GitWorkflow.GitWorkflowService)({
     pruneWorktrees: () => Effect.void,
     createWorktree: () => Effect.succeed({} as never),
+    removeKeepingHead: (_input, removal) => removal,
+    findSavedWorktreeHead: () => Effect.succeed(null),
+    forgetWorktreeHead: () => Effect.void,
   }),
   Layer.mock(ProjectService.ProjectService)({
     getById: () => Effect.succeedNone,

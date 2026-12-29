@@ -17,6 +17,7 @@ import {
   ThreadId,
   TerminalCwdNotFoundError,
   retainedTerminalHistory,
+  retainTerminalSnapshotHistory,
   SecretProviderId,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
@@ -361,7 +362,6 @@ function retainedHistory(text: string, maxLines: number, maxBytes = Infinity): s
   if (terminated) lines.pop();
   const retained = lines.slice(Math.max(0, lines.length - maxLines)).join("\n");
   const capped = terminated ? `${retained}\n` : retained;
-  if (Buffer.byteLength(capped) <= maxBytes) return capped;
   const points = Array.from(capped);
   let start = points.length;
   let bytes = 0;
@@ -371,7 +371,11 @@ function retainedHistory(text: string, maxLines: number, maxBytes = Infinity): s
     bytes += next;
     start -= 1;
   }
-  return points.slice(start).join("");
+  const kept = points.slice(start).join("");
+  if (maxLines <= 0 || maxBytes <= 0) return kept;
+  // A cut inside a control sequence drops the rest of that sequence too.
+  const state = terminalSequenceStateAfter(0, text, 0, text.length - kept.length);
+  return kept.slice(terminalSequenceEnd(state, kept));
 }
 
 it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequences, and clear", () => {
@@ -389,6 +393,10 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
     "\u001b[31m",
     "\u001b[0m",
     "\u001b]8;;url\u0007",
+    "\u001b]0;",
+    "\u001bP",
+    "\u0007",
+    "\u001b\\",
     "\ud83d",
     "\ude80",
   ];
@@ -399,7 +407,8 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
 
   for (const maxBytes of [0, 3, 8, 64, Infinity]) {
     for (const maxLines of [0, 1, 3, 5, 5_000]) {
-      let expected = retainedHistory("before\ninitial\n", maxLines, maxBytes);
+      let full = "before\ninitial\n";
+      let expected = retainedHistory(full, maxLines, maxBytes);
       const history = new TerminalManager.BoundedTerminalHistory(
         maxLines,
         "before\ninitial\n",
@@ -410,12 +419,13 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
       for (let step = 0; step < 300; step += 1) {
         if (step % 73 === 0) {
           history.clear();
-          expected = "";
-          expect(history.value()).toBe(expected);
+          full = "";
+          expect(history.value()).toBe("");
         }
         const chunk = nextFragment() + nextFragment();
         history.append(chunk);
-        expected = retainedHistory(expected + chunk, maxLines, maxBytes);
+        full += chunk;
+        expected = retainedHistory(full, maxLines, maxBytes);
         expect(history.value()).toBe(expected);
       }
     }
@@ -447,6 +457,52 @@ it("bounds long partial lines and joins surrogate pairs across chunk boundaries"
     expect(history.value()).toBe(expected);
     expect(Buffer.byteLength(history.value())).toBeLessThanOrEqual(maxBytes);
   }
+});
+
+it("keeps parser state across evicted chunks and tail snapshots", () => {
+  const cases = [
+    { name: "CSI", sequence: "\u001b[3m" },
+    { name: "OSC", sequence: "\u001b]0;title\u0007" },
+    { name: "DCS", sequence: "\u001bPqdata\u001b\\" },
+  ] as const;
+  for (const { name, sequence } of cases) {
+    const raw = "x".repeat(16381) + sequence + "READY";
+    const sanitized = TerminalManager.sanitizeTerminalHistoryChunk("", raw);
+    expect(sanitized.pendingControlSequence, name).toBe("");
+    const history = new TerminalManager.BoundedTerminalHistory(100, sanitized.visibleText);
+    const cold = history.tail(6);
+    expect(cold.history.endsWith("READY"), name).toBe(true);
+    expect(cold.prefixState, name).not.toBe(0);
+    expect(retainTerminalSnapshotHistory(cold.history, 6, cold.prefixState), name).toEqual({
+      history: "READY",
+    });
+    const zeroCold = history.tail(0);
+    expect(zeroCold.history, name).toBe("");
+    expect(retainTerminalSnapshotHistory(zeroCold.history, 0, zeroCold.prefixState), name).toEqual({
+      history: "",
+    });
+    expect(
+      retainTerminalSnapshotHistory(history.value(), 6, history.tail(6).prefixState),
+      name,
+    ).toEqual({ history: "READY" });
+    const cached = history.tail(6);
+    expect(retainTerminalSnapshotHistory(cached.history, 6, cached.prefixState), name).toEqual({
+      history: "READY",
+    });
+    const zeroCached = history.tail(0);
+    expect(
+      retainTerminalSnapshotHistory(zeroCached.history, 0, zeroCached.prefixState),
+      name,
+    ).toEqual({ history: "" });
+  }
+  const pending = "x".repeat(16381) + "\u001b]0;title";
+  const history = new TerminalManager.BoundedTerminalHistory(100, pending);
+  const zero = history.tail(0);
+  expect(zero.history).toBe("");
+  expect(retainTerminalSnapshotHistory(zero.history, 0, zero.prefixState)).toEqual({
+    history: "",
+    historySequenceState: zero.prefixState,
+  });
 });
 
 it("stops holding a control sequence that outgrows its limit", () => {
@@ -596,6 +652,7 @@ it.layer(
                 layerNoTaskFolders,
                 Layer.mock(GitWorkflowService.GitWorkflowService)({
                   pruneWorktrees: () => Effect.void,
+                  findSavedWorktreeHead: () => Effect.succeed(null),
                   listLocalBranchNames: () => Effect.succeed(["feature"]),
                   createWorktree: () =>
                     Effect.gen(function* () {
@@ -3434,20 +3491,64 @@ it.layer(
     }),
   );
 
-  it.effect("gives terminal shells a UTF-8 character locale when the server has none", () =>
+  it.effect.each([
+    {
+      name: "drops the npm prefix of the nvm Node that started T3",
+      platform: "linux" as const,
+      execPath: "/home/user/.nvm/versions/node/v22/bin/node",
+      prefix: "/home/user/.nvm/versions/node/v22",
+      kept: false,
+    },
+    {
+      name: "drops the npm prefix of the Homebrew Node that started T3",
+      platform: "darwin" as const,
+      execPath: "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      prefix: "/opt/homebrew",
+      kept: false,
+    },
+    {
+      name: "keeps an npm prefix the user set",
+      platform: "linux" as const,
+      execPath: "/home/user/.nvm/versions/node/v22/bin/node",
+      prefix: "/home/user/custom-prefix",
+      kept: true,
+    },
+  ])("$name", ({ platform, execPath, prefix, kept }) =>
     Effect.gen(function* () {
-      // launchd and systemd start the background service with no LANG or LC_*.
       const { manager, ptyAdapter } = yield* createManager(5, {
-        env: { PATH: "/usr/bin:/bin", TEST_TERMINAL_KEEP: "keep-me" },
-      });
+        env: { npm_node_execpath: execPath, npm_config_prefix: prefix },
+      }).pipe(Effect.provide(layerWithHostPlatform(platform)));
       yield* manager.open(openInput());
       const env = ptyAdapter.spawnInputs[0]?.env;
-      expect(env).toBeDefined();
-      if (!env) return;
+      expect(env?.npm_config_prefix).toBe(kept ? prefix : undefined);
+    }),
+  );
 
-      const characterLocale = env.LC_ALL || env.LC_CTYPE || env.LANG;
-      expect(characterLocale).toMatch(/UTF-?8/i);
-    }).pipe(Effect.provide(layerWithHostPlatform("darwin"))),
+  it.effect.each([
+    ["darwin", false, "en_US.UTF-8"],
+    ["linux", true, "C.UTF-8"],
+    ["linux", false, undefined],
+  ] as const)(
+    "a %s server with no locale, C.UTF-8 installed: %s, gives terminal shells %s",
+    ([platform, installed, expected]) =>
+      Effect.gen(function* () {
+        // launchd and systemd start the background service with no LANG or LC_*.
+        const fs = yield* FileSystem.FileSystem;
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env: { PATH: "/usr/bin:/bin" },
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            exists: (path) =>
+              path === "/usr/lib/locale/C.utf8/LC_CTYPE"
+                ? Effect.succeed(installed)
+                : fs.exists(path),
+          }),
+        );
+        yield* manager.open(openInput());
+        expect(ptyAdapter.spawnInputs).toHaveLength(1);
+        expect(ptyAdapter.spawnInputs[0]?.env.LC_CTYPE).toBe(expected);
+      }).pipe(Effect.provide(layerWithHostPlatform(platform))),
   );
 
   it.effect("strips AppImage runtime env from terminal sessions", () =>
@@ -4628,6 +4729,51 @@ it.layer(
     }),
   );
 
+  it.effect.each([
+    { writer: "no viewer", resent: false },
+    { writer: "a refused caller", resent: true },
+    { writer: "an unattached viewer", resent: true },
+  ])("a write from $writer leaves a missed query to resend: $resent", ({ writer, resent }) =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit: 1024 });
+      const input = openInput();
+      yield* manager.open(input);
+      const process = ptyAdapter.processes[0]!;
+      const query = "\u001b]11;?\u001b\\";
+      const isOutput = (text: string) => (event: TerminalAttachStreamEvent) =>
+        event.type === "output" && event.data.includes(text);
+      const pullUntil = Effect.fnUntraced(function* <E>(
+        pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
+        done: (event: TerminalAttachStreamEvent) => boolean,
+      ) {
+        const events: TerminalAttachStreamEvent[] = [];
+        while (!events.some(done)) events.push(...(yield* pull));
+        return events;
+      });
+
+      const web = yield* Stream.toPull(manager.attachOutputStream(input, "web"));
+      yield* web;
+      // Overflow the web stream so it misses the query that follows.
+      yield* publishPastOutputBudget(manager, process);
+      const mobile = yield* Stream.toPull(manager.attachOutputStream(input, "mobile"));
+      yield* mobile;
+      process.emitData(query);
+      yield* pullUntil(mobile, isOutput(query));
+
+      const write = { threadId: input.threadId, terminalId: input.terminalId, data: "ls\r" };
+      if (writer === "a refused caller") {
+        expect(yield* manager.writeAuthorized(write, Effect.succeed(false))).toBe(false);
+      } else {
+        yield* manager.write(write, writer === "no viewer" ? undefined : "unattached");
+      }
+
+      const recovered = yield* pullUntil(web, (event) => event.type === "snapshot");
+      process.emitData("done");
+      recovered.push(...(yield* pullUntil(web, isOutput("done"))));
+      expect(recovered.some(isOutput(query))).toBe(resent);
+    }),
+  );
+
   it.effect("does not resend queries a viewer missed while detached", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
@@ -4956,5 +5102,91 @@ it.layer(
         expect(caughtUp.history).toBe("");
         expect(caughtUp.sequence).toBe(missed.sequence);
       }),
+  );
+
+  it.effect.each(["attach", "observe"] as const)(
+    "keeps history parser state across a %s snapshot at chunk boundaries",
+    (viewer) =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        const input = openInput();
+        const live = yield* Stream.toPull(manager.attachOutputStream(input, "live"));
+        yield* live;
+        const process = ptyAdapter.processes[0]!;
+        process.emitData("x".repeat(16381));
+        yield* live;
+        process.emitData("\u001b[3m");
+        yield* live;
+        process.emitData("READY");
+        yield* live;
+
+        const openViewer = (maxHistoryBytes: number, supportsSnapshotSequenceState: boolean) => {
+          const viewerInput = { ...input, maxHistoryBytes, supportsSnapshotSequenceState };
+          return Stream.toPull(
+            viewer === "attach"
+              ? manager.attachOutputStream(viewerInput, "viewer")
+              : terminalOutputStream((listener, cleanup) =>
+                  manager.observeStream(viewerInput, listener, cleanup),
+                ),
+          );
+        };
+
+        for (const budget of [6, 0]) {
+          const pull = yield* openViewer(budget, true);
+          const [event] = yield* pull;
+          if (event?.type !== "snapshot") throw new Error("Expected a snapshot");
+          const wire = Schema.fromJsonString(TerminalAttachStreamEvent);
+          const decoded = yield* Schema.decodeEffect(wire)(yield* Schema.encodeEffect(wire)(event));
+          if (decoded.type !== "snapshot") throw new Error("Expected a snapshot");
+          if (budget === 6) {
+            expect(decoded.snapshot.history).toBe("READY");
+          } else {
+            expect(decoded.snapshot.history).toBe("");
+          }
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["attach", "observe"] as const)(
+    "keeps a pending OSC or DCS sequence across a %s snapshot and zero budget",
+    (viewer) =>
+      Effect.gen(function* () {
+        for (const [name, open, end] of [
+          ["OSC", "\u001b]0;title", "\u0007"],
+          ["DCS", "\u001bPqdata", "\u001b\\"],
+        ] as const) {
+          const { manager, ptyAdapter } = yield* createManager();
+          const input = openInput();
+          const live = yield* Stream.toPull(manager.attachOutputStream(input, "live"));
+          yield* live;
+          const process = ptyAdapter.processes[0]!;
+          process.emitData("before\r\n" + open);
+          yield* live;
+          const viewerInput = {
+            ...input,
+            maxHistoryBytes: 0,
+            supportsSnapshotSequenceState: true,
+          };
+          const viewerPull = yield* Stream.toPull(
+            viewer === "attach"
+              ? manager.attachOutputStream(viewerInput, "viewer")
+              : terminalOutputStream((listener, cleanup) =>
+                  manager.observeStream(viewerInput, listener, cleanup),
+                ),
+          );
+          const [event] = yield* viewerPull;
+          if (event?.type !== "snapshot") throw new Error(`Expected a snapshot for ${name}`);
+          const wire = Schema.fromJsonString(TerminalAttachStreamEvent);
+          const decoded = yield* Schema.decodeEffect(wire)(yield* Schema.encodeEffect(wire)(event));
+          if (decoded.type !== "snapshot") throw new Error("Expected a snapshot");
+          expect(decoded.snapshot.history, name).toBe("");
+          expect(decoded.snapshot.historySequenceState, name).toBeDefined();
+          const state = decoded.snapshot.historySequenceState!;
+          process.emitData(end + "READY");
+          const [output] = yield* viewerPull;
+          if (output?.type !== "output") throw new Error(`Expected output for ${name}`);
+          expect(output.data.slice(terminalSequenceEnd(state, output.data)), name).toBe("READY");
+        }
+      }).pipe(Effect.scoped),
   );
 });

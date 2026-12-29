@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveBaseDir } from "../os-jank.ts";
@@ -26,6 +27,7 @@ import {
   resolveCliAuthConfig,
   validateListenHost,
   validateLocalHost,
+  TtlFromString,
   type CliServerFlags,
 } from "./config.ts";
 
@@ -385,6 +387,16 @@ it.layer(NodeServices.layer)("local CLI configuration", (it) => {
 
       const error = yield* resolveWithEnv({ T3CODE_LOG_LEVEL: "bogus" }).pipe(Effect.flip);
       expect(String(error)).toContain("Invalid log level. Use one of:");
+    }),
+  );
+  it.effect("rejects TTLs whose expiry cannot be represented", () =>
+    Effect.gen(function* () {
+      const decode = Schema.decodeUnknownEffect(TtlFromString);
+      expect(yield* decode("5m")).toEqual(yield* decode("5m"));
+      for (const value of ["Infinity", "9999999999999999ms"]) {
+        const failure = yield* decode(value).pipe(Effect.flip);
+        expect(String(failure)).toContain("Invalid TTL");
+      }
     }),
   );
   it.effect("keeps trailing whitespace in the startup directory", () =>

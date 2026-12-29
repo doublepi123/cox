@@ -277,17 +277,21 @@ export const layer: Layer.Layer<
             sql`
               SELECT ${deletedThreadId}
               UNION
-              SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+              SELECT CASE WHEN json_valid(fork.payload_json)
+                THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
               FROM candidate
               JOIN orchestration_v2_projection_threads AS fork
                 ON fork.thread_id = candidate.thread_id
-              WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+              WHERE (CASE WHEN json_valid(fork.payload_json)
+                THEN json_extract(fork.payload_json, '$.forkedFrom.type') END) = 'run'
             `
       })
       SELECT thread.thread_id
       FROM candidate
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
       WHERE thread.deleted_at IS NOT NULL
+        -- A damaged thread row has no valid tombstone to leave, so its thread stays as it is.
+        AND json_valid(thread.payload_json)
         AND thread.thread_id NOT IN (SELECT thread_id FROM shown WHERE thread_id IS NOT NULL)
         -- Earlier effects still read the thread; a later purge or sweep takes it.
         AND NOT EXISTS (
@@ -319,9 +323,11 @@ export const layer: Layer.Layer<
               AND aggregate_kind = 'thread'
               AND stream_id = thread.thread_id
               AND event_type IN ('thread.created', 'thread.deleted')
-              AND json_extract(payload_json, '$.title') IS NOT ${DELETED_THREAD_TITLE}
+              AND CASE WHEN json_valid(payload_json)
+                THEN json_extract(payload_json, '$.title') IS NOT ${DELETED_THREAD_TITLE} END
           )`,
-                sql`json_type(thread.payload_json, '$.guestShare') IS NOT NULL`,
+                sql`(CASE WHEN json_valid(thread.payload_json)
+                  THEN json_type(thread.payload_json, '$.guestShare') END) IS NOT NULL`,
                 // An interrupted pass leaves events the purge does not keep.
                 sql`EXISTS (
                   SELECT 1 FROM orchestration_events
@@ -332,7 +338,8 @@ export const layer: Layer.Layer<
                     AND event_type NOT IN ('thread.created', 'thread.deleted')
                     AND NOT (
                       event_type = 'run.updated'
-                      AND json_extract(payload_json, '$.status') = 'running'
+                      AND CASE WHEN json_valid(payload_json)
+                        THEN json_extract(payload_json, '$.status') END = 'running'
                     )
                 )`,
                 // The purge deletes settled requests and clears a failed one's error.
@@ -393,6 +400,7 @@ export const layer: Layer.Layer<
             AND aggregate_kind = 'thread'
             AND stream_id = ${threadId}
             AND event_type IN ('thread.created', 'thread.deleted')
+            AND json_valid(payload_json)
             AND ${stillDeleted}
         `;
         // The head row only holds the stream's position, so any other head becomes the tombstone.
@@ -408,7 +416,8 @@ export const layer: Layer.Layer<
             )
             AND event_type NOT IN ('thread.created', 'thread.deleted')
             AND NOT (
-              event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+              event_type = 'run.updated' AND CASE WHEN json_valid(payload_json)
+                THEN json_extract(payload_json, '$.status') END = 'running'
             )
             AND ${stillDeleted}
         `;
@@ -433,7 +442,8 @@ export const layer: Layer.Layer<
               AND stream_id = ${threadId}
               AND event_type NOT IN ('thread.created', 'thread.deleted')
               AND NOT (
-                event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+                event_type = 'run.updated' AND CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.status') END = 'running'
               )
               AND sequence < (
                 SELECT MAX(sequence) FROM orchestration_events
@@ -458,6 +468,7 @@ export const layer: Layer.Layer<
         yield* sql`
           UPDATE orchestration_v2_effect_outbox
           SET payload_json = CASE
+            WHEN NOT json_valid(payload_json) THEN payload_json
             WHEN json_type(payload_json, '$.title') = 'text'
               THEN json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
             ELSE json_remove(payload_json, '$.feedback', '$.answers')
@@ -513,6 +524,7 @@ export const layer: Layer.Layer<
                 AND aggregate_kind = 'thread'
                 AND stream_id = ${threadId}
                 AND event_type IN ('thread.created', 'thread.deleted')
+                AND json_valid(payload_json)
             `;
             yield* sql`
               UPDATE orchestration_events
@@ -525,7 +537,8 @@ export const layer: Layer.Layer<
                 )
                 AND event_type NOT IN ('thread.created', 'thread.deleted')
                 AND NOT (
-                  event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+                  event_type = 'run.updated' AND CASE WHEN json_valid(payload_json)
+                    THEN json_extract(payload_json, '$.status') END = 'running'
                 )
             `;
             for (const table of DELETED_THREAD_CONTENT_TABLES) {
@@ -539,7 +552,8 @@ export const layer: Layer.Layer<
                 AND stream_id = ${threadId}
                 AND event_type NOT IN ('thread.created', 'thread.deleted')
                 AND NOT (
-                  event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+                  event_type = 'run.updated' AND CASE WHEN json_valid(payload_json)
+                    THEN json_extract(payload_json, '$.status') END = 'running'
                 )
                 AND sequence < (
                   SELECT MAX(sequence) FROM orchestration_events
@@ -556,6 +570,7 @@ export const layer: Layer.Layer<
             yield* sql`
               UPDATE orchestration_v2_effect_outbox
               SET payload_json = CASE
+                WHEN NOT json_valid(payload_json) THEN payload_json
                 WHEN json_type(payload_json, '$.title') = 'text'
                   THEN json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
                 ELSE json_remove(payload_json, '$.feedback', '$.answers')
@@ -646,17 +661,21 @@ export const layer: Layer.Layer<
             CASE
               WHEN event.application_event_version = 2
                 AND event.event_type IN ('message.updated', 'node.updated')
-              THEN json_extract(event.payload_json, '$.id')
+              THEN CASE WHEN json_valid(event.payload_json)
+                THEN json_extract(event.payload_json, '$.id') END
               WHEN event.application_event_version = 2
                 AND event.event_type = 'turn-item.updated'
                 AND event.command_id IS NULL
-                AND json_extract(event.payload_json, '$.type') <> 'subagent'
-              THEN json_extract(event.payload_json, '$.id')
+                AND CASE WHEN json_valid(event.payload_json)
+                  THEN json_extract(event.payload_json, '$.type') END <> 'subagent'
+              THEN CASE WHEN json_valid(event.payload_json)
+                THEN json_extract(event.payload_json, '$.id') END
               WHEN event.application_event_version = 2
                 AND event.event_type = 'thread.pull-request-link-updated'
-              THEN json_array(json_extract(event.payload_json, '$.host'),
-                json_extract(event.payload_json, '$.repository'),
-                json_extract(event.payload_json, '$.number'))
+              THEN CASE WHEN json_valid(event.payload_json)
+                THEN json_array(json_extract(event.payload_json, '$.host'),
+                  json_extract(event.payload_json, '$.repository'),
+                  json_extract(event.payload_json, '$.number')) END
               ELSE NULL
             END AS entity_id,
             CASE

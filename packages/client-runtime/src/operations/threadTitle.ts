@@ -1,4 +1,5 @@
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
 import type { ChatAttachment } from "@t3tools/contracts";
 import {
   assistantCitationsToPlainText,
@@ -28,8 +29,12 @@ export function threadTitleTextFromPrompt(value: string): string {
     return reference.label;
   });
   return (
-    normalizeTitleSeed(composerFileLinksToPlainText(prose)) ||
-    (imageIds.size > 0 ? (imageIds.size === 1 ? "Attached image" : "Attached images") : "")
+    normalizeTitleSeed(
+      composerModelMentionsToPlainText(
+        composerFileLinksToPlainText(prose),
+        (_source, { model }) => model,
+      ),
+    ) || (imageIds.size > 0 ? (imageIds.size === 1 ? "Attached image" : "Attached images") : "")
   );
 }
 

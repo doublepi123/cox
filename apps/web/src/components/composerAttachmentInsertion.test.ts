@@ -238,6 +238,13 @@ it.each([
 
 it.each([
   {
+    name: "the caret on the empty line below a divider",
+    content: [{ type: "horizontalRule" }, { type: "paragraph" }],
+    select: (editor: Editor) => editor.commands.setTextSelection(2),
+    chip: true,
+    prompt: `---\n${formatInlineContextReference(image)} `,
+  },
+  {
     name: "a Select All",
     content: [{ type: "paragraph", content: [{ type: "text", text: "Draft" }] }],
     select: (editor: Editor) => editor.commands.selectAll(),

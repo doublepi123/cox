@@ -1,11 +1,12 @@
 import { ProviderInstanceId, type ServerProviderModel } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { applyServerSettingsPatch, resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   bulkHideModels,
   foldProviderModels,
+  forgetModelPatch,
   hideModelsPatch,
   listProviderModels,
   moveProviderModel,
@@ -91,5 +92,29 @@ describe("provider models", () => {
     const answered = settleModelWrite(sent, patch, settings);
     expect(outstandingModelWrites(answered, settings)).toBe(answered);
     expect(outstandingModelWrites(answered, applyServerSettingsPatch(settings, patch))).toEqual([]);
+  });
+
+  it("keeps the other favorites a device saved when a custom model is removed first", () => {
+    const provider = ProviderInstanceId.make("opencode");
+    const favorites = ["my-custom", "retained"].map((slug) => ({ provider, model: slug }));
+    const settings = { ...DEFAULT_SERVER_SETTINGS, favorites: null };
+    const patch = forgetModelPatch(
+      settings,
+      [],
+      provider,
+      {
+        models: [model("retained")],
+        hiddenModels: [],
+        modelOrder: [],
+        favoriteModels: ["my-custom", "retained"],
+        favorites,
+      },
+      { lists: null, favorites: null },
+      "my-custom",
+    );
+    const saved = applyServerSettingsPatch(settings, patch ?? {});
+    expect(resolveModelPreferences(saved, { favorites }).favorites).toEqual([
+      { provider, model: "retained" },
+    ]);
   });
 });

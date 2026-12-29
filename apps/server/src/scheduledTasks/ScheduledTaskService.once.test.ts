@@ -1,6 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ScheduledTaskUpsertInput, ThreadId } from "@t3tools/contracts";
+import {
+  MessageId,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ScheduledTaskUpsertInput,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -8,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -261,5 +271,283 @@ it.effect("saving a new runAt re-arms a fired once task", () =>
     const fired = yield* h.listedTask;
     assert.isFalse(fired.enabled);
     assert.isNull(fired.nextRunAt);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+const makeRetryHarness = Effect.fn("Once.test.makeRetryHarness")(function* (delayed = false) {
+  const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+  const retries = yield* Ref.make<ReadonlyArray<RunId>>([]);
+  const ticks = yield* Ref.make<ReadonlyMap<string, Effect.Effect<void>>>(new Map());
+  const phase = yield* Ref.make<"failed" | "completed">("failed");
+  const project = ProjectId.make(projectId);
+  const threadId = ThreadId.make("thread:retry");
+  const runId = RunId.make("run:retry");
+  const dispatchedMessage = yield* Ref.make(MessageId.make("message:retry"));
+  const at = DateTime.makeUnsafe("2026-11-10T12:05:01.000Z");
+  const runFor = (status: "failed" | "completed", messageId: MessageId) => ({
+    id: runId,
+    threadId,
+    ordinal: 1,
+    provider: "codex",
+    status,
+    requestedAt: at,
+    completedAt: at,
+    rootNodeId: "node:root",
+    userMessageId: messageId,
+  });
+  const failureItem = {
+    id: TurnItemId.make("turn-item:error"),
+    type: "error",
+    status: "failed",
+    runId,
+    nodeId: "node:root",
+    ordinal: 1,
+    updatedAt: at,
+    failure: {
+      class: "validation_error",
+      message: "Workspace preparation failed",
+      code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+      retryable: true,
+    },
+  };
+  const dependencies = Layer.mergeAll(
+    NodeCrypto.layer,
+    Layer.succeed(Scheduler.Scheduler, {
+      register: Effect.fn("Once.test.register")(function* <E, R>(
+        name: string,
+        tick: Effect.Effect<void, E, R>,
+      ) {
+        const context = yield* Effect.context<R>();
+        yield* Ref.update(ticks, (previous) =>
+          new Map(previous).set(name, tick.pipe(Effect.provideContext(context), Effect.orDie)),
+        );
+      }),
+    }),
+    Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+      launch: (input) => {
+        const message = input.initialMessage!;
+        const scheduledTaskId = message.scheduledTaskId!;
+        return Ref.set(dispatchedMessage, message.messageId!).pipe(
+          Effect.andThen(Ref.update(calls, (previous) => [...previous, scheduledTaskId])),
+          Effect.as({ threadId, resumed: false } as never),
+        );
+      },
+      retryPreparation: (input) =>
+        Ref.update(retries, (previous) => [...previous, input.runId]).pipe(
+          Effect.andThen(Ref.set(phase, "completed")),
+          Effect.as({ sequence: 0, storedEvents: [] } as never),
+        ),
+    }),
+    Layer.mock(ThreadManagementService.ThreadManagementService)({
+      getThreadShell: () =>
+        Effect.succeed({
+          projectId: project,
+          threadId,
+          archivedAt: null,
+          deletedAt: null,
+          limitRecovery: null,
+        } as never),
+      getThreadRecords: () =>
+        Effect.gen(function* () {
+          const messageId = yield* Ref.get(dispatchedMessage);
+          return { messages: [{ id: messageId, runId }] } as never;
+        }),
+      getProjectThreadRecords: (_thread, sections) =>
+        Effect.gen(function* () {
+          const currentPhase = yield* Ref.get(phase);
+          const messageId = yield* Ref.get(dispatchedMessage);
+          const requested = sections as ReadonlyArray<string>;
+          return {
+            messages: requested.includes("messages") ? [{ id: messageId, runId }] : [],
+            runs: requested.includes("runs")
+              ? [runFor(currentPhase === "completed" ? "completed" : "failed", messageId)]
+              : [],
+            turnItems: requested.includes("turnItems") ? [failureItem] : [],
+            providerThreads: [],
+          } as never;
+        }),
+      getThreadEventSequence: () => Effect.succeed(0),
+      streamStoredEventsFrom: () => Stream.never,
+      waitForThread: () =>
+        Effect.gen(function* () {
+          if (delayed) yield* Effect.sleep("5 seconds");
+          const currentPhase = yield* Ref.get(phase);
+          const messageId = yield* Ref.get(dispatchedMessage);
+          return {
+            threadId,
+            run: runFor(currentPhase === "completed" ? "completed" : "failed", messageId),
+            timedOut: false,
+          } as never;
+        }),
+    }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/projects",
+      isScratchProject: () => Effect.succeed(false),
+    }),
+    Layer.mock(SecretRequests.SecretRequests)({}),
+  );
+  const service = Context.get(
+    yield* Layer.build(ScheduledTaskService.layer.pipe(Layer.provide(dependencies))),
+    ScheduledTaskService.ScheduledTaskService,
+  );
+  const onceInput = (id: string, runAt: string) => ({
+    ...baseInput,
+    id,
+    schedule: { type: "once" as const, runAt },
+  });
+  const save = (id: string, runAt: string) =>
+    decodeInput(onceInput(id, runAt)).pipe(Effect.flatMap(service.upsert));
+  const tick = Effect.gen(function* () {
+    const tick = (yield* Ref.get(ticks)).get("scheduled-tasks");
+    if (!tick) return yield* Effect.die("Missing scheduled-task source");
+    yield* tick;
+    yield* TestClock.adjust(0);
+  });
+  return { service, save, tick, calls, retries, sql: yield* SqlClient.SqlClient };
+});
+
+it.effect("a scheduled one-time failure retries preparation once and launches nothing twice", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse(initialTime));
+    const h = yield* makeRetryHarness();
+    const { task } = yield* h.save("task:once-retry", initialRunAt);
+    yield* TestClock.setTime(Date.parse(initialRunAt));
+    yield* h.tick;
+    yield* TestClock.adjust(0);
+    const waiting = (yield* h.service.list()).tasks.find((candidate) => candidate.id === task.id);
+    if (waiting === undefined) return assert.fail();
+    assert.isFalse(waiting.enabled);
+    assert.isNotNull(waiting.nextRunAt);
+    assert.lengthOf(yield* Ref.get(h.calls), 1);
+    assert.isEmpty(yield* Ref.get(h.retries));
+
+    yield* TestClock.setTime(Date.parse(waiting.nextRunAt!));
+    yield* h.tick;
+    yield* TestClock.adjust(0);
+    assert.deepEqual(yield* Ref.get(h.retries), [RunId.make("run:retry")]);
+    assert.lengthOf(yield* Ref.get(h.calls), 1);
+    assert.isEmpty((yield* h.service.list()).tasks);
+    yield* TestClock.adjust("2 hours");
+    yield* h.tick;
+    assert.lengthOf(yield* Ref.get(h.calls), 1);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each(["pause", "edit", "noChange"] as const)(
+  "revokes a delayed preparation retry on %s before the failure arrives",
+  (action) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(initialTime));
+      const h = yield* makeRetryHarness(true);
+      const { task } = yield* h.save("task:race", initialRunAt);
+      yield* TestClock.setTime(Date.parse(initialRunAt));
+      yield* h.tick;
+      const [during] = (yield* h.service.list()).tasks;
+      assert.equal(during?.lastRunStatus, "succeeded");
+      assert.isNull(during?.nextRunAt);
+      assert.isFalse(during?.enabled);
+      yield* TestClock.adjust("1 second");
+      if (action === "pause") {
+        yield* h.service.setEnabled({ id: task.id, enabled: false });
+      } else if (action === "edit") {
+        yield* decodeInput({
+          ...baseInput,
+          id: task.id,
+          title: "Changed",
+          enabled: false,
+          schedule: { type: "once", runAt: initialRunAt },
+        }).pipe(Effect.flatMap(h.service.upsert));
+      }
+      yield* TestClock.adjust("7 seconds");
+      const [after] = (yield* h.service.list()).tasks;
+      assert.equal(after?.lastRunStatus, "failed");
+      if (action === "noChange") {
+        assert.isNotNull(after?.nextRunAt);
+      } else {
+        assert.isNull(after?.nextRunAt);
+      }
+      yield* TestClock.adjust("2 minutes");
+      yield* h.tick;
+      assert.lengthOf(yield* Ref.get(h.retries), action === "noChange" ? 1 : 0);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each(["pause", "edit", "noChange"] as const)(
+  "revokes a same-millisecond delayed preparation retry on %s",
+  (action) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(initialTime));
+      const h = yield* makeRetryHarness(true);
+      const { task } = yield* h.save("task:same-tick", initialRunAt);
+      yield* TestClock.setTime(Date.parse(initialRunAt));
+      yield* h.tick;
+      if (action === "pause") {
+        yield* h.service.setEnabled({ id: task.id, enabled: false });
+      } else if (action === "edit") {
+        yield* decodeInput({
+          ...baseInput,
+          id: task.id,
+          title: "Changed",
+          enabled: false,
+          schedule: { type: "once", runAt: initialRunAt },
+        }).pipe(Effect.flatMap(h.service.upsert));
+      }
+      yield* TestClock.adjust("7 seconds");
+      const [after] = (yield* h.service.list()).tasks;
+      assert.equal(after?.lastRunStatus, "failed");
+      assert.equal(after?.nextRunAt === null, action !== "noChange");
+      yield* TestClock.adjust("2 minutes");
+      yield* h.tick;
+      assert.lengthOf(yield* Ref.get(h.retries), action === "noChange" ? 1 : 0);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("editing a one-time task clears its armed preparation retry", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse(initialTime));
+    const h = yield* makeRetryHarness();
+    const { task } = yield* h.save("task:once-edit-retry", initialRunAt);
+    yield* TestClock.setTime(Date.parse(initialRunAt));
+    yield* h.tick;
+    yield* TestClock.adjust(0);
+    const waiting = (yield* h.service.list()).tasks.find((candidate) => candidate.id === task.id);
+    if (waiting?.nextRunAt == null) return assert.fail();
+    const edited = yield* h.service.upsert({
+      id: task.id,
+      title: "Edited retry task",
+      prompt: "Updated prompt.",
+      enabled: false,
+      schedule: { type: "once", runAt: initialRunAt },
+      projectId: ProjectId.make(projectId),
+      threadMode: "new_thread",
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    });
+    assert.isNull(edited.task.nextRunAt);
+    yield* TestClock.setTime(Date.parse(waiting.nextRunAt));
+    yield* h.tick;
+    assert.isEmpty(yield* Ref.get(h.retries));
+    assert.lengthOf(yield* Ref.get(h.calls), 1);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("disabling a one-time task clears its armed preparation retry", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse(initialTime));
+    const h = yield* makeRetryHarness();
+    const { task } = yield* h.save("task:once-disable-retry", initialRunAt);
+    yield* TestClock.setTime(Date.parse(initialRunAt));
+    yield* h.tick;
+    yield* TestClock.adjust(0);
+    const waiting = (yield* h.service.list()).tasks.find((candidate) => candidate.id === task.id);
+    if (waiting?.nextRunAt == null) return assert.fail();
+    const disabled = yield* h.service.setEnabled({ id: task.id, enabled: false });
+    assert.isNull(disabled.task.nextRunAt);
+    yield* TestClock.setTime(Date.parse(waiting.nextRunAt));
+    yield* h.tick;
+    assert.isEmpty(yield* Ref.get(h.retries));
+    assert.lengthOf(yield* Ref.get(h.calls), 1);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

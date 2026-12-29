@@ -130,6 +130,7 @@ import {
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_FILE_CHANGE_TOOLS,
   PI_T3_SERVICE_TIER_COMMAND,
+  PI_T3_INLINE_CONTEXT_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./thinkingCapabilities.ts";
 import {
@@ -751,6 +752,7 @@ interface PiUnreadSteer {
 }
 
 interface PiPromptSend {
+  readonly inlineContextLength?: number;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly kind: "turn_start" | "steer";
   readonly record: PiRpcRecord;
@@ -1168,6 +1170,17 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         if (nativeCompacting) {
           heldPrompts.push(prompt);
           return;
+        }
+        if (
+          PI_PROVIDER === "pi" &&
+          prompt.inlineContextLength &&
+          typeof prompt.record.message === "string"
+        ) {
+          yield* connection.send({
+            type: "prompt",
+            id: `${prompt.providerTurnId}-inline-context`,
+            message: `/${PI_T3_INLINE_CONTEXT_COMMAND} ${prompt.inlineContextLength} ${prompt.record.message.length}`,
+          });
         }
         yield* connection.send(prompt.record);
         pendingPromptResponses.push(prompt);
@@ -6504,6 +6517,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 yield* sendPrompt({
                   providerTurnId: providerTurn.id,
                   kind: "turn_start",
+                  ...(turnInput.inlineContextLength
+                    ? { inlineContextLength: turnInput.inlineContextLength }
+                    : {}),
                   record: {
                     type: "prompt",
                     message: payload.message,

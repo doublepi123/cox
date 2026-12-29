@@ -150,6 +150,7 @@ describe("project query refresh", () => {
       error: null,
       isPending: true,
       searchedQuery: "previous",
+      searchedTarget: { environmentId, cwd: "/repo", query: "previous", kind: "file" },
     } as never);
 
     const result = useProjectFilePickerQuery(environmentId, "/repo", "previously", 20);
@@ -157,6 +158,12 @@ describe("project query refresh", () => {
     expect(result.entries).toBe(entries);
     expect(result.isPending).toBe(true);
     expect(result.matchedQuery).toBe("previous");
+    expect(useProjectFilePickerQuery(environmentId, "/other", "previously", 20)).toEqual({
+      entries: [],
+      error: null,
+      isPending: true,
+      matchedQuery: "",
+    });
   });
 
   it("does not query or expose optimistic file contents without read permission", () => {

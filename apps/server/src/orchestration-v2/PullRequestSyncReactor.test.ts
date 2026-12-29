@@ -834,6 +834,44 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("saves a merged link once when the host reports another address", () =>
+    Effect.gen(function* () {
+      const linkUrl = (number: number) => `http://127.0.0.1:3000/owner/repository/pulls/${number}`;
+      const subpathUrl = "http://127.0.0.1:3000/gitea/owner/repository/pulls/6";
+      const linkedThread = (id: string, number: number) =>
+        makeThread(id, {
+          pullRequests: [makeLink(number, null, { host: "127.0.0.1:3000", url: linkUrl(number) })],
+        });
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([linkedThread("other-host", 5), linkedThread("subpath", 6)]),
+        summary: (input) =>
+          Effect.succeed(
+            makeSummary(input, {
+              provider: SourceControlProviderKind.make("forgejo"),
+              url: input.number === 5 ? "http://forgejo:3000/owner/repository/pulls/5" : subpathUrl,
+              state: "merged",
+              mergedAt: "2026-08-27T00:00:00.000Z",
+            }),
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        const first = yield* Ref.get(fixture.syncCommands);
+        assert.strictEqual(first.length, 2);
+        const urlOf = (number: number) => {
+          const command = first.find((candidate) => candidate.number === number);
+          return command === undefined ? undefined : Reflect.get(command, "url");
+        };
+        assert.strictEqual(urlOf(5), undefined);
+        assert.strictEqual(urlOf(6), subpathUrl);
+        yield* Ref.update(fixture.snapshots, (snapshot) => applySync(snapshot, first));
+        yield* sweepAgain(fixture, reactor);
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 2);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("dispatches nothing when the host snapshot is unchanged", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1997,6 +2035,12 @@ describe("PullRequestSyncReactor", () => {
       input: "# <<EOF\ngh pr create --fill\ntrue",
       output: "https://github.com/owner/repository/pull/32",
       linked: [32],
+    },
+    {
+      name: "a create that unsets a token for the command",
+      input: "env -u GITHUB_TOKEN gh pr create --fill",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
     },
     {
       name: "a create whose quoted heredoc body has a lone quote and mentions a listing command",

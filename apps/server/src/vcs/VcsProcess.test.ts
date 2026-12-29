@@ -53,6 +53,36 @@ const captureProcessResult = (
   );
 
 describe("VcsProcess.run", () => {
+  it.effect("runs glab without usage telemetry", () =>
+    Effect.gen(function* () {
+      const environments: Array<ProcessRunner.ProcessRunInput["env"]> = [];
+      const service = yield* VcsProcess.make.pipe(
+        Effect.provideService(
+          ProcessRunner.ProcessRunner,
+          ProcessRunner.ProcessRunner.of({
+            run: (input) =>
+              Effect.sync(() => {
+                environments.push(input.env);
+                return {
+                  stdout: "",
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }),
+          }),
+        ),
+      );
+
+      yield* service.run({ ...baseInput, command: "glab", args: ["mr", "list"] });
+      expect(environments).toEqual([expect.objectContaining({ GLAB_SEND_TELEMETRY: "false" })]);
+    }),
+  );
+
   it.effect("explains a locked Git index and allows restore after the lock is released", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

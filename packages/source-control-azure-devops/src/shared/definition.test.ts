@@ -11,6 +11,18 @@ import { definition } from "./definition.ts";
 const parse = (url: string) => definition.parseChangeRequestUrl(new URL(url));
 
 describe("Azure DevOps change request URLs", () => {
+  it("canonicalizes a legacy host that repeats its organization", () => {
+    const registry = makeSourceControlDefinitionRegistry([definition]);
+    expect(registry.canonicalRepositoryKey("org.visualstudio.com/org/project/_git/repo")).toBe(
+      "dev.azure.com/org/project/_git/repo",
+    );
+    expect(registry.canonicalRepositoryKey("org.visualstudio.com/org/_git/repo")).toBe(
+      "dev.azure.com/org/org/_git/repo",
+    );
+    expect(registry.canonicalRepositoryKey("org.visualstudio.com/other/project/_git/repo")).toBe(
+      "org.visualstudio.com/other/project/_git/repo",
+    );
+  });
   it("reads both hosted URL forms", () => {
     expect(parse("https://dev.azure.com/acme/platform/_git/t3code/pullrequest/17")).toEqual({
       host: "dev.azure.com",
@@ -162,6 +174,7 @@ describe("Azure DevOps repository keys", () => {
   it("gives a project with spaces in its name the same key over SSH as over HTTPS", () => {
     for (const remote of [
       "git@ssh.dev.azure.com:v3/Org/My Project/My Repo",
+      "git@ssh.dev.azure.com:v3/Org/My%20Project/My%20Repo",
       "ssh.dev.azure.com:v3/Org/My Project/My Repo",
       "https://dev.azure.com/Org/My%20Project/_git/My%20Repo",
     ]) {

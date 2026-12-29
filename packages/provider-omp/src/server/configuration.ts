@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { PiRpcError } from "@t3tools/provider-pi/server";
 
 import { OMP_MINIMUM_VERSION } from "./compatibility.ts";
@@ -22,6 +23,8 @@ export { OMP_INSTALL_SPEC, OMP_MINIMUM_VERSION, isSupportedOmpVersion } from "./
 export const OMP_VERSION = OMP_MINIMUM_VERSION;
 export const OMP_BUN_VERSION = "1.4.4";
 const CONFIG_VERSION_PROBE_TIMEOUT = Duration.seconds(4);
+const cliVersion = Symbol("ompCliVersion");
+type PreparedSettings = OmpSettings & { readonly [cliVersion]?: string | null };
 
 const API_KEY_VARIABLES: Readonly<Record<string, string>> = {
   anthropic: "ANTHROPIC_API_KEY",
@@ -45,6 +48,9 @@ const API_KEY_VARIABLES: Readonly<Record<string, string>> = {
   sarvam: "SARVAM_API_KEY",
   neuralwatt: "NEURALWATT_API_KEY",
   "fireworks-nexus": "FIREWORKS_NEXUS_API_KEY",
+  "stepfun-cn": "STEPFUN_CN_API_KEY",
+  "stepfun-plan": "STEPFUN_PLAN_API_KEY",
+  "stepfun-plan-cn": "STEPFUN_PLAN_CN_API_KEY",
 };
 
 function modelProvider(settings: OmpSettings): string | undefined {
@@ -55,11 +61,25 @@ export function ompApiKeyVariable(settings: OmpSettings): string | undefined {
   return API_KEY_VARIABLES[modelProvider(settings) ?? ""];
 }
 
+function needsStepFunVersion(settings: OmpSettings): boolean {
+  return /^stepfun-(?:cn|plan|plan-cn)$/.test(modelProvider(settings) ?? "");
+}
+
+function supportsCredentials(settings: PreparedSettings, version = settings[cliVersion]) {
+  return (
+    !needsStepFunVersion(settings) ||
+    (version != null &&
+      parseSemver(version) !== null &&
+      compareSemverVersions(version, "19.8.16") >= 0)
+  );
+}
+
 export function ompEnvironment(
-  settings: OmpSettings,
+  settings: PreparedSettings,
   environment: NodeJS.ProcessEnv,
+  version = settings[cliVersion],
 ): NodeJS.ProcessEnv {
-  const variable = ompApiKeyVariable(settings);
+  const variable = supportsCredentials(settings, version) ? ompApiKeyVariable(settings) : undefined;
   return {
     ...environment,
     ...(settings.agentDir?.trim() ? { PI_CODING_AGENT_DIR: settings.agentDir.trim() } : {}),
@@ -285,11 +305,14 @@ export function resolveOmpLaunchArgs(launchArgs: string): OmpLaunchArgsResolutio
   return { ok: true, args };
 }
 
-export function configuredOmpLaunchArgs(settings: OmpSettings): OmpLaunchArgsResolution {
+export function configuredOmpLaunchArgs(settings: PreparedSettings): OmpLaunchArgsResolution {
   const resolved = resolveOmpLaunchArgs(settings.launchArgs);
   if (!resolved.ok) return resolved;
   const invalid = validateOmpConfigSettings(settings);
   if (invalid !== undefined) return { ok: false, message: invalid };
+  if (!supportsCredentials(settings)) {
+    return { ok: false, message: "This StepFun provider requires Oh My Pi 19.8.16 or newer." };
+  }
   if (settings.apiKey?.trim() && !ompApiKeyVariable(settings))
     return {
       ok: false,
@@ -344,9 +367,10 @@ export const prepareOmpConfiguration = Effect.fn("prepareOmpConfiguration")(func
     agentDir,
     sessionDir: settings.sessionDir?.trim() || path.join(agentDir, "sessions"),
   };
-  const scoped = ompEnvironment(configured, environment);
   const needsVersion =
-    configured.thinkingTitles !== undefined || configured.taskCapEffortAtParent !== undefined;
+    configured.thinkingTitles !== undefined ||
+    configured.taskCapEffortAtParent !== undefined ||
+    needsStepFunVersion(configured);
   const resolvedVersion =
     version !== undefined
       ? version
@@ -365,6 +389,8 @@ export const prepareOmpConfiguration = Effect.fn("prepareOmpConfiguration")(func
             );
           })
         : null;
+  const prepared: PreparedSettings = { ...configured, [cliVersion]: resolvedVersion };
+  const scoped = ompEnvironment(prepared, environment);
   yield* ensureOmpPrivateDirectory(instanceDirectory, "Oh My Pi instance directory");
   yield* fs.makeDirectory(agentDir, { recursive: true });
   const configOverlayPath = yield* acquireOmpConfigOverlay(
@@ -376,6 +402,12 @@ export const prepareOmpConfiguration = Effect.fn("prepareOmpConfiguration")(func
   );
   const connect: typeof makeOmpRpcConnection = (options, runtime) =>
     Effect.gen(function* () {
+      if (!supportsCredentials(prepared)) {
+        return yield* new PiRpcError({
+          operation: "launch",
+          detail: "This StepFun provider requires Oh My Pi 19.8.16 or newer.",
+        });
+      }
       const disabled = yield* ompDisabledProviders(configured, agentDir, path, options);
       return yield* acquireOmpDiscoveryOverlay(disabled, instanceDirectory, path);
     }).pipe(
@@ -392,5 +424,5 @@ export const prepareOmpConfiguration = Effect.fn("prepareOmpConfiguration")(func
         makeOmpRpcConnection({ ...options, args: [...options.args, "--config", file] }, runtime),
       ),
     );
-  return { settings: configured, environment: scoped, configOverlayPath, connect };
+  return { settings: prepared, environment: scoped, configOverlayPath, connect };
 });

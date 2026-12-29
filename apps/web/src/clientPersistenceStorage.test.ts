@@ -69,23 +69,38 @@ describe("clientPersistenceStorage", () => {
     ).rejects.toThrow();
     expect(testWindow.localStorage.getItem(key)).toBe("broken");
   });
-  it.each(["not-json", '{"wordWrap":"invalid"}'])(
-    "does not treat invalid saved settings as absent: %s",
-    async (value) => {
-      const testWindow = getTestWindow();
-      testWindow.localStorage.setItem("cox:client-settings:v1", value);
-      const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
+  it("does not treat invalid JSON as absent", async () => {
+    const testWindow = getTestWindow();
+    const value = "not-json";
+    testWindow.localStorage.setItem("cox:client-settings:v1", value);
+    const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
 
-      expect(() => readBrowserClientSettings()).toThrow(
-        expect.objectContaining({
-          _tag: "LocalStorageOperationError",
-          operation: "decode",
-          storageKey: "cox:client-settings:v1",
-        }),
-      );
-      expect(testWindow.localStorage.getItem("cox:client-settings:v1")).toBe(value);
-    },
-  );
+    expect(() => readBrowserClientSettings()).toThrow(
+      expect.objectContaining({
+        _tag: "LocalStorageOperationError",
+        operation: "decode",
+        storageKey: "cox:client-settings:v1",
+      }),
+    );
+    expect(testWindow.localStorage.getItem("cox:client-settings:v1")).toBe(value);
+  });
+
+  it("keeps readable settings when one saved field cannot be decoded", async () => {
+    const testWindow = getTestWindow();
+    const value = JSON.stringify({
+      ...DEFAULT_CLIENT_SETTINGS,
+      wordWrap: "invalid",
+      timestampFormat: "12-hour",
+    });
+    testWindow.localStorage.setItem("cox:client-settings:v1", value);
+    const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
+
+    expect(readBrowserClientSettings()).toMatchObject({
+      wordWrap: DEFAULT_CLIENT_SETTINGS.wordWrap,
+      timestampFormat: "12-hour",
+    });
+    expect(testWindow.localStorage.getItem("cox:client-settings:v1")).toBe(value);
+  });
 
   it("preserves saved settings across a transient read failure", async () => {
     const testWindow = getTestWindow();

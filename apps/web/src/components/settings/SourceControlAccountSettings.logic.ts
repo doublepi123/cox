@@ -110,8 +110,8 @@ export function projectRepositoryOn(
   kind: SourceControlProviderKind,
   identity: RepositoryIdentity | null | undefined,
 ): { readonly host: string; readonly repository: string } | null {
-  const owner = identity?.owner?.trim().toLowerCase();
-  const name = identity?.name?.trim().toLowerCase();
+  const owner = identity?.owner?.trim();
+  const name = identity?.name?.trim();
   if (!identity || identity.provider !== kind || !owner || !name) return null;
   return {
     host: sourceControlClients.changeRequestHost(identity, kind),
@@ -122,6 +122,24 @@ export function projectRepositoryOn(
 const sorted = (values: Iterable<string>) =>
   [...values].toSorted((left, right) => left.localeCompare(right));
 
+function ruleLabels(
+  kind: SourceControlProviderKind,
+  host: string,
+  identities: ReadonlyArray<RepositoryIdentity | null | undefined>,
+) {
+  const labels = new Map<string, string>();
+  for (const identity of identities) {
+    const project = projectRepositoryOn(kind, identity);
+    if (project?.host !== host) continue;
+    for (const value of [identity!.owner!.trim(), project.repository]) {
+      const key = value.toLowerCase();
+      const previous = labels.get(key);
+      if (previous === undefined || value < previous) labels.set(key, value);
+    }
+  }
+  return labels;
+}
+
 /** The owners and repositories of the projects on `host` that have no rule yet, sorted. */
 export function accountRuleCandidates(
   kind: SourceControlProviderKind,
@@ -131,14 +149,10 @@ export function accountRuleCandidates(
 ): { readonly owners: ReadonlyArray<string>; readonly repositories: ReadonlyArray<string> } {
   const owners = new Set<string>();
   const repositories = new Set<string>();
-  for (const identity of identities) {
-    const project = projectRepositoryOn(kind, identity);
-    if (project?.host !== host) continue;
-    const owner = project.repository.split("/")[0]!;
-    if (!Object.hasOwn(choice?.owners ?? {}, owner)) owners.add(owner);
-    if (!Object.hasOwn(choice?.repositories ?? {}, project.repository)) {
-      repositories.add(project.repository);
-    }
+  for (const [key, label] of ruleLabels(kind, host, identities)) {
+    if (key.includes("/")) {
+      if (!Object.hasOwn(choice?.repositories ?? {}, key)) repositories.add(label);
+    } else if (!Object.hasOwn(choice?.owners ?? {}, key)) owners.add(label);
   }
   return { owners: sorted(owners), repositories: sorted(repositories) };
 }
@@ -146,13 +160,21 @@ export function accountRuleCandidates(
 /** The saved rules on a host, owners first, each list sorted. */
 export function accountOverrides(
   choice: HostCredentialSettings["hosts"][string] | undefined,
+  provider: SourceControlProviderKind,
+  host: string,
+  identities: ReadonlyArray<RepositoryIdentity | null | undefined>,
 ): ReadonlyArray<{
   readonly kind: "owner" | "repository";
   readonly name: string;
   readonly account: string;
 }> {
+  const labels = ruleLabels(provider, host, identities);
   const entries = (kind: "owner" | "repository", rules: AccountRules | undefined) =>
-    sorted(Object.keys(rules ?? {})).map((name) => ({ kind, name, account: rules![name]! }));
+    sorted(Object.keys(rules ?? {})).map((name) => ({
+      kind,
+      name: labels.get(name) ?? name,
+      account: rules![name]!,
+    }));
   return [...entries("owner", choice?.owners), ...entries("repository", choice?.repositories)];
 }
 

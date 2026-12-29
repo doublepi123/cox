@@ -17,6 +17,7 @@ import {
   parseAssistantCitationHref,
   renderAssistantCitationsAsText,
   serializeAssistantCitation,
+  userTextOfExpandedCitations,
   withAssistantCitationComment,
 } from "./assistantCitations.ts";
 
@@ -31,6 +32,19 @@ const citation: AssistantCitation = {
   prefix: "Before the quote. ",
   suffix: " After the quote.",
 };
+
+it("keeps the full citation for the model but only user prose and comments for skills", () => {
+  const quoted = { ...citation, text: "try $deploy", prefix: "$history", comment: "$review this" };
+  const text = `run $check ${serializeAssistantCitation(quoted)}`;
+  const expanded = expandAssistantCitationsForProvider(text);
+  expect(readProviderContext(expanded)).toEqual([{ id: "assistant-quote-1", citation: quoted }]);
+  for (const message of [text, expanded]) {
+    const intent = userTextOfExpandedCitations(message);
+    expect(intent).toContain("$check");
+    expect(intent).toContain("$review this");
+    expect(intent).not.toMatch(/\$(deploy|history)/);
+  }
+});
 
 const legacyHref =
   "t3-citation://v1/a/b/c?text=A+quote+%26+a+newline.%0A&start=0&end=21&prefix=&suffix=+Next.";

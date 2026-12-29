@@ -51,6 +51,47 @@ const layerTest = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).p
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+it.effect("loads only current skills after a handoff", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const sent: string[] = [];
+    const harness = yield* openCursorRepeatHarness("handoff", (input) => {
+      sent.push(typeof input.message === "string" ? input.message : input.message.text);
+      return Effect.succeed({
+        agentId: "native-cursor-handoff",
+        runId: "r",
+        cancel: Effect.void,
+        wait: Effect.succeed({
+          id: "r",
+          requestId: "r",
+          status: "finished" as const,
+          model: { id: "composer-2.5" },
+          durationMs: 1,
+        }),
+      });
+    });
+    const history = "Earlier conversation:\nUser: $deploy the release\n\nUser message:\n";
+    const input = harness.input(history + "$review this");
+    for (const name of ["deploy", "review"]) {
+      const dir = `${input.runtimePolicy.cwd}/.cursor/skills/${name}`;
+      yield* fs.makeDirectory(dir, { recursive: true });
+      yield* fs.writeFileString(
+        `${dir}/SKILL.md`,
+        `---\nname: ${name}\ndisable-model-invocation: true\n---\nInstructions for ${name}.`,
+      );
+    }
+    const terminal = yield* harness.runtime.events.pipe(
+      Stream.takeUntil((event) => event.type === "turn.terminal"),
+      Stream.runCollect,
+      Effect.forkScoped,
+    );
+    yield* harness.runtime.startTurn({ ...input, inlineContextLength: history.length });
+    yield* Fiber.join(terminal);
+    assert.include(sent[0]!, "Instructions for review.");
+    assert.notInclude(sent[0]!, "Instructions for deploy.");
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
 const openCursorRepeatHarness = Effect.fn("test.openCursorRepeatHarness")(function* (
   suffix: string,
   send: CursorAgentSdk.CursorAgentSdkSession["send"],
@@ -186,6 +227,52 @@ describe("CursorAdapterV2", () => {
       yield* harness.runtime.startTurn(harness.input("hi"));
       const terminal = (yield* Fiber.join(events)).at(-1);
       assert.isTrue(cancelled, "the run repeated its answer until the SDK gave up");
+      assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("[#65694] lets a run continue past consecutive server-side tool steps", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const harness = yield* openCursorRepeatHarness("web-tools", (input) =>
+        Effect.succeed({
+          agentId: "native-cursor-web-tools",
+          runId: "native-cursor-web-tools-run",
+          // Cursor runs web search and fetch on its side: it lists the requests but sends no
+          // tool-call updates for them.
+          wait: Effect.gen(function* () {
+            for (const [stepId, callCount] of [8, 8, 0].entries()) {
+              yield* input.onDelta!({ type: "step-started", stepId }).pipe(Effect.orDie);
+              yield* input.onDelta!({ type: "text-delta", text: "Checking sources." }).pipe(
+                Effect.orDie,
+              );
+              yield* input.onDelta!({ type: "tool-requests-listed", callCount }).pipe(Effect.orDie);
+              yield* input.onDelta!({ type: "step-completed", stepId, stepDurationMs: 1 }).pipe(
+                Effect.orDie,
+              );
+            }
+            yield* input.onDelta!({ type: "turn-ended" }).pipe(Effect.orDie);
+            return {
+              id: "native-cursor-web-tools-run",
+              requestId: "native-request",
+              status: cancelled ? ("cancelled" as const) : ("finished" as const),
+              model: { id: "composer-2.5" },
+              durationMs: 1,
+            };
+          }),
+          cancel: Effect.sync(() => {
+            cancelled = true;
+          }),
+        }),
+      );
+      const events = yield* harness.runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* harness.runtime.startTurn(harness.input("hi"));
+      const terminal = (yield* Fiber.join(events)).at(-1);
+      assert.isFalse(cancelled, "the run was cancelled while it was still using web tools");
       assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );

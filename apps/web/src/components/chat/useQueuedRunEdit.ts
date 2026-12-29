@@ -53,7 +53,13 @@ import {
   collectInlineContextIds,
   removeInlineContextReference,
 } from "../../lib/composerContextReferences";
-import { buildMessageContext } from "../../lib/composerContextRecords";
+import {
+  asKnownContextRecord,
+  buildMessageContext,
+  previewAnnotationFromRecord,
+  reviewCommentFromRecord,
+  terminalContextDraftFromRecord,
+} from "../../lib/composerContextRecords";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
@@ -156,10 +162,18 @@ async function submitQueuedRunEdit(input: {
       readImage: readFileAsDataUrl,
       uploadFiles,
     });
+    const originalIds = new Set(collectInlineContextIds(editing.originalText));
     const keptRecords = (editing.context?.records ?? []).filter(
       (record) =>
         record.kind !== "thread" &&
         record.kind !== "environment" &&
+        !(
+          originalIds.has(record.contextId) &&
+          !("payload" in record) &&
+          (record.kind === "terminal" ||
+            record.kind === "review-comment" ||
+            record.kind === "preview-annotation")
+        ) &&
         (!("attachmentId" in record) ||
           editing.existingAttachments.some((attachment) => attachment.id === record.attachmentId)),
     );
@@ -177,6 +191,28 @@ async function submitQueuedRunEdit(input: {
           attachmentId: uploads[editing.existingAttachments.length + index]?.id ?? attachment.id,
         })),
       })?.records ?? [];
+    const records = new Map(keptRecords.map((record) => [record.contextId, record]));
+    for (const record of newRecords) {
+      const known = asKnownContextRecord(record);
+      const original =
+        known?.kind === "preview-annotation"
+          ? asKnownContextRecord(
+              editing.context?.records.find((item) => item.contextId === record.contextId),
+            )
+          : undefined;
+      if (known?.kind === "preview-annotation" && original?.kind === "preview-annotation") {
+        const { screenshotContextId, ...rest } = original;
+        const screenshot = known.screenshotContextId ?? screenshotContextId;
+        const retained =
+          screenshot &&
+          (records.has(screenshot) || newRecords.some((item) => item.contextId === screenshot));
+        records.set(record.contextId, {
+          ...rest,
+          comment: known.comment,
+          ...(retained ? { screenshotContextId: screenshot } : {}),
+        });
+      } else records.set(record.contextId, record);
+    }
     const result = await input.editQueuedRun({
       environmentId,
       input: {
@@ -192,13 +228,7 @@ async function submitQueuedRunEdit(input: {
             ...(editing.context?.nativeWorkflow
               ? { nativeWorkflow: editing.context.nativeWorkflow }
               : {}),
-            records: [
-              ...new Map(
-                [...keptRecords, ...newRecords].map(
-                  (record) => [record.contextId, record] as const,
-                ),
-              ).values(),
-            ],
+            records: [...records.values()],
           },
         },
       },
@@ -340,6 +370,27 @@ export function useQueuedRunEdit(input: {
       const store = useComposerDraftStore.getState();
       clearEditDraft(request.runId);
       store.setPrompt(target, text);
+      const known = records.map(asKnownContextRecord);
+      store.setTerminalContexts(
+        target,
+        known.flatMap((record) =>
+          record?.kind === "terminal"
+            ? [terminalContextDraftFromRecord(record, activeThreadId)]
+            : [],
+        ),
+      );
+      store.setReviewComments(
+        target,
+        known.flatMap((record) =>
+          record?.kind === "review-comment" ? [reviewCommentFromRecord(record)] : [],
+        ),
+      );
+      store.setPreviewAnnotations(
+        target,
+        known.flatMap((record) =>
+          record?.kind === "preview-annotation" ? [previewAnnotationFromRecord(record)] : [],
+        ),
+      );
       if (originalModelSelection && !followsThreadSelection) {
         store.setModelSelection(target, originalModelSelection, {
           explicit: true,

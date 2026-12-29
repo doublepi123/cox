@@ -476,6 +476,13 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
   readonly extractSubagentUpdate?: AcpAdapterV2Flavor["extractSubagentUpdate"];
   readonly steerActiveTurn?: AcpAdapterV2Flavor["steerActiveTurn"];
   readonly idleTimeoutMs?: number;
+  readonly enablePostSettleContinuation?: boolean;
+  readonly preserveRuntimeOnSettledInterrupt?: boolean;
+  readonly continuationRequests?: {
+    readonly offer: (
+      request: ProviderContinuationRequests.ProviderContinuationRequest,
+    ) => Effect.Effect<void>;
+  };
 }) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
@@ -510,10 +517,19 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
   });
   const adapter = yield* makeAcpAdapterV2({
     instanceId,
+    ...(input.continuationRequests === undefined
+      ? {}
+      : { continuationRequests: input.continuationRequests }),
     flavor: {
       driver: ACP_TEST_DRIVER,
       capabilities: AcpProviderCapabilitiesV2,
       ...(input.watchdog === false ? {} : { promptInactivityTimeout: "15 minutes" }),
+      ...(input.enablePostSettleContinuation === true
+        ? { enablePostSettleContinuation: true as const }
+        : {}),
+      ...(input.preserveRuntimeOnSettledInterrupt === true
+        ? { preserveRuntimeOnSettledInterrupt: true }
+        : {}),
       ...(input.watchPromptOutcome === undefined
         ? {}
         : { watchPromptOutcome: input.watchPromptOutcome }),
@@ -9101,6 +9117,108 @@ describe("AcpAdapterV2", () => {
       );
       assert.isTrue(Option.isSome(loadAfterRestart));
     }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect(
+    "does not wake for the late end of cancelled tools, but wakes when an ID is reused",
+    () =>
+      Effect.gen(function* () {
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const harness = yield* makePromptInactivityHarness({
+          environment: () => ({ T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" }),
+          enablePostSettleContinuation: true,
+          preserveRuntimeOnSettledInterrupt: true,
+          continuationRequests: {
+            offer: (request) =>
+              Effect.sync(() => {
+                offers.push(request);
+              }),
+          },
+        });
+        yield* harness.startTurn(1);
+        const started = Option.getOrThrow(
+          yield* harness.runtime.events.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.nativeItemRef?.nativeId === "native-cancel-tool",
+            ),
+            Stream.runHead,
+          ),
+        );
+        if (
+          started.type !== "turn_item.updated" ||
+          started.turnItem.providerTurnId === null ||
+          harness.natives[0] === undefined
+        ) {
+          return yield* Effect.die("Expected the native cancellable command");
+        }
+        const providerTurnId = started.turnItem.providerTurnId;
+        const terminating = yield* harness.runtime
+          .interruptTurn({ providerThread: harness.providerThread, providerTurnId })
+          .pipe(Effect.forkScoped);
+        yield* harness.natives[0]!.request("_test/finish-cancel", {});
+        yield* Fiber.join(terminating);
+        const terminal = Option.getOrThrow(
+          yield* harness.runtime.events.pipe(
+            Stream.filter(
+              (event) => event.type === "turn.terminal" && event.providerTurnId === providerTurnId,
+            ),
+            Stream.runHead,
+          ),
+        );
+        assert.equal(terminal.type === "turn.terminal" && terminal.status, "interrupted");
+        const native = harness.natives[0]!;
+        const emitUpdate = (update: Record<string, unknown>) =>
+          native.request("_test/emit-update", { sessionId: "mock-session-1", update });
+        yield* emitUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "native-cancel-tool",
+          status: "failed",
+        });
+        yield* emitUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "native-failed-tool",
+          status: "completed",
+        });
+        yield* emitUpdate({ sessionUpdate: "session_info_update", title: "late cancelled tools" });
+        yield* harness.runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "provider_thread.updated" &&
+              event.providerThread.nativeMetadata?.title === "late cancelled tools",
+          ),
+          Stream.runHead,
+        );
+        assert.lengthOf(offers, 0, "cancelled tools must not trigger a wake");
+        yield* emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "native-cancel-tool",
+          title: "fresh tool",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command: "true" },
+          content: [],
+          locations: [],
+        });
+        yield* emitUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "native-cancel-tool",
+          title: "fresh tool",
+          kind: "other",
+          status: "completed",
+        });
+        yield* emitUpdate({ sessionUpdate: "session_info_update", title: "reused tool completed" });
+        yield* harness.runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "provider_thread.updated" &&
+              event.providerThread.nativeMetadata?.title === "reused tool completed",
+          ),
+          Stream.runHead,
+        );
+        assert.lengthOf(offers, 1, "a tool reusing an id still wakes when it completes");
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect("drains native ACP cancellation before admitting the next prompt", () =>

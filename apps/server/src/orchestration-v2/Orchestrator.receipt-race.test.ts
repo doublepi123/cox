@@ -2,6 +2,7 @@ import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -172,6 +173,70 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
         winnerExit.value.storedEvents.map((stored) => stored.sequence),
       );
     }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not reject a launch notice on a failed planning read", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:launch-notice-read");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("launch-notice-create"),
+      threadId,
+      projectId: ProjectId.make("project:launch-notice-read"),
+      title: "Launch notice",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const getThreadRecords = projections.getThreadRecords;
+    let failed = false;
+    using _records = vi.spyOn(projections, "getThreadRecords").mockImplementation((...args) =>
+      failed
+        ? getThreadRecords(...args)
+        : Effect.sync(() => {
+            failed = true;
+          }).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new ProjectionStore.ProjectionStoreReadError({
+                  threadId,
+                  cause: "transient planning read failure",
+                }),
+              ),
+            ),
+          ),
+    );
+    const command = {
+      type: "message.dispatch" as const,
+      createdBy: "agent" as const,
+      creationSource: "server" as const,
+      commandId: CommandId.make("launch-notice-dispatch"),
+      threadId,
+      messageId: MessageId.make("launch-notice-message"),
+      text: "The thread you launched ended: completed.",
+      attachments: [],
+      modelSelection,
+      dispatchMode: { type: "queue_after_active" as const },
+      notification: {
+        source: {
+          kind: "system" as const,
+          launchedThreadId: ThreadId.make("thread:launched"),
+        },
+        outcome: "completed" as const,
+        summary: "Launched thread completed",
+      },
+    };
+    const first = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+    assert.equal(first._tag, "OrchestratorProjectionError");
+    const retry = yield* orchestrator.dispatch(command);
+    assert.isAbove(retry.sequence, 0);
   }).pipe(Effect.provide(layerTest)),
 );
 
