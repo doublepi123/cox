@@ -169,6 +169,11 @@ export const workflowStudio = Effect.fn("workflowStudio")(function* (
     case "pause":
       yield* workflows.pause(input.runId).pipe(Effect.mapError(toRequestError));
       return {};
+    case "archive":
+      yield* workflows
+        .archive(input.runId, input.updatedAt, input.archived)
+        .pipe(Effect.mapError(toRequestError));
+      return {};
     case "recover":
       return yield* workflows.recover(input.runId).pipe(Effect.mapError(toRequestError));
     case "start": {

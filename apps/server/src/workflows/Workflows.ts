@@ -137,6 +137,11 @@ export class Workflows extends Context.Service<
     /** Run a paused run's failed step again. */
     readonly resume: (runId: string) => Effect.Effect<void, WorkflowError>;
     readonly pause: (runId: string) => Effect.Effect<void, WorkflowError>;
+    readonly archive: (
+      runId: string,
+      updatedAt: string,
+      archived: boolean,
+    ) => Effect.Effect<void, WorkflowError>;
     readonly recover: (runId: string) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
     readonly cancel: (runId: string, reason?: string) => Effect.Effect<void, WorkflowError>;
     /**
@@ -246,6 +251,7 @@ export const disabled = Workflows.of({
   answer: refuse,
   resume: refuse,
   pause: refuse,
+  archive: refuse,
   recover: refuse,
   cancel: refuse,
   withdraw: refuse,
@@ -309,6 +315,7 @@ export const off = Workflows.of({
   answer: refuseOff,
   resume: refuseOff,
   pause: refuseOff,
+  archive: refuseOff,
   recover: refuseOff,
   cancel: refuseOff,
   withdraw: refuseOff,

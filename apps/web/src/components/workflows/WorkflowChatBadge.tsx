@@ -51,7 +51,7 @@ export function WorkflowChatBadge({
     () =>
       views.reduce((total, { snapshot }) => {
         if (snapshot === null) return total;
-        const active = snapshot.runs.filter((run) => run.endedAt === null).length;
+        const active = snapshot.runs.filter((run) => run.endedAt === null && !run.archived).length;
         return total + active + (snapshot.unlisted?.runs ?? 0);
       }, 0),
     [views],

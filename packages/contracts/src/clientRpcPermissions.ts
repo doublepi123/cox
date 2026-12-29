@@ -155,7 +155,7 @@ export function clientRpcRequiredScopes(
   }
   if (method === WS_METHODS.workflowsStudio && input !== undefined) {
     const { action } = decodeWorkflowStudioInput(input);
-    if (action === "start" || action === "pause" || action === "recover") {
+    if (action === "start" || action === "pause" || action === "recover" || action === "archive") {
       return [AuthTerminalOperateScope, AuthOrchestrationOperateScope];
     }
   }

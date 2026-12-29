@@ -7,6 +7,7 @@ import {
   type ProjectId,
   type ScopedThreadRef,
   type WorkflowQuestion,
+  type WorkflowRun,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { InboxIcon } from "lucide-react";
@@ -31,7 +32,7 @@ export type AttentionItem = {
 } & (
   | { kind: "thread"; ref: ScopedThreadRef }
   | { kind: "review"; id: string; projectId: ProjectId }
-  | { kind: "workflow"; runId: string; question?: WorkflowQuestion }
+  | { kind: "workflow"; runId: string; question?: WorkflowQuestion; run?: WorkflowRun }
 );
 
 export function useAttentionRows(environmentId: EnvironmentId | null) {
@@ -52,6 +53,15 @@ export function useAttentionRows(environmentId: EnvironmentId | null) {
     ),
   );
   const items: AttentionItem[] = [];
+  const archived = new Map<string, WorkflowRun>();
+  const archivedIds = new Set<string>();
+  for (const { result } of live) {
+    for (const run of AsyncResult.getOrElse(result, () => null)?.runs ?? []) {
+      if (!run.archived) continue;
+      archivedIds.add(run.runId);
+      archived.set(JSON.stringify(["paused", run.runId, run.updatedAt]), run);
+    }
+  }
   let incomplete = pending.incomplete;
   if (environmentId && !isGuestPage()) {
     const workflowProjects = new Map<string, ProjectId>();
@@ -60,6 +70,8 @@ export function useAttentionRows(environmentId: EnvironmentId | null) {
       if (thread.workflowRun) workflowProjects.set(thread.workflowRun.runId, thread.projectId);
       const reason = threadAttentionLabel(thread);
       if (!reason) continue;
+      if (reason === "Failed" && thread.workflowRun && archivedIds.has(thread.workflowRun.runId))
+        continue;
       items.push({
         kind: "thread",
         key: JSON.stringify(["thread", thread.id, thread.latestRun?.runId, reason]),
@@ -103,6 +115,7 @@ export function useAttentionRows(environmentId: EnvironmentId | null) {
       for (const run of data?.runs ?? []) {
         if (
           asked.has(run.runId) ||
+          run.archived ||
           run.resumesAt ||
           run.retired ||
           !(run.recoverable || (run.status === "paused" && !run.pauseKind && run.pauses > 0))
@@ -110,7 +123,8 @@ export function useAttentionRows(environmentId: EnvironmentId | null) {
           continue;
         items.push({
           kind: "workflow",
-          key: JSON.stringify(["paused", run.runId]),
+          key: JSON.stringify(["paused", run.runId, run.updatedAt]),
+          run,
           projectId: workflowProjects.get(run.runId) ?? null,
           runId: run.runId,
           title: run.title || run.workflow,
@@ -120,7 +134,7 @@ export function useAttentionRows(environmentId: EnvironmentId | null) {
       }
     }
   }
-  return { projects, filter, online, incomplete, rows: attentionQueue(items, filter) };
+  return { projects, filter, online, incomplete, archived, rows: attentionQueue(items, filter) };
 }
 
 export function TaskAttentionButton({

@@ -62,6 +62,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { WorkflowArchiveButton } from "./WorkflowArchiveButton";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
@@ -704,6 +705,14 @@ export function WorkflowRunFeed({
             </h2>
             <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
               <WorkflowStateWord node={node} />
+              {!node.questions.length &&
+                !detailData?.questions?.length &&
+                !node.children.some((child) => !child.run.endedAt) && (
+                  <WorkflowArchiveButton
+                    environmentId={environmentId}
+                    run={listedRun.updatedAt === run.updatedAt ? listedRun : run}
+                  />
+                )}
               {!ended && run.status !== "paused" && canRerun && canResume ? (
                 <Button
                   size="xs"

@@ -10,6 +10,7 @@ import { openTodoDetails } from "../knowledge/taskViewEvents";
 import { Button } from "../ui/button";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
 import { useAttention } from "./attentionEvents";
+import { WorkflowArchiveButton } from "../workflows/WorkflowArchiveButton";
 import { nextAttentionKey } from "./attentionQueue";
 import { useAttentionRows, type AttentionItem } from "./TaskAttentionButton";
 
@@ -30,7 +31,7 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const environments = useEnvironmentIdentities();
-  const { filter, rows, online, incomplete, projects } = useAttentionRows(environmentId);
+  const { filter, rows, online, incomplete, projects, archived } = useAttentionRows(environmentId);
   const [selection, setSelection] = useState<{ key: string; order: string[] } | null>(null);
   const [review, setReview] = useState<Extract<AttentionItem, { kind: "review" }> | null>(null);
   const [resolved, setResolved] = useState("");
@@ -55,6 +56,8 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
       resume: selection ? { key: selection.key, top: scroll.current } : null,
     });
   const active = rows.find((item) => item.key === selection?.key);
+  const archivedRun = selection ? archived.get(selection.key) : undefined;
+  const hasNext = rows.some((item) => item.key !== selection?.key);
   const openThread = (ref: ScopedThreadRef) => {
     leaveQueue();
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
@@ -168,17 +171,41 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
                   >
                     {t("Back")}
                   </Button>
-                  <Button variant="outline" size="sm-touch" onClick={advance}>
-                    {t("Next")}
-                  </Button>
+                  {hasNext ? (
+                    <Button variant="outline" size="sm-touch" onClick={advance}>
+                      {t("Next")}
+                    </Button>
+                  ) : archivedRun ? (
+                    <Button
+                      size="sm-touch"
+                      onClick={() =>
+                        useAttention.setState({ open: false, returning: false, resume: null })
+                      }
+                    >
+                      {t("Done")}
+                    </Button>
+                  ) : null}
                 </div>
                 {!online ? (
                   <p>{t("Offline")}</p>
+                ) : archivedRun ? (
+                  <div className="grid justify-items-start gap-2">
+                    <h3 className="font-medium wrap-anywhere">
+                      {archivedRun.title || archivedRun.workflow}
+                    </h3>
+                    <p role="status">{t("Run archived. History and logs are kept.")}</p>
+                    <WorkflowArchiveButton environmentId={environmentId} run={archivedRun} undo />
+                  </div>
                 ) : !active || active.key === resolved ? (
                   <p role="status">{t("Request closed or already handled.")}</p>
                 ) : (
                   <>
                     <h3 className="font-medium wrap-anywhere">{active.title}</h3>
+                    {active.kind === "workflow" && active.run?.detail && (
+                      <p className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+                        {active.run.detail}
+                      </p>
+                    )}
                     <Button variant="outline" size="sm-touch" onClick={() => openSource(active)}>
                       {active.kind === "review"
                         ? t("Review result")
@@ -186,6 +213,9 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
                           ? t("Open thread")
                           : t("Open run")}
                     </Button>
+                    {active.kind === "workflow" && active.run && (
+                      <WorkflowArchiveButton environmentId={environmentId} run={active.run} />
+                    )}
                     <Suspense key={active.key} fallback={<p>{t("Loading…")}</p>}>
                       {active.kind === "thread" && (
                         <ThreadActions

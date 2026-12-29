@@ -196,6 +196,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     resumes: string | null,
   ): WorkflowStore.WorkflowRun => ({
     ...controlsOf(row),
+    ...(row.archived && resumes === null ? { archived: true } : {}),
     ...(controlsOf(row).recoverable &&
     !compatibleCheckpoint(row, definitionByTag.get(row.engine_tag))
       ? { recoverable: false }
@@ -1993,6 +1994,18 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     signal,
     answer,
     pause,
+    archive: Effect.fn("Workflows.archive")(function* (runId, updatedAt, archived) {
+      const row = yield* requireRun(runId);
+      if (
+        row.updated_at !== updatedAt ||
+        resumesAt(row) !== undefined ||
+        !(yield* store.setArchived(row, archived))
+      ) {
+        return yield* new WorkflowInputError({
+          problem: "The run changed or is still active. Refresh the list.",
+        });
+      }
+    }),
     recover,
     resume,
     cancel,

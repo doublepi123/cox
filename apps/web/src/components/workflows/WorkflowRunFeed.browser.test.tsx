@@ -146,6 +146,7 @@ function openRun(run: WorkflowRun, calls: WorkflowStudioInput[], steps: Workflow
     snapshot: { workflows: [], runs: [run, next], questions: [] },
     detail: (id) => ({ run: id === next.runId ? next : run, steps, references: [] }),
     studio: (input) => {
+      if (input.action === "archive") calls.push(input);
       if (input.action === "recover" || input.action === "start") {
         calls.push(input);
         return { runId: next.runId };
@@ -178,6 +179,38 @@ const checkpointResult = {
 } as const;
 
 describe("WorkflowRunFeed checkpoint recovery", () => {
+  it("does not archive active work, scheduled retries or manual pauses", async () => {
+    using _language = language("en");
+    const paused = { ...workflowRun("paused", null), pauses: 1 };
+    for (const run of [
+      workflowRun("running", null),
+      { ...paused, resumesAt: at(14000) },
+      { ...paused, pauseKind: "manual" as const },
+      workflowRun("completed", at(9000)),
+    ]) {
+      await using app = await openRun(run, []);
+      await expect.element(app.screen.getByRole("heading", { name: run.title })).toBeVisible();
+      expect(app.screen.getByRole("button", { name: "Archive", exact: true }).query()).toBeNull();
+    }
+  });
+  it("archives a failed run by revision and restores it without rerunning", async () => {
+    using _language = language("en");
+    const calls: WorkflowStudioInput[] = [];
+    const run = workflowRun("stopped", at(9200));
+    for (const archived of [false, true]) {
+      await using app = await openRun({ ...run, archived }, calls);
+      await app.screen
+        .getByRole("button", { name: archived ? "Restore to list" : "Archive", exact: true })
+        .click();
+      await expect.poll(() => calls.length).toBe(archived ? 2 : 1);
+      expect(calls.at(-1)).toEqual({
+        action: "archive",
+        runId: run.runId,
+        updatedAt: run.updatedAt,
+        archived: !archived,
+      });
+    }
+  });
   it("resumes a completed recoverable business stop after warning about costs and side effects", async () => {
     using _language = language("en");
     await using _viewport = await viewport(1280, 900);

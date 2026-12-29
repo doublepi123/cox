@@ -55,6 +55,7 @@ export const WorkflowRunProgress = Schema.Struct({
 export type WorkflowRunProgress = typeof WorkflowRunProgress.Type;
 
 export const WorkflowRun = Schema.Struct({
+  archived: Schema.optionalKey(Schema.Boolean),
   runId: Schema.String,
   workflow: Schema.String,
   version: Schema.Number,
@@ -450,6 +451,12 @@ export const WorkflowStudioInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("search"), query: Schema.String }),
   Schema.Struct({ action: Schema.Literal("thread"), threadId: Schema.String }),
   Schema.Struct({ action: Schema.Literal("pause"), runId: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("archive"),
+    runId: Schema.String,
+    updatedAt: Schema.String,
+    archived: Schema.Boolean,
+  }),
   Schema.Struct({ action: Schema.Literal("recover"), runId: Schema.String }),
   Schema.Struct({
     action: Schema.Literal("start"),

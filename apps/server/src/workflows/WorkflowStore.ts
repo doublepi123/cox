@@ -54,6 +54,7 @@ export interface RunParent {
 
 /** A run as lists show it: everything but what it was started with, which can be a whole payload. */
 export interface RunSummaryRow extends ControlRow {
+  readonly archived?: number | bigint;
   readonly run_id: string;
   readonly workflow: string;
   readonly idempotency_key: string;
@@ -403,6 +404,7 @@ export class WorkflowStore extends Context.Service<
     readonly changes: PubSub.PubSub<string>;
     readonly checkpoints: ReturnType<typeof checkpointQueries>;
     readonly requestPause: (runId: string) => Effect.Effect<boolean>;
+    readonly setArchived: (row: RunSummaryRow, archived: boolean) => Effect.Effect<boolean>;
     readonly runStarted: (run: {
       readonly runId: string;
       readonly workflow: string;
@@ -802,6 +804,10 @@ export const make = Effect.gen(function* () {
   const openQuestionRuns = sql`
     SELECT run_id FROM workflow_waits WHERE request_json IS NOT NULL AND signalled_at IS NULL
   `;
+  const archiveName = sql`'ui/archive/' || workflow_runs.status || '/' || workflow_runs.pauses || '/' || workflow_runs.updated_at`;
+  const archiveColumn = sql`EXISTS (
+    SELECT 1 FROM workflow_marks m WHERE m.run_id = workflow_runs.run_id AND m.name = ${archiveName}
+  ) AS archived`;
 
   /**
    * A run's subject is also among what it touched: when a touch learns that thing's title or web
@@ -1073,6 +1079,27 @@ export const make = Effect.gen(function* () {
     `.pipe(Effect.orDie),
     changes,
     checkpoints,
+    setArchived: Effect.fn("WorkflowStore.setArchived")(function* (row, archived) {
+      const runId = row.run_id;
+      const current = sql`SELECT run_id, ${archiveName} AS marker FROM workflow_runs
+        WHERE run_id = ${runId} AND updated_at = ${row.updated_at} AND status = ${row.status}
+          AND pauses = ${Number(row.pauses)} AND held = ${Number(row.held)}
+          AND ((ended_at IS NOT NULL AND status IN ('stopped', 'cancelled', 'completed'))
+            OR (status = 'paused' AND pauses > 0 AND pause_kind IS NULL))
+          AND NOT EXISTS (SELECT 1 FROM workflow_waits WHERE run_id = ${runId}
+            AND request_json IS NOT NULL AND signalled_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM workflow_runs WHERE parent_run_id = ${runId} AND ended_at IS NULL)`;
+      const rows = yield* (
+        archived
+          ? sql`INSERT OR IGNORE INTO workflow_marks (run_id,name,count)
+              SELECT run_id,marker,1 FROM (${current}) RETURNING run_id`
+          : sql`DELETE FROM workflow_marks WHERE run_id = ${runId} AND name IN (
+              SELECT marker FROM (${current})) RETURNING run_id`
+      ).pipe(Effect.orDie);
+      if (!rows.length) return false;
+      yield* PubSub.publish(changes, runId);
+      return true;
+    }),
     requestPause: Effect.fn("WorkflowStore.requestPause")(function* (runId) {
       const at = yield* now;
       const rows = yield* sql`
@@ -1621,7 +1648,7 @@ export const make = Effect.gen(function* () {
     children: Effect.fn("WorkflowStore.children")(function* (runId, state, result) {
       const columns = result === "preview" ? previewColumns : summaryColumns;
       const rows = yield* sql<RunSummaryRow>`
-        SELECT ${columns} FROM workflow_runs WHERE parent_run_id = ${runId}
+        SELECT ${columns}, ${archiveColumn} FROM workflow_runs WHERE parent_run_id = ${runId}
         ${state === "unfinished" ? sql`AND ended_at IS NULL` : sql``}
       `.pipe(Effect.orDie);
       return result === "preview" ? yield* cacheResultPreviews(sql, rows) : rows;
@@ -1909,7 +1936,7 @@ export const make = Effect.gen(function* () {
     waitingAmong: Effect.fn("WorkflowStore.waitingAmong")(function* (runIds) {
       if (runIds.length === 0) return [];
       return yield* sql<RunSummaryRow>`
-        SELECT ${previewColumns} FROM workflow_runs
+        SELECT ${previewColumns}, ${archiveColumn} FROM workflow_runs
         WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
           AND (status = 'paused' OR run_id IN (${openQuestionRuns}))
         ORDER BY started_at DESC, rowid DESC
@@ -2000,9 +2027,10 @@ export const make = Effect.gen(function* () {
       yield* sql`DELETE FROM workflow_signals WHERE kept_until <= ${DateTime.formatIso(at)}`;
     }).pipe(Effect.orDie),
     run: Effect.fn("WorkflowStore.run")(function* (runId) {
-      const rows = yield* sql<RunRow>`SELECT * FROM workflow_runs WHERE run_id = ${runId}`.pipe(
-        Effect.orDie,
-      );
+      const rows =
+        yield* sql<RunRow>`SELECT *, ${archiveColumn} FROM workflow_runs WHERE run_id = ${runId}`.pipe(
+          Effect.orDie,
+        );
       return rows[0];
     }),
     runOrigin: Effect.fn("WorkflowStore.runOrigin")(function* (runId) {
@@ -2107,28 +2135,28 @@ export const make = Effect.gen(function* () {
             // listed however old, up to their own limit, since a busy server has thousands.
             // rowid breaks ties: of a burst of runs sharing one started_at, the newest are kept.
             sql<RunSummaryRow>`
-              SELECT ${summaryColumns} FROM (
+              SELECT ${summaryColumns}, archived FROM (
                 SELECT * FROM (
-                  SELECT ${columns}, rowid AS start_order FROM workflow_runs
+                  SELECT ${columns}, ${archiveColumn}, rowid AS start_order FROM workflow_runs
                   WHERE NOT (status = 'skipped' AND parent_run_id IS NULL)
                   ORDER BY started_at DESC, rowid DESC LIMIT 500
                 )
                 UNION ALL
                 SELECT * FROM (
-                  SELECT ${columns}, rowid AS start_order FROM workflow_runs
+                  SELECT ${columns}, 0 AS archived, rowid AS start_order FROM workflow_runs
                   WHERE status = 'skipped' AND parent_run_id IS NULL
                   ORDER BY started_at DESC, rowid DESC LIMIT 500
                 )
                 UNION
                 SELECT * FROM (
-                  SELECT ${columns}, rowid AS start_order FROM workflow_runs
+                  SELECT ${columns}, ${archiveColumn}, rowid AS start_order FROM workflow_runs
                   WHERE status = 'paused' OR run_id IN (${openQuestionRuns})
                   ORDER BY started_at DESC, rowid DESC LIMIT ${WAITING_LISTED}
                 )
               ) ORDER BY started_at DESC, start_order DESC
             `
           : sql<RunSummaryRow>`
-              SELECT ${columns} FROM workflow_runs WHERE status = ${status}
+              SELECT ${columns}, ${archiveColumn} FROM workflow_runs WHERE status = ${status}
               ORDER BY started_at DESC, rowid DESC LIMIT 500
             `
       ).pipe(Effect.orDie);

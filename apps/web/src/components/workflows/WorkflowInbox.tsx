@@ -273,6 +273,7 @@ export function WorkflowInbox({
   });
   const [workflow, setWorkflow] = useState(EVERY_WORKFLOW);
   const [showSkipped, setShowSkipped] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   // The row itself, not its key: one closed elsewhere stays shown where it was.
   const [picked, setPicked] = useState<WorkflowInboxRow | null>(null);
   // On narrow screens the list and the detail take turns; a link to a run opens on the run.
@@ -353,6 +354,9 @@ export function WorkflowInbox({
           snapshot.questions,
         );
   const nodes = groups === null ? [] : allWorkflowRunNodes(groups);
+  const archived = nodes.filter((node) => node.run.archived);
+  const archiveView = showArchived && archived.length > 0;
+  if (showArchived && snapshot && !archived.length) setShowArchived(false);
   const nodeById = new Map(nodes.map((node) => [node.run.runId, node]));
   // A run another invoked is reached through the piece of work it is part of.
   const rootOf = (runId: string) => {
@@ -378,8 +382,9 @@ export function WorkflowInbox({
   const queue = allRuns
     ? workflowInboxRunList(
         workflowInboxRunRows(
-          (groups === null ? [] : workflowRunLists(groups).all).filter(
+          (archiveView ? archived : groups === null ? [] : workflowRunLists(groups).all).filter(
             (node) =>
+              (archiveView || !node.run.archived) &&
               (section === null || workflowRunInvolves(node, section.name)) &&
               (showSkipped || node.run.status !== "skipped" || node.run.runId === picked?.runId),
           ),
@@ -431,7 +436,13 @@ export function WorkflowInbox({
         ? namedRow === null
           ? null
           : (queueByKey.get(namedRow.key) ?? namedRow)
-        : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
+        : (pickedRow ??
+          (allRuns &&
+          picked &&
+          nodeById.get(picked.runId)?.run.archived !== picked.run?.archived &&
+          nodeById.has(picked.runId)
+            ? picked
+            : (queue.find((row) => stops(row.key)) ?? null)));
   /** The row the list highlights and J and K move from. */
   const current = selected === null ? null : listedRow(selected);
   const currentIndex = current === null ? -1 : queue.findIndex((row) => row.key === current.key);
@@ -1318,9 +1329,11 @@ export function WorkflowInbox({
             <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center">
               <p className="text-sm font-medium">
                 {allRuns
-                  ? section?.neverRan
-                    ? t("Has not run yet.")
-                    : t("No run matches the filter.")
+                  ? !filtersActive && archived.length > 0 && !archiveView
+                    ? t("All listed runs have been archived.")
+                    : section?.neverRan
+                      ? t("Has not run yet.")
+                      : t("No run matches the filter.")
                   : open.length === 0
                     ? t("Nothing waits on you.")
                     : t("No question matches the filter.")}
@@ -1375,6 +1388,23 @@ export function WorkflowInbox({
             </div>
           )}
           <footer className="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground">
+            {allRuns && (showArchived || archived.length > 0) && (
+              <Button
+                size="sm-touch"
+                variant={showArchived ? "secondary" : "ghost"}
+                aria-pressed={showArchived}
+                onClick={() => {
+                  setShowArchived(!showArchived);
+                  setNamed(null);
+                  setPicked(null);
+                  setReading(false);
+                }}
+              >
+                {showArchived
+                  ? t("Back to all runs")
+                  : t("Archived runs ({count})", { count: archived.length })}
+              </Button>
+            )}
             <span className="min-w-0 flex-1 truncate tabular-nums">
               {allRuns
                 ? `${

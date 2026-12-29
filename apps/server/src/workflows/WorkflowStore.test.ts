@@ -73,6 +73,47 @@ const withStore = <A, E>(
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
 
+it.effect(
+  "archives only the observed failure and restores it without resuming or losing steps",
+  () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* WorkflowStore.WorkflowStore;
+        const id = "archive-test";
+        yield* store.runStarted({
+          runId: id,
+          workflow: "build",
+          version: 1,
+          engineTag: "build@1",
+          idempotencyKey: "once",
+          input: {},
+        });
+        const running = yield* store.run(id);
+        assert.isDefined(running);
+        assert.isFalse(yield* store.setArchived(running, true));
+        yield* store.stepStarted(id, "test", "step");
+        yield* store.stepEnded(id, "test", "failed", null);
+        yield* store.runPaused(id, "build failed", true);
+        const paused = yield* store.run(id);
+        assert.isDefined(paused);
+        assert.isTrue(yield* store.setArchived(paused, true));
+        assert.isFalse(yield* store.setArchived(paused, true));
+        const [listed] = yield* store.runs(undefined, "preview");
+        assert.equal(Number(listed?.archived), 1);
+        assert.equal(listed?.updated_at, paused.updated_at);
+        assert.equal(listed?.status, "paused");
+        assert.isTrue(yield* store.setArchived(paused, false));
+        assert.equal(Number((yield* store.run(id))?.archived), 0);
+        assert.equal((yield* store.steps(id))[0]?.status, "failed");
+        assert.isTrue(yield* store.setArchived(paused, true));
+        yield* store.runUnpaused(id);
+        assert.isFalse(yield* store.setArchived(paused, false));
+        yield* store.runPaused(id, "second failure", true);
+        assert.equal(Number((yield* store.run(id))?.archived), 0);
+      }),
+    ),
+);
+
 it.effect("a run still waits while one of the things it started side by side is out", () =>
   withStore(
     Effect.gen(function* () {

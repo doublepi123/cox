@@ -802,6 +802,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     pause: Effect.fn("Workflows.pause")(function* (...input) {
       return yield* (yield* current).pause(...input);
     }),
+    archive: Effect.fn("Workflows.archive")(function* (...input) {
+      return yield* (yield* current).archive(...input);
+    }),
     recover: Effect.fn("Workflows.recover")(function* (...input) {
       return yield* (yield* current).recover(...input);
     }),
@@ -1089,6 +1092,9 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     }),
     pause: Effect.fn("Workflows.pause")(function* (...input) {
       return yield* (yield* current).pause(...input);
+    }),
+    archive: Effect.fn("Workflows.archive")(function* (...input) {
+      return yield* (yield* current).archive(...input);
     }),
     recover: Effect.fn("Workflows.recover")(function* (...input) {
       return yield* (yield* current).recover(...input);
