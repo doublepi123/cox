@@ -2177,6 +2177,7 @@ export const make = Effect.gen(function* () {
     let canRepairForcedToolThinking = false;
     let relaxForcedToolChoice = false;
     let canRepairForcedToolChoice = false;
+    let serializeToolCalls = false;
     const rejectedFailure = (
       status: number,
       value: unknown,
@@ -2313,6 +2314,9 @@ export const make = Effect.gen(function* () {
             ? { ...budget.body, model: selected.id }
             : budget.body;
         let requestBody = modelServiceRequestBody(protocol, selected.id, upstreamBody);
+        const checkToolBatch = guardToolBatch && protocol === "openai-responses";
+        if (checkToolBatch && serializeToolCalls)
+          requestBody = { ...requestBody, parallel_tool_calls: false };
         if (protocol === "openai-chat") {
           const automatic = withoutForcedToolChoice(requestBody);
           canRepairForcedToolChoice ||= automatic !== requestBody;
@@ -2646,7 +2650,10 @@ export const make = Effect.gen(function* () {
           const pending: Uint8Array[] = [];
           let buffered = 0;
           let progress = false;
-          while (!progress) {
+          while (
+            !progress ||
+            (checkToolBatch && buffered < 256 * 1024 && preview.snapshot().terminal === "none")
+          ) {
             const chunks = yield* rawPull.pipe(
               Pull.catchDone(() =>
                 Effect.gen(function* () {
@@ -2690,6 +2697,18 @@ export const make = Effect.gen(function* () {
               const frames = yield* checked(
                 "upstream",
                 Effect.try({ try: () => preview.push(chunk), catch: integrityError }),
+              ).pipe(
+                Effect.mapError((error) =>
+                  checkToolBatch && error.invalidTool
+                    ? new ModelServiceRequestFailure({
+                        status: 502,
+                        detail: error.detail,
+                        code: "invalid_response_tool_call",
+                        source: "upstream",
+                        retryable: false,
+                      })
+                    : error,
+                ),
               );
               for (const frame of frames) {
                 const event = modelServiceStreamEvent(protocol, frame);
@@ -3089,6 +3108,19 @@ export const make = Effect.gen(function* () {
       Boolean(body.background || body.previous_response_id || body.conversation);
     const convertedTools = record(initialBridge?.body ?? body).tools;
     const upstreamTools = hasUpstreamTools({ tools: convertedTools });
+    const guardToolBatch =
+      stream &&
+      incoming === "openai-responses" &&
+      initialProtocol === incoming &&
+      /(?:^|\/)kimi-k3\.1-pro$/i.test(selected.id) &&
+      !stateful &&
+      (body.store === undefined || body.store === false) &&
+      body.tool_choice !== "none" &&
+      service.recovery.retryEnabled &&
+      service.recovery.maxAttempts > 1 &&
+      !upstreamTools &&
+      Array.isArray(body.tools) &&
+      body.tools.some((tool) => record(tool).type === "function");
     const advertisedTimeout = Number(requestHeaders?.["x-stainless-timeout"]) * 1000;
     const clientTimeoutMs = Math.min(
       Number.isFinite(advertisedTimeout) && advertisedTimeout > 0 ? advertisedTimeout : Infinity,
@@ -3113,7 +3145,8 @@ export const make = Effect.gen(function* () {
             service.recovery.retryEnabled &&
             !stateful &&
             (!upstreamTools || service.recovery.retryToolRequests),
-          hedgeEnabled: service.recovery.hedgeEnabled && !stateful && !upstreamTools,
+          hedgeEnabled:
+            service.recovery.hedgeEnabled && !stateful && !upstreamTools && !guardToolBatch,
         };
     const remainingMs =
       Math.min(deadline, startedAt + clientBudgetMs) - (yield* Clock.currentTimeMillis);
@@ -3151,7 +3184,9 @@ export const make = Effect.gen(function* () {
             ? "stateful_request"
             : upstreamTools
               ? "upstream_tools"
-              : undefined,
+              : guardToolBatch
+                ? "tool_batch_validation"
+                : undefined,
         retryDisabledReason: !service.recovery.retryEnabled
           ? "configured_off"
           : stateful
@@ -3170,6 +3205,17 @@ export const make = Effect.gen(function* () {
       repair: Effect.fn("ModelServiceGateway.repair")(function* (
         error: ModelServiceRequestFailure,
       ) {
+        if (error.code === "invalid_response_tool_call") {
+          if (!guardToolBatch || currentProtocol !== "openai-responses" || serializeToolCalls)
+            return false;
+          serializeToolCalls = true;
+          yield* diagnostic({
+            event: "request_repaired",
+            reason: error.code,
+            repair: "disable_parallel_tool_calls",
+          });
+          return true;
+        }
         if (error.code === "unsupported_forced_tool_choice") {
           if (
             currentProtocol !== "openai-chat" ||

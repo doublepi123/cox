@@ -1,4 +1,4 @@
-import { streamIndex, streamObjectJson, streamRecord, type StreamReject } from "./streamValues.ts";
+import { streamIndex, streamObjectJson, streamRecord } from "./streamValues.ts";
 import { makeResponseContentTracker, responseOutputFingerprint } from "./streamResponseOutput.ts";
 
 interface Item {
@@ -11,32 +11,38 @@ interface Item {
   fingerprint: string | undefined;
 }
 
-export function makeResponsesStreamTracker(reject: StreamReject) {
+function invalidToolField(item: Record<string, unknown>) {
+  if (item.type !== "function_call" && item.type !== "custom_tool_call") return;
+  if (typeof item.name !== "string" || !item.name) return "name";
+  if (typeof item.call_id !== "string" || !item.call_id) return "call_id";
+  if (item.type === "function_call" && !streamObjectJson(item.arguments)) return "arguments";
+  if (item.type === "custom_tool_call" && typeof item.input !== "string") return "input";
+}
+
+export interface InvalidResponseTool {
+  readonly index: number;
+  readonly field: NonNullable<ReturnType<typeof invalidToolField>>;
+}
+
+export function makeResponsesStreamTracker(
+  reject: (detail: string, tool?: InvalidResponseTool) => never,
+) {
   const items = new Map<number, Item>();
   let bytes = 0;
   const content = makeResponseContentTracker(reject);
-  const validItem = (value: unknown): boolean => {
+  const validItem = (value: unknown, index?: number): boolean => {
     const item = streamRecord(value);
     if (typeof item.type !== "string" || !item.type) return false;
     if (item.status != null && item.status !== "completed") return false;
-    if (
-      item.type === "function_call" &&
-      (typeof item.name !== "string" ||
-        !item.name ||
-        typeof item.call_id !== "string" ||
-        !item.call_id ||
-        !streamObjectJson(item.arguments))
-    )
+    const field = invalidToolField(item);
+    if (field) {
+      if (index !== undefined)
+        reject(`Invalid Responses tool call at output[${index}]: invalid ${field}.`, {
+          index,
+          field,
+        });
       return false;
-    if (
-      item.type === "custom_tool_call" &&
-      (typeof item.name !== "string" ||
-        !item.name ||
-        typeof item.call_id !== "string" ||
-        !item.call_id ||
-        typeof item.input !== "string")
-    )
-      return false;
+    }
     const content = Array.isArray(item.content) ? item.content : [];
     for (const value of content) {
       const part = streamRecord(value);
@@ -119,8 +125,8 @@ export function makeResponsesStreamTracker(reject: StreamReject) {
       const output = streamRecord(event.response).output;
       if (!Array.isArray(output))
         return reject("The model service completed invalid Responses output.");
-      for (const item of output) {
-        if (!validItem(item))
+      for (const [index, item] of output.entries()) {
+        if (!validItem(item, index))
           reject("The model service completed invalid or unfinished Responses output.");
       }
       for (const [index, item] of items) {

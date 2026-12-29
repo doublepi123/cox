@@ -4428,6 +4428,99 @@ it.layer(layer)("model service gateway", (it) => {
     ),
   );
 
+  it.effect.each([
+    { scenario: "empty identity", attempts: 2 },
+    { scenario: "invalid arguments", attempts: 2 },
+    { scenario: "empty call id", attempts: 2 },
+    { scenario: "valid", attempts: 1 },
+    { scenario: "already streaming", attempts: 1 },
+    { scenario: "linked response", attempts: 1 },
+    { scenario: "no tools", attempts: 1 },
+    { scenario: "twice invalid", attempts: 2 },
+    { scenario: "retry disabled", attempts: 1 },
+    { scenario: "server tools", attempts: 1 },
+    { scenario: "stored response", attempts: 1 },
+    { scenario: "other model", attempts: 1 },
+  ])("isolates malformed Kimi tool batches before delivery: $scenario", ({ scenario, attempts }) =>
+    Effect.gen(function* () {
+      const model = scenario === "other model" ? "Vendor/Exact" : "kimi-k3.1-pro";
+      let count = 0;
+      const h = yield* harness({
+        protocol: "openai-responses",
+        modelId: model,
+        recovery: { retryEnabled: scenario !== "retry disabled", maxAttempts: 5 },
+        respond: () => {
+          const retry = ++count > 1;
+          const valid = scenario === "valid" || (retry && scenario !== "twice invalid");
+          const item = {
+            type: "function_call",
+            name: valid || ["invalid arguments", "empty call id"].includes(scenario) ? "read" : "",
+            call_id: valid || scenario === "invalid arguments" ? "call_read" : "",
+            arguments: !valid && scenario === "invalid arguments" ? "{" : "{}",
+          };
+          const text =
+            scenario === "already streaming" ? "a".repeat(256 * 1024) : valid ? "ok" : "discard";
+          const message = { type: "message", content: [{ type: "output_text", text }] };
+          const chunks = [
+            sseFrame({
+              type: "response.output_text.delta",
+              output_index: 0,
+              content_index: 0,
+              delta: text,
+            }),
+            sseFrame({ type: "response.output_item.done", output_index: 0, item: message }),
+            sseFrame({ type: "response.output_item.added", output_index: 1, item }),
+            sseFrame({ type: "response.output_item.done", output_index: 1, item }),
+            sseFrame({
+              type: "response.completed",
+              response: { status: "completed", output: [message, item] },
+            }),
+          ];
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+                controller.close();
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        },
+      });
+      const result = yield* h.invoke("/v1/responses", {
+        model,
+        stream: true,
+        store: scenario === "stored response",
+        ...(scenario === "linked response" ? { previous_response_id: "resp_fixture" } : {}),
+        input: "test",
+        tools: [
+          ...(scenario === "no tools" ? [] : [{ type: "function", name: "read" }]),
+          ...(scenario === "server tools" ? [{ type: "web_search" }] : []),
+        ],
+      });
+      expect(h.calls).toHaveLength(attempts);
+      if (scenario === "valid") {
+        expect(result.text).toContain("response.completed");
+        return;
+      }
+      if (attempts === 1) {
+        expect(result.text).toContain("cox_model_service_incomplete_stream");
+        return;
+      }
+      expect(h.calls.map(sentBody)[1]).toMatchObject({ parallel_tool_calls: false });
+      expect(result.text).not.toContain("discard");
+      if (scenario === "twice invalid") {
+        expect(result.status).toBe(502);
+        expect(result.text).toContain("invalid_response_tool_call");
+        expect(result.text).toContain("output[1]: invalid name");
+      } else {
+        expect(result.status).toBe(200);
+        expect(result.text).toContain("response.completed");
+        expect(result.text).not.toContain("event: error");
+      }
+    }),
+  );
+
   it.effect.each(["valid", "invalid", "truncated"])(
     "forwards only complete Responses frames across a split terminal event (%s)",
     (scenario) =>
