@@ -5,7 +5,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
-import { knowledgeScopeForProject, makeValidateKnowledgeChange } from "./KnowledgeAccess.ts";
+import {
+  knowledgeScopeForProject,
+  makeValidateKnowledgeChange,
+  validateTaskSettlement,
+} from "./KnowledgeAccess.ts";
 
 const projectId = ProjectId.make("project:knowledge");
 const timestamp = "2026-12-01T00:00:00.000Z";
@@ -46,6 +50,22 @@ describe("project knowledge access", () => {
   const foreign = ThreadId.make("thread:foreign");
   const deleted = ThreadId.make("thread:deleted");
   const missing = ThreadId.make("thread:missing");
+  it.effect("only blocks completion for active turns owned by the task, including retries", () =>
+    Effect.gen(function* () {
+      const executions = [{ threadId: local, messageId: "mine" }];
+      const runs = [
+        { userMessageId: "other", status: "running" },
+        { userMessageId: "mine", status: "failed" },
+      ] as const;
+      yield* validateTaskSettlement(executions, () => Effect.succeed(runs));
+      for (const status of ["queued", "running", "waiting"] as const) {
+        const error = yield* validateTaskSettlement(executions, () =>
+          Effect.succeed([...runs, { userMessageId: "mine", status }]),
+        ).pipe(Effect.flip);
+        expect(error).toBeInstanceOf(KnowledgeError);
+      }
+    }),
+  );
   const threads = new Map<ThreadId, { projectId: ProjectId; deletedAt: DateTime.Utc | null }>([
     [local, { projectId, deletedAt: null }],
     [foreign, { projectId: ProjectId.make("project:other"), deletedAt: null }],

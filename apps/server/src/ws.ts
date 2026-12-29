@@ -285,7 +285,11 @@ import { assertCheckoutIdle } from "./git/sharedCheckoutGuard.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
-import { resolveKnowledgeScope, validateKnowledgeChange } from "./project/KnowledgeAccess.ts";
+import {
+  checkTaskSettlement,
+  resolveKnowledgeScope,
+  validateKnowledgeChange,
+} from "./project/KnowledgeAccess.ts";
 import { readKnowledge, readPendingReviews, writeKnowledge } from "./project/ProjectKnowledge.ts";
 import { maintainProject, memoryRuntimeFor } from "./project/MemoryMaintenance.ts";
 import { ModelServiceGateway } from "./modelServices/ModelServiceGateway.ts";
@@ -3918,6 +3922,18 @@ export const layerWsRpc = (
           Effect.gen(function* () {
             const scope = yield* resolveKnowledgeScope(projectId);
             yield* validateKnowledgeChange(scope.projectId, change);
+            if (
+              (change.type === "update" && change.fields.done) ||
+              (change.type === "task" &&
+                (change.action === "submit" || change.action === "approve"))
+            ) {
+              const snapshot = yield* Effect.tryPromise({
+                try: () => readKnowledge(scope),
+                catch: knowledgeStoreError,
+              });
+              const task = snapshot.entries.find((entry) => entry.id === change.id)?.task;
+              if (task) yield* checkTaskSettlement(projectId, task);
+            }
             return yield* Effect.tryPromise({
               try: () => writeKnowledge(scope, revision, change, "user"),
               catch: knowledgeStoreError,

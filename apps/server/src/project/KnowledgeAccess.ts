@@ -1,6 +1,9 @@
 import {
   type KnowledgeChange,
+  type KnowledgeTodoTask,
   KnowledgeError,
+  ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
+  type OrchestrationV2RunStatus,
   type OrchestrationV2ThreadShell,
   type Project,
   type ProjectId,
@@ -44,6 +47,52 @@ export const resolveKnowledgeScope = Effect.fn("KnowledgeAccess.resolveKnowledge
 });
 
 type KnowledgeThread = Pick<OrchestrationV2ThreadShell, "projectId" | "deletedAt">;
+
+export const validateTaskSettlement = Effect.fn("KnowledgeAccess.validateTaskSettlement")(
+  function* <R>(
+    executions: NonNullable<KnowledgeTodoTask["executions"]>,
+    readRuns: (
+      threadId: ThreadId,
+    ) => Effect.Effect<
+      readonly { userMessageId: string; status: OrchestrationV2RunStatus }[],
+      KnowledgeError,
+      R
+    >,
+  ) {
+    const byThread = new Map<ThreadId, Set<string>>();
+    for (const { threadId, messageId } of executions) {
+      const ids = byThread.get(threadId) ?? new Set<string>();
+      ids.add(messageId);
+      byThread.set(threadId, ids);
+    }
+    for (const [threadId, messages] of byThread) {
+      const runs = yield* readRuns(threadId);
+      if (
+        runs.some(
+          (run) =>
+            messages.has(run.userMessageId) &&
+            ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status),
+        )
+      ) {
+        return yield* new KnowledgeError({ message: "Wait for active work before accepting." });
+      }
+    }
+  },
+);
+
+export const checkTaskSettlement = (projectId: ProjectId, task: KnowledgeTodoTask) =>
+  validateTaskSettlement(task.executions ?? [], (threadId) =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const shell = yield* threads.getThreadShell(threadId);
+      if (!shell || shell.deletedAt !== null || shell.projectId !== projectId) return [];
+      const records = yield* threads.getThreadRecords(threadId, ["runs"]);
+      return records.runs;
+    }).pipe(
+      Effect.tapError((cause) => Effect.logError("Could not check active task runs.", cause)),
+      Effect.mapError(() => new KnowledgeError({ message: "Could not read the thread." })),
+    ),
+  );
 
 export function makeValidateKnowledgeChange<R>(
   readThread: (threadId: ThreadId) => Effect.Effect<KnowledgeThread | null, KnowledgeError, R>,
