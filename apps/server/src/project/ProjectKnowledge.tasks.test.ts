@@ -1,0 +1,192 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as Fs from "node:fs/promises";
+import * as Os from "node:os";
+import * as Path from "node:path";
+import { describe, expect, it } from "@effect/vitest";
+import {
+  ProjectId,
+  ThreadId,
+  type KnowledgeChange,
+  type KnowledgeSnapshot,
+} from "@t3tools/contracts";
+import { readKnowledge, writeKnowledge, type KnowledgeScope } from "./ProjectKnowledge.ts";
+
+async function fixture(cleanup: (fn: () => Promise<void>) => void) {
+  const root = await Fs.mkdtemp(Path.join(Os.tmpdir(), "cox-knowledge-"));
+  cleanup(() => Fs.rm(root, { recursive: true, force: true }));
+  const stateDir = Path.join(root, "state");
+  const workspaceRoot = Path.join(root, "first");
+  await Fs.mkdir(workspaceRoot);
+  return {
+    scope: {
+      stateDir,
+      projectId: ProjectId.make("project:first"),
+      workspaceRoot,
+    } satisfies KnowledgeScope,
+  };
+}
+
+async function save(
+  scope: KnowledgeScope,
+  change: KnowledgeChange,
+  author: "agent" | "user" = "user",
+) {
+  return writeKnowledge(scope, (await readKnowledge(scope)).revision, change, author);
+}
+
+function find(snapshot: KnowledgeSnapshot, title: string) {
+  const entry = snapshot.entries.find((item) => item.title === title);
+  if (!entry) throw new Error(`Missing ${title}`);
+  return entry;
+}
+
+describe("project todo task authorization and dependencies", () => {
+  it("denies every task action to the agent while the user keeps control", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const fields = { kind: "todo", title: "Guard" } as const;
+    const { id } = find(await save(scope, { type: "create", fields }), "Guard");
+    const key = { id, type: "task" } as const;
+    for (const change of [
+      { ...key, action: "acceptance", enabled: true },
+      { ...key, action: "submit" },
+      { ...key, action: "approve" },
+      { ...key, action: "reopen" },
+      { ...key, action: "reject", reason: "Agent reason" },
+      { ...key, action: "budget", limit: 100 },
+      { ...key, action: "references", links: [{ kind: "workflowRun", id: "run:one" }] },
+      {
+        ...key,
+        action: "assign",
+        threadId: ThreadId.make("thread:guard"),
+        messageId: "turn:1",
+        fromId: null,
+      },
+      {
+        ...key,
+        action: "unassign",
+        threadId: ThreadId.make("thread:guard"),
+        messageId: "turn:1",
+      },
+    ] satisfies KnowledgeChange[])
+      await expect(save(scope, change, "agent")).rejects.toThrow(
+        /Agent project knowledge access denied/,
+      );
+    await save(scope, { ...key, action: "acceptance", enabled: true });
+    await expect(
+      save(scope, { type: "update", id, fields: { ...fields, done: true } }, "agent"),
+    ).rejects.toThrow(/explicit review decision/);
+    await expect(save(scope, { type: "delete", id }, "agent")).rejects.toThrow(/Only the user/);
+    const done = await save(scope, { ...key, action: "submit" });
+    expect(find(done, "Guard").task?.submittedAt).toBeTruthy();
+  });
+
+  it("blocks completion, submission and approval while dependencies are unfinished", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const plan = await save(scope, { type: "create", fields: { kind: "plan", title: "Chain" } });
+    const planId = find(plan, "Chain").id;
+    const first = find(
+      await save(scope, { type: "create", fields: { kind: "todo", title: "First", planId } }),
+      "First",
+    ).id;
+    const second = find(
+      await save(scope, {
+        type: "create",
+        fields: { kind: "todo", title: "Second", planId, dependsOn: [first] },
+      }),
+      "Second",
+    ).id;
+    const key = { id: second, type: "task" } as const;
+    await save(scope, { ...key, action: "acceptance", enabled: true });
+    await expect(save(scope, { ...key, action: "submit" })).rejects.toThrow(
+      /Complete dependencies/,
+    );
+    await expect(
+      save(scope, {
+        type: "update",
+        id: second,
+        fields: { kind: "todo", title: "Second", done: true },
+      }),
+    ).rejects.toThrow(/explicit review decision/);
+    await save(scope, { ...key, action: "acceptance", enabled: false });
+    await expect(
+      save(scope, {
+        type: "update",
+        id: second,
+        fields: { kind: "todo", title: "Second", done: true },
+      }),
+    ).rejects.toThrow(/Complete dependencies first/);
+    await expect(
+      save(
+        scope,
+        { type: "update", id: second, fields: { kind: "todo", title: "Second", done: true } },
+        "agent",
+      ),
+    ).rejects.toThrow(/Complete dependencies first/);
+    await save(scope, {
+      type: "update",
+      id: first,
+      fields: { kind: "todo", title: "First", done: true },
+    });
+    await save(scope, { ...key, action: "acceptance", enabled: true });
+    const submitted = await save(scope, { ...key, action: "submit" });
+    expect(find(submitted, "Second").task?.submittedAt).toBeTruthy();
+    const approved = await save(scope, { ...key, action: "approve" });
+    expect(find(approved, "Second").done).toBe(true);
+    expect(find(approved, "Second").task?.submittedAt).toBeUndefined();
+  });
+
+  it("transfers turn ownership atomically with an audited release", async ({ onTestFinished }) => {
+    const { scope } = await fixture(onTestFinished);
+    const a = find(
+      await save(scope, { type: "create", fields: { kind: "todo", title: "A" } }),
+      "A",
+    );
+    const b = find(
+      await save(scope, { type: "create", fields: { kind: "todo", title: "B" } }),
+      "B",
+    );
+    const threadId = ThreadId.make("thread:turn");
+    const turn = { threadId, messageId: "turn:1" };
+    await save(scope, { type: "task", id: a.id, action: "assign", ...turn, fromId: null });
+    await expect(
+      save(scope, { type: "task", id: b.id, action: "assign", ...turn, fromId: null }),
+    ).rejects.toThrow(/assignment changed/);
+    const moved = await save(scope, {
+      type: "task",
+      id: b.id,
+      action: "assign",
+      ...turn,
+      fromId: a.id,
+    });
+    expect(find(moved, "A").task?.executions).toEqual([]);
+    expect(find(moved, "B").task?.executions).toEqual([turn]);
+    expect(find(moved, "A").task?.history?.at(-1)?.action).toBe("unassign");
+    expect(find(moved, "B").task?.history?.at(-1)?.action).toBe("assign");
+    await expect(
+      save(scope, { type: "task", id: a.id, action: "unassign", ...turn }),
+    ).rejects.toThrow(/assignment changed/);
+    const before = await readKnowledge(scope);
+    const raced = await Promise.allSettled([
+      writeKnowledge(
+        scope,
+        before.revision,
+        { type: "task", id: a.id, action: "assign", ...turn, fromId: null },
+        "user",
+      ),
+      writeKnowledge(
+        scope,
+        before.revision,
+        { type: "create", fields: { kind: "note", title: "Race" } },
+        "user",
+      ),
+    ]);
+    expect(raced.map((item) => item.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const after = await readKnowledge(scope);
+    expect(after.entries.map((entry) => entry.title)).toContain("Race");
+    expect(find(after, "B").task?.executions).toEqual([turn]);
+  });
+});
