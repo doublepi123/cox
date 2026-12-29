@@ -371,7 +371,7 @@ export function summarizeTurnUsage(
   return finishTurnUsage(state);
 }
 
-function sum(rows: readonly ThreadUsageAmount[]): ThreadUsageAmount {
+export function sumUsageAmounts(rows: readonly ThreadUsageAmount[]): ThreadUsageAmount {
   let tokens: number | null = null;
   let costUsd: number | null = null;
   let partial = false;
@@ -388,6 +388,14 @@ function sum(rows: readonly ThreadUsageAmount[]): ThreadUsageAmount {
 }
 
 export function summarizeThreadUsage(projection: UsageProjection, settings?: Prices | null) {
+  return summarizeProjection(projection, settings, "thread");
+}
+
+function summarizeProjection(
+  projection: UsageProjection,
+  settings: Prices | null | undefined,
+  scope: "thread" | "run",
+) {
   const byAgent = new Map<string, ThreadUsageAmount>();
   const children: ThreadUsageAmount[] = [];
   for (const agent of projection.subagents ?? []) {
@@ -407,7 +415,7 @@ export function summarizeThreadUsage(projection: UsageProjection, settings?: Pri
     const usage = agent.execution?.usage;
     const row =
       workflow && workflow.totalTokens === undefined && usage === undefined
-        ? sum(members)
+        ? sumUsageAmounts(members)
         : amount(
             { ...usage, totalTokens: workflow?.totalTokens ?? usage?.totalTokens },
             agent.model,
@@ -447,12 +455,66 @@ export function summarizeThreadUsage(projection: UsageProjection, settings?: Pri
       : (turn.model ?? (turn.runAttemptId ? attempts.get(turn.runAttemptId) : null) ?? null);
     turns.push(turnAmount(usage, model, settings));
   }
-  if (projection.runs?.length && !projection.runs.some((run) => run.ordinal === 1)) {
+  if (
+    scope === "thread" &&
+    projection.runs?.length &&
+    !projection.runs.some((run) => run.ordinal === 1)
+  ) {
     turns.push({ ...empty, partial: true });
   }
-  const main = sum(turns);
-  const subagents = sum(children);
-  const total = sum([...turns, ...children]);
+  const main = sumUsageAmounts(turns);
+  const subagents = sumUsageAmounts(children);
+  const total = sumUsageAmounts([...turns, ...children]);
   const cacheReadPercent = measuredInput > 0 ? (cacheReads / measuredInput) * 100 : null;
   return { total, main, subagents, byAgent, cacheReadPercent };
+}
+
+interface RunUsageProjection extends UsageProjection {
+  readonly providerTurns: ReadonlyArray<
+    UsageProjection["providerTurns"][number] & { readonly id: string }
+  >;
+  readonly subagents: ReadonlyArray<
+    UsageProjection["subagents"][number] & {
+      readonly runId: string | null;
+      readonly childThreadId?: string | null;
+    }
+  >;
+}
+
+export function summarizeRunUsage(
+  projection: RunUsageProjection,
+  runId: string,
+  settings?: ThreadUsagePrices | null,
+  separatelyCountedChildren: ReadonlySet<string> = new Set(),
+) {
+  const runs = projection.runs.filter((run) => run.id === runId);
+  const attempts = projection.attempts.filter((attempt) => attempt.runId === runId);
+  const attemptIds = new Set(attempts.map((attempt) => attempt.id));
+  const turns = new Map<string, RunUsageProjection["providerTurns"][number]>();
+  for (const turn of projection.providerTurns) {
+    if (turn.runAttemptId && attemptIds.has(turn.runAttemptId)) turns.set(turn.id, turn);
+  }
+  const children = new Map<string, RunUsageProjection["subagents"][number]>();
+  for (const agent of projection.subagents) {
+    if (agent.runId !== runId) continue;
+    if (agent.childThreadId && separatelyCountedChildren.has(agent.childThreadId)) continue;
+    children.set(agent.id, agent);
+  }
+  const providerTurns = [...turns.values()];
+  const summary = summarizeProjection(
+    {
+      runs,
+      attempts,
+      providerTurns,
+      subagents: [...children.values()],
+    },
+    settings,
+    "run",
+  );
+  const incomplete =
+    !runs.length ||
+    !providerTurns.length ||
+    (children.size === 0 &&
+      providerTurns.some((turn) => turn.turnTokenUsage?.hasSubagents && !turn.promptDropped));
+  return incomplete ? { ...summary, total: { ...summary.total, partial: true } } : summary;
 }

@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   combineThreadUsageAmounts,
   subagentUsageAmount,
+  summarizeRunUsage,
   summarizeThreadUsage,
   summarizeTurnUsage,
   type ThreadUsagePrices,
@@ -48,6 +49,59 @@ const usage = {
 const agent = { id: NodeId.make("worker"), model: "alpha" };
 
 describe("thread usage", () => {
+  it("attributes retries once by attempt and ignores other tasks and replayed snapshots", () => {
+    const bill = summarizeRunUsage(
+      {
+        runs: [{ id: "new", ordinal: 7, modelSelection: { model: "alpha" } }],
+        attempts: [
+          { id: "old", runId: "previous" },
+          { id: "failed", runId: "new" },
+          { id: "retry", runId: "new" },
+        ],
+        providerTurns: [
+          { id: "other", runAttemptId: "old", turnTokenUsage: usage },
+          { id: "a", runAttemptId: "failed", turnTokenUsage: { ...usage, inputTokens: 800 } },
+          { id: "a", runAttemptId: "failed", turnTokenUsage: usage },
+          { id: "b", runAttemptId: "retry", turnTokenUsage: usage },
+        ],
+        subagents: [
+          { ...agent, runId: "previous", workflow: { totalTokens: 999, phases: [], agents: [] } },
+          { ...agent, runId: "new", workflow: { totalTokens: 500, phases: [], agents: [] } },
+        ],
+      },
+      "new",
+    );
+    expect(bill.main.tokens).toBe(2400);
+    expect(bill.subagents.tokens).toBe(500);
+    expect(bill.total).toMatchObject({ tokens: 2900, partial: false });
+  });
+
+  it("does not invent totals for missing runs or add a child already billed separately", () => {
+    expect(summarizeRunUsage(projection, "missing").total).toMatchObject({
+      tokens: null,
+      partial: true,
+    });
+    const bill = summarizeRunUsage(
+      {
+        ...projection,
+        providerTurns: [{ id: "t", ...turn(usage) }],
+        subagents: [
+          {
+            ...agent,
+            runId: "run",
+            childThreadId: "child",
+            workflow: { totalTokens: 600, phases: [], agents: [] },
+          },
+        ],
+      },
+      "run",
+      settings,
+      new Set(["child"]),
+    );
+    expect(bill.total.tokens).toBe(1200);
+    expect(bill.total.costUsd).toBeCloseTo(0.0028, 8);
+  });
+
   it("weights prompt cache reads by measured main-session input, excluding writes and child work", () => {
     const summary = summarizeThreadUsage({
       ...projection,
