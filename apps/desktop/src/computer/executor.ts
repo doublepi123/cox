@@ -395,6 +395,14 @@ export class ComputerExecutor {
   private panelTargets = new Map<string, AuthorizedWindow>();
   private panelWindows = new Map<string, PanelWindow>();
   private panelFocus = new Map<string, PanelFocus>();
+  // One display-only helper per engine. Only its last writer owns the point.
+  private cursorOwner: string | undefined;
+  private clearCursor(threadId?: string) {
+    if (!this.cursorOwner || (threadId !== undefined && threadId !== this.cursorOwner)) return;
+    // Submit synchronously before another thread can issue a new target.
+    this.cursorOwner = undefined;
+    void this.client.request("cursor.clear", {}, 1500).catch(() => undefined);
+  }
   private resumeToken: string;
   private client: EngineClient;
   private options: ComputerExecutorOptions;
@@ -407,6 +415,7 @@ export class ComputerExecutor {
     return this.stopped;
   }
   latchFromEngine() {
+    this.clearCursor();
     this.stopped = true;
     this.panelMode = "stopped";
     this.panelEpoch += 1;
@@ -1028,6 +1037,13 @@ export class ComputerExecutor {
     if (remaining <= 0) throw this.timeoutFailure();
     const limit = Math.max(1, Math.min(timeoutMs, remaining));
     const rpcStart = performance.now();
+    if (
+      this.client.cursorOverlay &&
+      /^(?:click|move|drag|typeText|keyChord|ax\.(?:click|typeText|perform|setValue|focus))$/.test(
+        method,
+      )
+    )
+      this.cursorOwner = threadId;
     const rpc = this.client.request<T>(method, params, limit, threadId, cancelOnTimeout);
     if (this.options.trace) {
       const record = (reply?: unknown) => {
@@ -1088,6 +1104,7 @@ export class ComputerExecutor {
     return requested ?? "background";
   }
   private clearPanelTarget(threadId: string) {
+    this.clearCursor(threadId);
     this.bumpPanelRevision(threadId);
     this.panelTargets.delete(threadId);
     this.panelWindows.delete(threadId);
@@ -1216,7 +1233,14 @@ export class ComputerExecutor {
     const identity = known?.identity ?? (await this.currentTarget(caller.threadId, windowId));
     if (!identity)
       throw { code: "stale-ref", message: "Cox could not identify the selected window." };
-    if (action.kind === "uiTree" || action.kind === "screenshot" || action.kind === "zoom")
+    // Identity was read immediately above. After any user wait, deliver()
+    // rechecks it at the write boundary and the engine checks the frame.
+    if (
+      this.isSemanticScroll(action) ||
+      action.kind === "uiTree" ||
+      action.kind === "screenshot" ||
+      action.kind === "zoom"
+    )
       return this.bindCurrentTarget({ threadId: caller.threadId, windowId, identity }, guard);
     return this.bindTarget(caller, windowId, identity, guard);
   }
@@ -2232,6 +2256,14 @@ export class ComputerExecutor {
       if (this.foregroundAttempt === attempt) this.foregroundAttempt = undefined;
     }
   }
+  private isSemanticScroll(action: DesktopComputerAction) {
+    return (
+      action.kind === "scroll" &&
+      (this.options.platform ?? process.platform) === "darwin" &&
+      this.client.semanticScroll === true &&
+      this.delivery(action.delivery) === "background"
+    );
+  }
   private async inputDelivery(
     request: { threadId: string; threadTitle: string; agent: string },
     action: Extract<DesktopComputerAction, { kind: "click" | "type" | "press" | "scroll" }>,
@@ -2239,10 +2271,18 @@ export class ComputerExecutor {
     authorized?: AuthorizedWindow,
   ) {
     const delivery = this.delivery(action.delivery);
+    // Earlier engines send a wheel event and may temporarily borrow focus.
+    if (this.isSemanticScroll(action)) return delivery;
     if (delivery === "background" && (this.options.platform ?? process.platform) === "darwin")
       throw {
         code: "background-unavailable",
-        message: "This macOS input path can borrow keyboard focus, so Cox did not send it.",
+        message:
+          action.kind === "press" &&
+          action.keys.some((key) => key.toLowerCase() === "g") &&
+          action.keys.some((key) => /^(cmd|command|meta)$/i.test(key)) &&
+          action.keys.some((key) => /^shift$/i.test(key))
+            ? "Go to Folder requires the focused file picker. No keys were sent. Stop and let the user select the folder or explicitly choose foreground for this picker."
+            : "This macOS input path can borrow keyboard focus, so Cox did not send it.",
         recovery:
           "Use a safe background action or an already shared tab. Stop unless the user explicitly chose foreground for this required step.",
       };
@@ -2320,7 +2360,7 @@ export class ComputerExecutor {
       action.kind === "workflowStatus"
     )
       throw { code: "invalid", message: "This request does not use the direct action dispatcher." };
-    await verify();
+    if (!this.isSemanticScroll(action)) await verify();
     if (action.kind === "native") {
       const result = await this.runNative(
         { threadId: request.threadId, threadTitle: request.threadTitle, agent: request.agent },

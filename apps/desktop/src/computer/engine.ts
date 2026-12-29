@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 
 export const COMPUTER_ENGINE_RELEASE = "v5.1.81";
-export const MAC_COMPUTER_ENGINE_BUILD = `${COMPUTER_ENGINE_RELEASE}-cox.7`;
+export const MAC_COMPUTER_ENGINE_BUILD = `${COMPUTER_ENGINE_RELEASE}-cox.8`;
 const repository = "https://github.com/code-yeongyu/oh-my-openagent/releases/download";
 const engineName = "senpi-desktop-engine";
 
@@ -152,6 +152,8 @@ export type EngineClientOptions = {
 };
 
 export class EngineClient {
+  semanticScroll = false;
+  cursorOverlay = false;
   private readonly child: ChildProcess;
   private nextId = 0;
   private readonly pending = new Map<
@@ -236,7 +238,21 @@ export class EngineClient {
         if (cancelOnTimeout) this.notify("$/cancel", { id });
         reject(new Error(`Computer engine request timed out: ${method}`));
       }, timeoutMs);
-      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
+      this.pending.set(id, {
+        resolve: (value) => {
+          if (method === "session.open") {
+            const session = value as {
+              semanticScroll?: boolean;
+              capabilities?: { cursorOverlay?: boolean };
+            } | null;
+            this.semanticScroll = session?.semanticScroll === true;
+            this.cursorOverlay = session?.capabilities?.cursorOverlay === true;
+          }
+          resolve(value as T);
+        },
+        reject,
+        timer,
+      });
       if (tag) {
         const ids = this.activeTags.get(tag) ?? new Set<number>();
         ids.add(id);

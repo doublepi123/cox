@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.128 — 2026-12-29
+
+- Scroll uncovered Mac text views in the background when Cox can verify the window, scrollbar and document range. Check actual displacement against the screenshot scale. Stop on ambiguous targets without raising the app or sending a wheel event.
+- Remove two redundant window queries per supported scroll and retain the final target check after waiting for user activity to pause.
+- Clear the optional native pointer when its owning session ends or stops. Keep other active sessions visible. The native overlay remains off by default.
+- Explain when a file picker needs foreground interaction and how to finish manually. Keep unfocused windows in the background unless the user explicitly chooses otherwise.
+- Allow dismissing workflow load errors in chat without retrying.
+
 ## 0.2.127 — 2026-12-29
 
 - Keep unfocused windows in the background by default. Ordinary Mac text fields can be filled without activating their app. If an action could take focus, Cox asks for an explicit foreground choice or stops.

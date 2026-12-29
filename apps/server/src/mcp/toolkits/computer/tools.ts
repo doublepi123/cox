@@ -345,7 +345,7 @@ const PressTool = Tool.make("computer_press", {
 
 const ScrollTool = Tool.make("computer_scroll", {
   ...shared,
-  description: `Scroll at a point in a window; dx and dy are pixels and positive dy scrolls toward the end. ${BACKGROUND}`,
+  description: `Scroll at a point in a window; dx and dy are pixels and positive dy scrolls toward the end. On Mac, background scrolling requires an uncovered native text area with a measurable vertical scrollbar. Use dx=0 and a current capture. If blocked, stop or use an already shared tab. ${BACKGROUND}`,
   parameters: Schema.Struct({ ...Point, dx: Schema.Number, dy: Schema.Number, delivery: Delivery }),
   success: Result,
 })

@@ -719,13 +719,16 @@ describe("desktop computer host", () => {
     const client = await fakeEngine(`
       const rl = require("node:readline").createInterface({ input: process.stdin });
       const methods = [];
+      let replaceAfterRead = false, start = 5;
       const field = { ref: "e1", role: "AXTextField" };
       rl.on("line", line => {
         const m = JSON.parse(line);
         if (m.id === undefined) return;
         methods.push(m.method);
         let result = null;
-        if (m.method === "windows") result = [{ id: "1", app: "Fixture", title: "Form", pid: 10, focused: true, identity: { windowNumber: "1", pid: 10, processStart: 5 } }];
+        if (m.method === "test.replace") replaceAfterRead = true;
+        if (m.method === "windows") result = [{ id: "1", app: "Fixture", title: "Form", pid: 10, focused: true, identity: { windowNumber: "1", pid: 10, processStart: start } }];
+        if (m.method === "windows" && replaceAfterRead) start++;
         if (m.method === "ax.query") result = [field];
         if (m.method === "ax.node") result = field;
         if (m.method === "test.methods") result = methods;
@@ -762,6 +765,38 @@ describe("desktop computer host", () => {
           (method) => !["windows", "ax.query", "ax.node", "test.methods"].includes(method),
         ),
       ).toEqual(["ax.setValue"]);
+      await expect(
+        run({ kind: "press", windowId: "1", keys: ["cmd", "shift", "g"] }),
+      ).rejects.toMatchObject({
+        code: "background-unavailable",
+        message: expect.stringContaining("Go to Folder"),
+      });
+      client.semanticScroll = true;
+      const beforeScroll = await client.request<string[]>("test.methods");
+      await run({ kind: "scroll", windowId: "1", x: 5, y: 5, dx: 0, dy: 10 });
+      expect((await client.request<string[]>("test.methods")).slice(beforeScroll.length)).toEqual([
+        "windows",
+        "windows",
+        "scroll",
+        "test.methods",
+      ]);
+      client.cursorOverlay = true;
+      await run({ kind: "element", ref: "e1", action: "setValue", value: "Next" });
+      await executor.threadEvent("peer", "completed");
+      await executor.threadEvent("t", "waiting-model");
+      expect(await client.request<string[]>("test.methods")).not.toContain("cursor.clear");
+      await executor.threadEvent("t", "completed");
+      executor.cancelThread("t");
+      expect(
+        (await client.request<string[]>("test.methods")).filter((x) => x === "cursor.clear"),
+      ).toHaveLength(1);
+      await client.request("test.replace");
+      await expect(
+        run({ kind: "scroll", windowId: "1", x: 5, y: 5, dx: 0, dy: 10 }),
+      ).rejects.toMatchObject({ code: "stale-ref" });
+      expect(
+        (await client.request<string[]>("test.methods")).filter((x) => x === "scroll"),
+      ).toHaveLength(1);
     } finally {
       await client.close();
     }

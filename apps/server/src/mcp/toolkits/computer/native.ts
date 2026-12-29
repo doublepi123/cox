@@ -29,7 +29,10 @@ export const runNative = Effect.fn("runNative")(function* (command: DesktopNativ
   if (lacksNativeForegroundChoice(command))
     return yield* new DesktopComputerToolFailure({
       code: "background-unavailable",
-      message: "This command can take focus. No command was sent.",
+      message:
+        command.op === "file_dialog"
+          ? "Opening a file picker requires foreground control. No dialog opened. Let the user choose the file or folder, or ask once for foreground on this window."
+          : "This command can take focus. No command was sent.",
       recovery:
         "Use a safe background alternative or stop unless the user explicitly chose foreground for this operation.",
     });

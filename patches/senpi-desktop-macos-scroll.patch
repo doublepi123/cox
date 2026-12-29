@@ -1,0 +1,471 @@
+diff --git a/crates/senpi-desktop-backend-macos/src/ax/actions.rs b/crates/senpi-desktop-backend-macos/src/ax/actions.rs
+index e7953e7..beaeffc 100644
+--- a/crates/senpi-desktop-backend-macos/src/ax/actions.rs
++++ b/crates/senpi-desktop-backend-macos/src/ax/actions.rs
+@@ -25,7 +25,7 @@ pub(crate) fn perform(element: &AXUIElement, action: &str) -> CoreResult<()> {
+ 
+ /// Marks the call sent when the app accepted the request or never answered
+ /// it: either way it may have taken effect. A refusal changed nothing.
+-fn sent(error: AXError) -> AXError {
++pub(super) fn sent(error: AXError) -> AXError {
+     if error == AXError::Success || error == AXError::CannotComplete {
+         mark_sent();
+     }
+diff --git a/crates/senpi-desktop-backend-macos/src/ax/mod.rs b/crates/senpi-desktop-backend-macos/src/ax/mod.rs
+index 3400234..d599208 100644
+--- a/crates/senpi-desktop-backend-macos/src/ax/mod.rs
++++ b/crates/senpi-desktop-backend-macos/src/ax/mod.rs
+@@ -3,6 +3,7 @@
+ //! core's `AxRegistry`.
+ 
+ mod actions;
++pub(crate) mod scroll;
+ mod batch_attrs;
+ mod date;
+ mod foreground;
+diff --git a/crates/senpi-desktop-backend-macos/src/ax/scroll.rs b/crates/senpi-desktop-backend-macos/src/ax/scroll.rs
+new file mode 100644
+index 0000000..aa1e3ec
+--- /dev/null
++++ b/crates/senpi-desktop-backend-macos/src/ax/scroll.rs
+@@ -0,0 +1,160 @@
++//! A narrow, wheel-free path for a visible AppKit text document.
++//! Never guess a page size, direct an event at a PID, or walk up to an outer scroller.
++use super::{
++    actions::{self, AxRequests},
++    element::*,
++    tree,
++};
++use objc2_application_services::{AXError, AXUIElement};
++use objc2_core_foundation::{CFNumber, CFRetained, CFString};
++use senpi_desktop_core::{
++    ax::AxBounds,
++    error::{CoreResult, DesktopError},
++    intervention::check_press,
++};
++use std::ptr::NonNull;
++
++#[derive(PartialEq)]
++struct View {
++    doc: CFRetained<AXUIElement>,
++    bar: CFRetained<AXUIElement>,
++    viewport: AxBounds,
++    height: f64,
++    offset: f64,
++    value: f64,
++}
++
++fn inspect(pid: i32, wid: u32, x: f64, y: f64) -> Option<View> {
++    let doc = tree::element_at(x, y).ok()??;
++    let mut owner = 0;
++    // SAFETY: owner is writable and the hit is retained throughout the call.
++    if unsafe { doc.pid(NonNull::from(&mut owner)) } != AXError::Success
++        || owner != pid
++        || owner_window_id(&doc)? != wid
++        || copy_string(&doc, "AXRole")? != "AXTextArea"
++    {
++        return None;
++    }
++    let area = copy_element(&doc, "AXParent")?;
++    let root = copy_element(&area, "AXParent")?;
++    if copy_string(&area, "AXRole")? != "AXScrollArea"
++        || copy_string(&root, "AXRole")? != "AXWindow"
++        || window_id(&root)? != wid
++        || copy_elements(&root, "AXChildren")?
++            .iter()
++            .any(|e| tree::is_sheet(e))
++    {
++        return None;
++    }
++    let children = copy_elements(&area, "AXChildren")?;
++    if children.len() != 2 || !children.contains(&doc) {
++        return None;
++    }
++    let bar = children.into_iter().find(|e| **e != *doc)?;
++    if copy_string(&bar, "AXRole")? != "AXScrollBar"
++        || copy_string(&bar, "AXOrientation")? != "AXVerticalOrientation"
++        || owner_window_id(&bar)? != wid
++        || !attribute_settable(&bar, "AXValue")
++    {
++        return None;
++    }
++    let viewport = bounds(&area)?;
++    let track = bounds(&bar)?;
++    let body = bounds(&doc)?;
++    let height = body.height;
++    let offset = viewport.y - body.y;
++    let value = copy_attribute(&bar, "AXValue")?
++        .downcast::<CFNumber>()
++        .ok()?
++        .as_f64()?;
++    let range = height - viewport.height;
++    // Only a full-height vertical track and a document covering the viewport.
++    if !(viewport.height > 0.
++        && range > 0.
++        && track.width > 0.
++        && track.height > track.width
++        && (track.y - viewport.y).abs() <= 2.
++        && (track.height - viewport.height).abs() <= 3.
++        && (track.x + track.width - viewport.x - viewport.width).abs() <= 2.
++        && x >= viewport.x
++        && x < track.x
++        && x >= body.x
++        && x < body.x + body.width
++        && y >= viewport.y
++        && y < viewport.y + viewport.height
++        && y >= body.y
++        && y < body.y + height
++        && (0.0..=1.0).contains(&value)
++        && (value * range - offset).abs() <= 1.)
++    {
++        return None;
++    }
++    Some(View {
++        doc,
++        bar,
++        viewport,
++        height,
++        offset,
++        value,
++    })
++}
++
++fn destination(current: f64, range: f64, dx: f64, dy: f64) -> Option<f64> {
++    if dx != 0. || !dy.is_finite() || dy == 0. || !range.is_finite() || range <= 0. {
++        return None;
++    }
++    let end = (current + dy).clamp(0., range);
++    ((end - current).abs() >= 0.5).then_some(end)
++}
++
++pub(crate) fn apply(pid: i32, wid: u32, x: f64, y: f64, dx: f64, dy: f64) -> CoreResult<()> {
++    let inspect = || inspect(pid, wid, x, y);
++    let before = inspect().ok_or_else(|| {
++        DesktopError::background_unavailable(
++            "Need one uncovered, top-level text area with a measurable vertical scrollbar",
++        )
++    })?;
++    let range = before.height - before.viewport.height;
++    let end = destination(before.offset, range, dx, dy).ok_or_else(|| {
++        DesktopError::background_unavailable(
++            "Only vertical movement of at least half a point within the document is supported",
++        )
++    })?;
++    let number = CFNumber::new_f64(end / range);
++    if inspect().as_ref() != Some(&before) {
++        return Err(DesktopError::background_unavailable(
++            "Scroll target changed",
++        ));
++    }
++    check_press()?;
++    let result = actions::sent(
++        before
++            .bar
++            .write_attribute(&CFString::from_str("AXValue"), &number),
++    );
++    actions::request_result(result, "scroll", "Scroll rejected")?;
++    if inspect().is_some_and(|after| {
++        after.doc == before.doc
++            && after.bar == before.bar
++            && after.viewport == before.viewport
++            && after.height == before.height
++            && (after.offset - end).abs() <= 1.
++            && (after.value * range - end).abs() <= 1.
++            && (after.offset - before.offset) * dy > 0.
++    }) {
++        return Ok(());
++    }
++    Err(DesktopError::input_failed(
++        "Scroll sent but displacement unconfirmed. Inspect before any further input.",
++    ))
++}
++
++#[test]
++fn cox_scroll_bounds() {
++    assert_eq!(destination(200., 500., 0., -60.), Some(140.));
++    assert_eq!(destination(200., 500., 0., -300.), Some(0.));
++    assert_eq!(destination(200., 500., 0., 600.), Some(500.));
++    for (x, y) in [(1., 20.), (0., 0.), (0., -1.), (0., f64::NAN)] {
++        assert_eq!(destination(0., 500., x, y), None);
++    }
++}
+diff --git a/crates/senpi-desktop-backend-macos/src/backend.rs b/crates/senpi-desktop-backend-macos/src/backend.rs
+index 25cbaab..d45a409 100644
+--- a/crates/senpi-desktop-backend-macos/src/backend.rs
++++ b/crates/senpi-desktop-backend-macos/src/backend.rs
+@@ -128,6 +128,10 @@ impl Backend for MacosBackend {
+         crate::ax::element::hit_at(x, y)
+     }
+ 
++    fn clear_cursor(&mut self) {
++        self.overlay.clear();
++    }
++
+     fn set_show_cursor(&mut self, enabled: bool) {
+         MacosBackend::set_show_cursor(self, enabled);
+     }
+@@ -161,10 +165,14 @@ impl Backend for MacosBackend {
+         &mut self,
+         target: &Target,
+         event: PointerEvent,
+-        _frame: &FrameGeometry,
++        frame: &FrameGeometry,
+         mode: DeliveryMode,
+     ) -> CoreResult<()> {
+         Self::require_input_permission()?;
++        let mut event = event;
++        if let (DeliveryMode::Background, PointerEvent::Scroll { dy, .. }) = (mode, &mut event) {
++            *dy = frame.window_delta_y(*dy)?;
++        }
+         self.input.pointer(target, event, mode, &self.capture)
+     }
+ 
+diff --git a/crates/senpi-desktop-backend-macos/src/input/mod.rs b/crates/senpi-desktop-backend-macos/src/input/mod.rs
+index a94a9be..6cf887c 100644
+--- a/crates/senpi-desktop-backend-macos/src/input/mod.rs
++++ b/crates/senpi-desktop-backend-macos/src/input/mod.rs
+@@ -144,6 +144,18 @@ impl MacInput {
+         capture: &MacCapture,
+     ) -> CoreResult<()> {
+         let _request = self.held.request();
++        // Never fall through to a wheel, global delivery or key-window borrowing.
++        if let (DeliveryMode::Background, PointerEvent::Scroll { x, y, dx, dy }) = (mode, &event) {
++            let Target::Window(id) = target else {
++                return Err(DesktopError::background_unavailable("Scroll needs a window"));
++            };
++            let window = resolve_window(capture, id)?;
++            let (pid, wid) = window_identity(&window)?;
++            return skylight::reporting_partial(|| {
++                guard::guard(&window, "scroll", None)?;
++                crate::ax::scroll::apply(pid, wid, *x, *y, *dx, *dy)
++            });
++        }
+         match target {
+             Target::Desktop | Target::Display(_) => global::pointer(&self.source, &mut self.held, event, &self.overlay, senpi_desktop_core::intervention::check_press),
+             Target::Window(id) => {
+diff --git a/crates/senpi-desktop-backend-macos/src/overlay/helper.rs b/crates/senpi-desktop-backend-macos/src/overlay/helper.rs
+index 57e3698..1a39c98 100644
+--- a/crates/senpi-desktop-backend-macos/src/overlay/helper.rs
++++ b/crates/senpi-desktop-backend-macos/src/overlay/helper.rs
+@@ -65,6 +65,13 @@ pub(crate) fn run() -> io::Result<()> {
+                         render(&panel, motion.frame(now_ms), mtm, &mut visible, &mut registered, &lock_path)?;
+                         wire::write(&mut output, &panel.reply(token)?)?;
+                     }
++                    Command::Clear { .. } => {
++                        // Discard the animation too: capture resume must not revive it.
++                        motion = Motion::default();
++                        panel.orderOut(None);
++                        visible = None;
++                        wire::write(&mut output, &panel.reply(token)?)?;
++                    }
+                     Command::Hide { .. } => {
+                         motion.suspend(token);
+                         panel.orderOut(None);
+diff --git a/crates/senpi-desktop-backend-macos/src/overlay/mod.rs b/crates/senpi-desktop-backend-macos/src/overlay/mod.rs
+index 695544a..efc1b1a 100644
+--- a/crates/senpi-desktop-backend-macos/src/overlay/mod.rs
++++ b/crates/senpi-desktop-backend-macos/src/overlay/mod.rs
+@@ -81,6 +81,17 @@ impl Overlay {
+         self.0.lock().helper.as_ref().map(Helper::pid)
+     }
+ 
++    pub fn clear(&self) {
++        let mut state = self.0.lock();
++        state.token = state.token.wrapping_add(1);
++        let token = state.token;
++        if let Some(helper) = state.helper.as_mut() {
++            if helper.send(Command::Clear { token }).is_err() {
++                state.helper = None;
++            }
++        }
++    }
++
+     pub fn target(&self, x: f64, y: f64) {
+         let mut state = self.0.lock();
+         state.token = state.token.wrapping_add(1);
+diff --git a/crates/senpi-desktop-backend-macos/src/overlay/panel.rs b/crates/senpi-desktop-backend-macos/src/overlay/panel.rs
+index 6c2d863..b0087e1 100644
+--- a/crates/senpi-desktop-backend-macos/src/overlay/panel.rs
++++ b/crates/senpi-desktop-backend-macos/src/overlay/panel.rs
+@@ -44,6 +44,7 @@ impl CursorPanel {
+                 backing: NSBackingStoreType::Buffered, defer: false]
+         };
+         panel.setOpaque(false);
++        panel.setAnimationBehavior(objc2_app_kit::NSWindowAnimationBehavior::None);
+         panel.setTitle(&NSString::from_str(super::WINDOW_TITLE));
+         panel.setBackgroundColor(Some(&NSColor::clearColor()));
+         panel.setHasShadow(false);
+diff --git a/crates/senpi-desktop-backend-macos/src/overlay/wire.rs b/crates/senpi-desktop-backend-macos/src/overlay/wire.rs
+index d5713cc..92c25d4 100644
+--- a/crates/senpi-desktop-backend-macos/src/overlay/wire.rs
++++ b/crates/senpi-desktop-backend-macos/src/overlay/wire.rs
+@@ -9,6 +9,7 @@ const MAX_FRAME: usize = 4096;
+ pub(super) enum Command {
+     Probe { token: u64 },
+     Target { token: u64, x: f64, y: f64 },
++    Clear { token: u64 },
+     Hide { token: u64 },
+     Resume { token: u64 },
+ }
+@@ -18,6 +19,7 @@ impl Command {
+         match self {
+             Self::Probe { token }
+             | Self::Target { token, .. }
++            | Self::Clear { token }
+             | Self::Hide { token }
+             | Self::Resume { token } => *token,
+         }
+diff --git a/crates/senpi-desktop-core/src/backend.rs b/crates/senpi-desktop-core/src/backend.rs
+index 321dc41..c73af05 100644
+--- a/crates/senpi-desktop-core/src/backend.rs
++++ b/crates/senpi-desktop-core/src/backend.rs
+@@ -134,6 +134,8 @@ pub trait Backend: Send {
+     /// Updates the display-only virtual cursor without changing admission.
+     fn set_show_cursor(&mut self, _enabled: bool) {}
+ 
++    fn clear_cursor(&mut self) {}
++
+     /// The session's `macosKeyPriming` option; backends without key priming
+     /// ignore it.
+     fn set_key_priming(&mut self, _mode: KeyPriming) {}
+diff --git a/crates/senpi-desktop-core/src/frame/geometry.rs b/crates/senpi-desktop-core/src/frame/geometry.rs
+index cbe65c6..b6383e1 100644
+--- a/crates/senpi-desktop-core/src/frame/geometry.rs
++++ b/crates/senpi-desktop-core/src/frame/geometry.rs
+@@ -62,6 +62,15 @@ pub struct FrameGeometry {
+ }
+ 
+ impl FrameGeometry {
++    /// Window captures may be Retina or downsampled. Match map_point's units.
++    pub fn window_delta_y(&self, dy: f64) -> CoreResult<f64> {
++        match (&self.kind, self.regions.as_slice()) {
++            (FrameKind::Window { .. }, [region]) if region.pixel_height > 0.0 =>
++                Ok(dy * region.height / region.pixel_height),
++            _ => Err(DesktopError::invalid_coordinate_frame("Scroll needs one window capture")),
++        }
++    }
++
+     /// Marks this frame as produced by the legacy fallback path.
+     pub fn into_legacy_capture(mut self) -> Self {
+         self.legacy_capture = true;
+diff --git a/crates/senpi-desktop-core/src/methods.rs b/crates/senpi-desktop-core/src/methods.rs
+index cf2c2c0..c602789 100644
+--- a/crates/senpi-desktop-core/src/methods.rs
++++ b/crates/senpi-desktop-core/src/methods.rs
+@@ -91,6 +91,7 @@ method_table! {
+     SessionOpen = "session.open", Exec, HostOnly, DesktopSessionOptions => SessionOpenResult;
+     SessionClose = "session.close", Exec, HostOnly, EmptyParams => ();
+     ControlGrant = "control.grant", Exec, HostOnly, ControlGrantParams => ControlStateResult;
++    CursorClear = "cursor.clear", Exec, HostOnly, EmptyParams => ();
+     ControlRevoke = "control.revoke", Exec, HostOnly, EmptyParams => ();
+     ControlState = "control.state", Read, Public, EmptyParams => ControlStateResult;
+     Capabilities = "capabilities", Read, Public, EmptyParams => DesktopCapabilities;
+diff --git a/crates/senpi-desktop-core/src/protocol_results.rs b/crates/senpi-desktop-core/src/protocol_results.rs
+index 5ab583f..5d68278 100644
+--- a/crates/senpi-desktop-core/src/protocol_results.rs
++++ b/crates/senpi-desktop-core/src/protocol_results.rs
+@@ -30,6 +30,8 @@ pub struct HelloResult {
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+ #[serde(rename_all = "camelCase")]
+ pub struct SessionOpenResult {
++    #[serde(default)]
++    pub semantic_scroll: bool,
+     pub capabilities: DesktopCapabilities,
+     pub resume_token: String,
+ }
+diff --git a/crates/senpi-desktop-core/src/protocol_test.rs b/crates/senpi-desktop-core/src/protocol_test.rs
+index 2f60519..3c90565 100644
+--- a/crates/senpi-desktop-core/src/protocol_test.rs
++++ b/crates/senpi-desktop-core/src/protocol_test.rs
+@@ -89,6 +89,7 @@ fn only_session_and_stop_path_controls_are_host_only() {
+             "session.close",
+             "control.grant",
+             "control.revoke",
++            "cursor.clear",
+             "stopPath.start",
+             "stopPath.heartbeat",
+             "stopPath.resume"
+diff --git a/crates/senpi-desktop-engine/src/engine.rs b/crates/senpi-desktop-engine/src/engine.rs
+index 935f31c..b4d3291 100644
+--- a/crates/senpi-desktop-engine/src/engine.rs
++++ b/crates/senpi-desktop-engine/src/engine.rs
+@@ -267,6 +267,7 @@ impl Started {
+             (Call::Open(open), Ok(Response::Capabilities(capabilities))) => {
+                 self.trace.configure(&open.options);
+                 to_result(SessionOpenResult {
++                    semantic_scroll: cfg!(target_os = "macos"),
+                     capabilities: open.report.stamp(capabilities),
+                     resume_token: open.resume_token,
+                 })
+diff --git a/crates/senpi-desktop-engine/src/route.rs b/crates/senpi-desktop-engine/src/route.rs
+index f617fa7..a00bdb7 100644
+--- a/crates/senpi-desktop-engine/src/route.rs
++++ b/crates/senpi-desktop-engine/src/route.rs
+@@ -39,7 +39,7 @@ impl Engine {
+         let op = |op| {
+             let widens_input = match method.spec().effect {
+                 Effect::Read => false,
+-                Effect::Exec => method != Method::ControlRevoke,
++                Effect::Exec => !matches!(method, Method::ControlRevoke | Method::CursorClear),
+             };
+             // Only pending stops bypass a potentially stuck worker. Committed
+             // stops keep normal session dispatch and its refusal audit.
+@@ -65,6 +65,7 @@ impl Engine {
+                 Ok(Route::Session(SessionCall::Close))
+             }
+             Method::ControlGrant => op(Op::ControlGrant(parse(params)?)),
++            Method::CursorClear => parse::<EmptyParams>(params).and_then(|_| op(Op::CursorClear)),
+             Method::ControlRevoke => parse::<EmptyParams>(params).and_then(|_| op(Op::ControlRevoke)),
+             Method::ControlState => parse::<EmptyParams>(params).and_then(|_| op(Op::ControlState)),
+             Method::Capabilities => {
+diff --git a/crates/senpi-desktop-engine/src/trace.rs b/crates/senpi-desktop-engine/src/trace.rs
+index aa878b8..29a9a64 100644
+--- a/crates/senpi-desktop-engine/src/trace.rs
++++ b/crates/senpi-desktop-engine/src/trace.rs
+@@ -285,6 +285,7 @@ pub const fn op_method(op: &Op) -> Method {
+         Op::ClipboardRead => Method::ClipboardRead,
+         Op::ClipboardWrite(_) => Method::ClipboardWrite,
+         Op::ControlGrant(_) => Method::ControlGrant,
++        Op::CursorClear => Method::CursorClear,
+         Op::ControlRevoke => Method::ControlRevoke,
+         Op::ControlState => Method::ControlState,
+         Op::MenuItems(_) => Method::MenusItems,
+diff --git a/crates/senpi-desktop-session/src/request.rs b/crates/senpi-desktop-session/src/request.rs
+index d8c8294..e29c58b 100644
+--- a/crates/senpi-desktop-session/src/request.rs
++++ b/crates/senpi-desktop-session/src/request.rs
+@@ -47,6 +47,7 @@ pub enum Op {
+     ClipboardRead,
+     ClipboardWrite(ClipboardText),
+     ControlGrant(ControlGrantParams),
++    CursorClear,
+     ControlRevoke,
+     ControlState,
+     MenuItems(MenuPathParams),
+diff --git a/crates/senpi-desktop-session/src/user_input_watch.rs b/crates/senpi-desktop-session/src/user_input_watch.rs
+index 0cc38e3..d46ed10 100644
+--- a/crates/senpi-desktop-session/src/user_input_watch.rs
++++ b/crates/senpi-desktop-session/src/user_input_watch.rs
+@@ -61,6 +61,7 @@ pub(crate) fn reads_or_acts_on_an_app(op: &Op) -> bool {
+         | Op::ClipboardRead
+         | Op::ClipboardWrite(_)
+         | Op::ControlGrant(_)
++        | Op::CursorClear
+         | Op::ControlRevoke
+         | Op::ControlState => false,
+     }
+diff --git a/crates/senpi-desktop-session/src/worker.rs b/crates/senpi-desktop-session/src/worker.rs
+index 54f401e..7a8dabe 100644
+--- a/crates/senpi-desktop-session/src/worker.rs
++++ b/crates/senpi-desktop-session/src/worker.rs
+@@ -277,6 +277,10 @@ impl Worker {
+             Op::ClipboardRead => self.clipboard_read(),
+             Op::ClipboardWrite(params) => served(self.clipboard_write(&params, cancelled)),
+             Op::ControlGrant(params) => self.control_grant(&params),
++            Op::CursorClear => {
++                self.backend()?.clear_cursor();
++                Ok(Response::Unit)
++            }
+             Op::ControlRevoke => self.control_revoke(),
+             Op::ControlState => Ok(Response::ControlState(self.control_state())),
+             Op::MenuItems(params) => self.menu_items(&params),

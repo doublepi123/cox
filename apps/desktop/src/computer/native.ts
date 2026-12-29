@@ -661,7 +661,9 @@ export async function executeNative(
   if (lacksNativeForegroundChoice(command))
     fail(
       "background-unavailable",
-      "This command can take focus. Nothing was sent.",
+      command.op === "file_dialog"
+        ? "Opening a file picker requires foreground control. No dialog opened. Let the user choose the file or folder, or ask once for foreground on this window."
+        : "This command can take focus. Nothing was sent.",
       "Use a safe background alternative or stop unless the user explicitly chose foreground for this operation.",
     );
   switch (command.op) {
