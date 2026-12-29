@@ -29,14 +29,15 @@ export function withResponseModel(value: unknown, model: string, protocol: Model
   return typeof event[field] === "string" ? { ...event, [field]: model } : value;
 }
 
-export function makeAnthropicResponseModelStream(
-  model: string,
-  protocol: ModelServiceProtocol = "anthropic-messages",
+export function makeModelServiceResponseStream(
+  protocol: ModelServiceProtocol,
+  model: string | undefined,
 ) {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const encoder = new TextEncoder();
   const frames = makeModelServiceSseParser("frame");
   const rewrite = (frame: string): string => {
+    if (model === undefined) return frame;
     const newline = frame.endsWith("\r\n\r\n") ? "\r\n" : "\n";
     const lines = frame.split(/\r?\n/u);
     const data = lines.filter((line) => line.startsWith("data:"));

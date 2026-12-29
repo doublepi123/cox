@@ -4428,6 +4428,56 @@ it.layer(layer)("model service gateway", (it) => {
     ),
   );
 
+  it.effect.each(["valid", "invalid", "truncated"])(
+    "forwards only complete Responses frames across a split terminal event (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const item = { type: "function_call", name: "read", call_id: "a", arguments: "{}" };
+        const initial =
+          sseFrame({ type: "response.output_item.added", output_index: 0, item }) +
+          sseFrame({ type: "response.output_item.done", output_index: 0, item });
+        const output = scenario === "invalid" ? [{ ...item, arguments: "{" }] : [item];
+        const terminal = `event: response.completed\r\ndata: ${JSON.stringify({
+          type: "response.completed",
+          response: { status: "completed", output, id: "响应" },
+        })}\r\n\r\n`;
+        const encoder = new TextEncoder();
+        const bytes = encoder.encode(terminal);
+        const split = encoder.encode(terminal.slice(0, terminal.indexOf("响应"))).length + 1;
+        const h = yield* harness({
+          protocol: "openai-responses",
+          respond: () =>
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  controller.enqueue(encoder.encode(initial));
+                  controller.enqueue(bytes.subarray(0, split));
+                  if (scenario !== "truncated") controller.enqueue(bytes.subarray(split));
+                  controller.close();
+                },
+              }),
+              { headers: { "content-type": "text/event-stream" } },
+            ),
+        });
+        const result = yield* h.invoke("/v1/responses", {
+          model: "Vendor/Exact",
+          input: "test",
+          stream: true,
+        });
+        expect(result.status).toBe(200);
+        if (scenario === "valid") {
+          expect(result.text).toBe(initial + terminal);
+        } else {
+          const prefix = initial + "event: error\ndata: ";
+          expect(result.text.startsWith(prefix)).toBe(true);
+          expect(JSON.parse(result.text.slice(prefix.length))).toMatchObject({
+            type: "error",
+            code: "cox_model_service_incomplete_stream",
+          });
+        }
+      }),
+  );
+
   it.effect(
     "does not turn native Responses incomplete into a gateway rejection or a successful completion",
     () =>

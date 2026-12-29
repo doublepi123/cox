@@ -104,7 +104,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as NetAddress from "effect/net/NetAddress";
 import { isLoopbackAddress, timingSafeEqualUtf8 } from "../auth/utils.ts";
 import { modelServiceRequestRouting } from "./requestRouting.ts";
-import { makeAnthropicResponseModelStream, withResponseModel } from "./anthropicResponseModel.ts";
+import { makeModelServiceResponseStream, withResponseModel } from "./anthropicResponseModel.ts";
 import { parse as parseTomlText, stringify as stringifyTomlValue } from "smol-toml";
 import {
   HttpClient,
@@ -2793,9 +2793,7 @@ export const make = Effect.gen(function* () {
                 ),
               )
             : checkedSource.pipe(Stream.map(({ chunk }) => chunk));
-          const modelStream = downstreamModel
-            ? makeAnthropicResponseModelStream(downstreamModel, incoming)
-            : undefined;
+          const responseStream = makeModelServiceResponseStream(incoming, downstreamModel);
           const finalized = Stream.concat(
             converted,
             Stream.unwrap(
@@ -2829,7 +2827,7 @@ export const make = Effect.gen(function* () {
                 "downstream",
                 Effect.try({
                   try: () => {
-                    const bytes = modelStream?.push(chunk) ?? chunk;
+                    const bytes = responseStream.push(chunk);
                     downstream.push(bytes);
                     if (!rememberedResponse && protocol === "openai-responses" && !bridge) {
                       const response = downstream.responseState();
@@ -2852,7 +2850,7 @@ export const make = Effect.gen(function* () {
                   "downstream",
                   Effect.try({
                     try: () => {
-                      modelStream?.finish();
+                      responseStream.finish();
                       downstream.finish();
                       downstreamEnded = true;
                       const terminal = downstream.snapshot().terminal;
