@@ -287,12 +287,18 @@ function SurfaceMenuItem(props: {
   const item = (
     <MenuItem
       disabledHover={!props.available}
+      className="max-sm:min-h-11"
       onClick={props.onClick}
       disabled={!props.available}
       aria-keyshortcuts={props.shortcut}
     >
       {props.children}
-      <MenuShortcut>{props.shortcut}</MenuShortcut>
+      <MenuShortcut className="max-sm:hidden">{props.shortcut}</MenuShortcut>
+      {!props.available && props.disabledReason && (
+        <span className="ms-auto max-w-3/5 text-wrap text-xs sm:hidden">
+          {props.disabledReason}
+        </span>
+      )}
     </MenuItem>
   );
   if (props.available || !props.disabledReason) return item;
@@ -483,7 +489,7 @@ function RightPanelEmptyState(props: {
         props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
       }
       className={cn(
-        "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
+        "scrollbar-gutter-both flex min-h-0 flex-1 items-center-safe justify-center overflow-y-auto px-6 outline-none max-sm:px-2",
         "pb-(--workspace-topbar-height)",
       )}
     >
@@ -510,7 +516,10 @@ function RightPanelEmptyState(props: {
                   onFocus={"onPreload" in action ? action.onPreload : undefined}
                   onClick={action.onClick}
                   className={cn(
-                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
+                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60 max-sm:h-11",
+                    action.kind === "browser" &&
+                      props.browserProfiles.length > 1 &&
+                      "max-sm:w-[calc(100%-2.75rem)]",
                     isHighlighted(action) && "bg-accent/60",
                   )}
                 >
@@ -523,15 +532,16 @@ function RightPanelEmptyState(props: {
                   >
                     {action.label}
                   </span>
-                  <Kbd>{action.shortcut}</Kbd>
+                  <Kbd className="max-sm:hidden">{action.shortcut}</Kbd>
                 </button>
                 {action.kind === "browser" && props.browserProfiles.length > 1 ? (
                   <Menu>
-                    <span className="inline-flex min-w-0 absolute top-1/2 right-8 -translate-y-1/2">
+                    <span className="inline-flex min-w-0 absolute top-1/2 right-8 -translate-y-1/2 max-sm:right-0">
                       <MenuTrigger
                         render={
                           <Button
                             aria-label={t("Open browser in a profile")}
+                            className="max-sm:size-11"
                             size="icon-xs"
                             variant="ghost-muted"
                           />
@@ -564,11 +574,14 @@ function RightPanelEmptyState(props: {
                     role="button"
                     tabIndex={0}
                     aria-disabled="true"
-                    className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50"
+                    className="flex min-h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm max-sm:min-h-11 max-sm:text-muted-foreground sm:opacity-50"
                   >
                     {actionIcon(action, "size-4")}
-                    <span className="min-w-0 flex-1 truncate">{action.label}</span>
-                    <Kbd>{action.shortcut}</Kbd>
+                    <span className="min-w-0 flex-1">
+                      {action.label}
+                      <span className="block text-xs sm:hidden">{action.disabledReason}</span>
+                    </span>
+                    <Kbd className="max-sm:hidden">{action.shortcut}</Kbd>
                   </div>
                 }
               />
@@ -1547,6 +1560,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         render={
                           <Button
                             aria-label={addSurfaceLabel}
+                            className="max-sm:size-11"
                             size="icon-xs"
                             variant="ghost-muted"
                           />
@@ -1577,6 +1591,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                             <MenuSub key={action.label}>
                               <MenuSubTrigger
                                 compactArrow
+                                className="max-sm:min-h-11"
                                 aria-keyshortcuts={action.shortcut}
                                 onClick={(event) => {
                                   const pointerType =
@@ -1592,7 +1607,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                               >
                                 <Icon />
                                 {action.label}
-                                <MenuShortcut>{action.shortcut}</MenuShortcut>
+                                <MenuShortcut className="max-sm:hidden">
+                                  {action.shortcut}
+                                </MenuShortcut>
                               </MenuSubTrigger>
                               <MenuSubPopup width="compact">
                                 {browserProfiles.map((profile) => (

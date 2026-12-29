@@ -55,6 +55,22 @@ const tabs = (available: boolean, props: Partial<RightPanelTabsProps> = {}) => (
   </RightPanelTabs>
 );
 
+it("keeps phone launch targets large and explains unavailable Git tools without hover", async () => {
+  await page.viewport(320, 740);
+  try {
+    const onAddFiles = vi.fn();
+    await using screen = await render(tabs(false, { filesAvailable: true, onAddFiles }));
+    const files = screen.getByRole("button", { name: "Files", exact: true });
+    await expect.element(files).toBeVisible();
+    expect(files.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await expect.element(screen.getByText("Available for Git repositories.")).toBeVisible();
+    await files.click();
+    expect(onAddFiles).toHaveBeenCalledOnce();
+  } finally {
+    await page.viewport(1200, 700);
+  }
+});
+
 it("closes the add menu and releases Mod+T when no surface can be added", async () => {
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   const press = async () => {
