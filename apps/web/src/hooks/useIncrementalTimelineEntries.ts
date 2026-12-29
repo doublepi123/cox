@@ -33,23 +33,22 @@ function sameInput(left: TimelineEntriesInput, right: TimelineEntriesInput): boo
   );
 }
 
+function createEntriesProjector() {
+  let current: { threadKey: string | null; projection: TimelineEntriesProjection } | undefined;
+  return (threadKey: string | null, input: TimelineEntriesInput) => {
+    const previous = current?.threadKey === threadKey ? current.projection : null;
+    if (previous && sameInput(previous.input, input)) return previous.entries;
+    const projection = deriveTimelineEntriesFromVisibleTurnItemsWithState(input, previous);
+    current = { threadKey, projection };
+    return projection.entries;
+  };
+}
+
 export function useIncrementalTimelineEntries(
   threadKey: string | null,
   input: TimelineEntriesInput,
 ): TimelineEntriesProjection["entries"] {
   const { language } = useTranslation();
-  const localizedInput = { ...input, locale: input.locale ?? language };
-  const [state, setState] = useState(() => ({
-    threadKey,
-    projection: deriveTimelineEntriesFromVisibleTurnItemsWithState(localizedInput),
-  }));
-  if (state.threadKey === threadKey && sameInput(state.projection.input, localizedInput)) {
-    return state.projection.entries;
-  }
-  const projection = deriveTimelineEntriesFromVisibleTurnItemsWithState(
-    localizedInput,
-    state.threadKey === threadKey ? state.projection : null,
-  );
-  setState({ threadKey, projection });
-  return projection.entries;
+  const [project] = useState(createEntriesProjector);
+  return project(threadKey, { ...input, locale: input.locale ?? language });
 }
