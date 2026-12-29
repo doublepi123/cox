@@ -1372,6 +1372,14 @@ export const en = {
   "No linked pull requests are available.": "No linked pull requests are available.",
   "This thread has no subagents yet.": "This thread has no subagents yet.",
   "Side chats start after the first message.": "Side chats start after the first message.",
+  "Side chats cannot start side chats.": "Side chats cannot start side chats.",
+  "Subagent threads cannot start side chats.": "Subagent threads cannot start side chats.",
+  "Side chats are not ready yet. Try again in a moment.":
+    "Side chats are not ready yet. Try again in a moment.",
+  "Update this environment's Cox server to use side chats.":
+    "Update this environment's Cox server to use side chats.",
+  "Available once the thread's worktree is set up.":
+    "Available once the thread's worktree is set up.",
   "Available when a project is open.": "Available when a project is open.",
   "Available for Git repositories.": "Available for Git repositories.",
   "No pull request on this branch yet.": "No pull request on this branch yet.",
