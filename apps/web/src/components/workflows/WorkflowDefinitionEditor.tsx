@@ -570,7 +570,11 @@ export default function WorkflowDefinitionEditor({
                   value={naming}
                   onChange={(event) => setNaming(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Escape") setNaming(null);
+                    if (event.key !== "Escape") return;
+                    event.stopPropagation();
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                    event.preventDefault();
+                    setNaming(null);
                   }}
                 />
                 <Button size="sm" type="submit" variant="outline">

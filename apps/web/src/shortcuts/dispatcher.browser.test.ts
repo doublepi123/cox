@@ -122,12 +122,18 @@ describe("command dispatcher", () => {
     { key: "Process", code: "KeyK", isComposing: false, keyCode: 229 },
   ])("leaves a composing keydown to the IME: %o", (composition) => {
     const command = vi.fn();
+    const raw = vi.fn(() => false);
+    const observe = vi.fn();
     using stack = new DisposableStack();
-    stack.defer(registerCommands({ "chat.new": command }, { keybindings }));
+    stack.defer(registerCommands({}, { capture: true, onKeyDown: raw }));
+    stack.defer(registerCommands({}, { observe }));
+    stack.defer(registerCommands({ "chat.new": command }, { keybindings, onKeyDown: raw }));
 
     const event = new KeyboardEvent("keydown", { ...composition, cancelable: true, bubbles: true });
     window.dispatchEvent(event);
 
+    expect(raw).not.toHaveBeenCalled();
+    expect(observe).not.toHaveBeenCalled();
     expect(command).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
     expect(hasCommandForKeyDown(event)).toBe(false);

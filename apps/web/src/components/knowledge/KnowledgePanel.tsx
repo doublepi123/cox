@@ -571,6 +571,7 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
           event.key !== "Escape" ||
           event.defaultPrevented ||
           event.nativeEvent.isComposing ||
+          event.nativeEvent.keyCode === 229 ||
           !event.currentTarget.contains(event.target as Node)
         )
           return;

@@ -13,6 +13,7 @@ import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
 import { translateCurrent } from "../i18n";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { readPagePanelRef } from "../state/pagePanel";
+import { isImeComposing } from "../lib/isImeComposing";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
@@ -20,10 +21,6 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
 function consume(event: KeyboardEvent): void {
   event.preventDefault();
   event.stopPropagation();
-}
-
-function isImeComposing(event: KeyboardEvent): boolean {
-  return event.isComposing || event.keyCode === 229;
 }
 
 function isCommandPaletteShortcutEvent(event: KeyboardEvent): boolean {

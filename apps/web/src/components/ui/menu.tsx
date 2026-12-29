@@ -132,6 +132,10 @@ function MenuSearchInput({
           size="sm"
           unstyled
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+              event.stopPropagation();
+              return;
+            }
             // Menu typeahead would otherwise take the letters; arrows still reach the items.
             const { key, shiftKey, ctrlKey, altKey, metaKey } = event;
             const emptyHorizontal =

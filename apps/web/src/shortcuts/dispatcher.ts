@@ -2,6 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
+import { isImeComposing } from "../lib/isImeComposing";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -73,7 +74,6 @@ export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
 }
 
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229) return undefined;
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
     event,
@@ -101,6 +101,7 @@ function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
  * consume it. Capture scopes have already run (and declined) by the time a widget sees it.
  */
 export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
+  if (isImeComposing(event)) return false;
   return globalScopes.some(
     (scope) =>
       (!scope.options.when || scope.options.when(event)) &&
@@ -118,11 +119,12 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boole
 }
 
 function dispatchCaptureKeyDown(event: KeyboardEvent): void {
-  if (isInsideKeybindingCapture(event.target)) return;
+  if (isImeComposing(event) || isInsideKeybindingCapture(event.target)) return;
   runScopes(captureScopes, event);
 }
 
 function dispatchKeyDown(event: KeyboardEvent): void {
+  if (isImeComposing(event)) return;
   const consumed = runScopes(globalScopes, event) || event.defaultPrevented;
   for (const scope of observerScopes.slice()) scope.options.observe?.(event, consumed);
 }

@@ -492,7 +492,7 @@ function AutoSettleDaysInput({
         onChange={(event) => setField(editAutoSettleDaysField(field, event.target.value))}
         onBlur={commit}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (event.key === "Enter") commit();
           if (event.key === "Escape" && field.dirty) {
             // An unhandled Escape closes the settings page, and the blur that follows would save.
