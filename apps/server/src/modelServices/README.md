@@ -200,6 +200,20 @@ These checks and synthetic regressions address known boundary failures. They do
 not establish whether any historical upstream omitted `[DONE]`, sent an
 unterminated SSE frame, or failed elsewhere; historical raw SSE was not captured.
 
+### Kimi K3.1 Pro tool batches
+
+For native streaming Responses requests to `kimi-k3.1-pro` with local function
+tools and retries enabled, the gateway delays delivery until the terminal event
+or 256 KiB of preview data. This can delay the first visible token. A completed
+batch with an invalid tool name, call ID, argument object or custom input can
+then be discarded **before delivery** and regenerated once with
+`parallel_tool_calls: false` within the existing attempt and time budgets.
+This extra inference may be billed. The gateway never invents tool fields.
+Diagnostics identify the output index and field, not the value.
+
+This guard disables hedging and excludes linked, background, explicitly stored
+and upstream-tool requests. Once delivery starts the stream is never replayed.
+
 ## Responses history converted to Chat
 
 The Responses-to-Chat adapter never replays `[reasoning unavailable]` as actual

@@ -422,6 +422,7 @@ export const recoverModelServiceRequest = Effect.fn("recoverModelServiceRequest"
     if (
       [
         "invalid_encrypted_content",
+        "invalid_response_tool_call",
         "incompatible_tool_choice_thinking",
         "unsupported_forced_tool_choice",
       ].includes(lastFailure.code ?? "") &&

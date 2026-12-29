@@ -5,7 +5,7 @@ import { makeChatOutputTracker } from "./responseOutput.ts";
 import { makeChatStreamTracker } from "./streamChat.ts";
 import { incompleteAnthropicReasons, makeAnthropicStreamTracker } from "./streamAnthropic.ts";
 import { makeGeminiStreamTracker } from "./streamGemini.ts";
-import { makeResponsesStreamTracker } from "./streamResponses.ts";
+import { makeResponsesStreamTracker, type InvalidResponseTool } from "./streamResponses.ts";
 
 export class ModelServiceStreamError extends Data.TaggedError("ModelServiceStreamError")<{
   readonly reason:
@@ -18,6 +18,7 @@ export class ModelServiceStreamError extends Data.TaggedError("ModelServiceStrea
     | "event_after_terminal"
     | "stream_limit";
   readonly detail: string;
+  readonly invalidTool?: InvalidResponseTool;
 }> {}
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -62,8 +63,12 @@ export function makeModelServiceStreamMonitor(protocol: ModelServiceProtocol) {
   let finished = false;
   let failure: ModelServiceStreamError | undefined;
   let responseState: { readonly id: unknown; readonly conversation: unknown } | undefined;
-  const fail = (reason: ModelServiceStreamError["reason"], detail: string): never => {
-    failure = new ModelServiceStreamError({ reason, detail });
+  const fail = (
+    reason: ModelServiceStreamError["reason"],
+    detail: string,
+    tool?: InvalidResponseTool,
+  ): never => {
+    failure = new ModelServiceStreamError({ reason, detail, ...(tool && { invalidTool: tool }) });
     throw failure;
   };
   const mark = (state: typeof terminal) => {
@@ -80,7 +85,9 @@ export function makeModelServiceStreamMonitor(protocol: ModelServiceProtocol) {
   const reject = (detail: string): never => fail("invalid_stream_event", detail);
   const anthropic = makeAnthropicStreamTracker(reject);
   const gemini = makeGeminiStreamTracker(reject);
-  const responses = makeResponsesStreamTracker(reject);
+  const responses = makeResponsesStreamTracker((detail, tool) =>
+    fail("invalid_stream_event", detail, tool),
+  );
   const reason = (value: unknown) => {
     if (typeof value === "string" && value.length)
       reasons.add(finishReasons.has(value) ? value : "other");
@@ -206,6 +213,7 @@ export function makeModelServiceStreamMonitor(protocol: ModelServiceProtocol) {
       finishReasons: [...reasons],
       finalized: finished,
       validationError: failure?.reason,
+      ...(failure?.invalidTool && { invalidTool: failure.invalidTool }),
       output: output?.snapshot(),
     }),
     isZeroTokenStop: () =>
