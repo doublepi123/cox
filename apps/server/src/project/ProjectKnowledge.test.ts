@@ -45,6 +45,64 @@ function find(snapshot: KnowledgeSnapshot, title: string) {
 }
 
 describe("Project knowledge", () => {
+  it("keeps execution attribution local across repository sync and guards stale transfers", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const a = find(
+      await save(scope, { type: "create", fields: { kind: "todo", title: "A" } }),
+      "A",
+    );
+    const b = find(
+      await save(scope, { type: "create", fields: { kind: "todo", title: "B" } }),
+      "B",
+    );
+    const threadId = ThreadId.make("thread:a");
+    const assign = {
+      type: "task",
+      action: "assign",
+      id: a.id,
+      threadId,
+      messageId: "usage:first",
+      fromId: null,
+    } as const;
+    await save(scope, assign);
+    await save(scope, { ...assign, messageId: "usage:second" });
+    await save(scope, { type: "settings", repositoryEnabled: true });
+    const file = Path.join(scope.workspaceRoot, ".cox", "notes-todos.json");
+    expect(await Fs.readFile(file, "utf8")).not.toContain("usage:first");
+    const before = await readKnowledge(scope);
+    expect(find(before, "A").task?.executions).toHaveLength(2);
+    const move = { ...assign, id: b.id, fromId: a.id };
+    const after = await writeKnowledge(scope, before.revision, move, "user");
+    expect(find(after, "B").task?.executions).toEqual([{ threadId, messageId: "usage:first" }]);
+    expect(find(after, "A").task?.executions).toHaveLength(1);
+    await expect(writeKnowledge(scope, before.revision, assign, "user")).rejects.toThrow(/changed/);
+    await expect(save(scope, assign)).rejects.toThrow(/assignment changed/);
+    await save(scope, { type: "settings", repositoryEnabled: false });
+    expect(find(await readKnowledge(scope), "B").task?.history?.at(-1)?.otherId).toBe(a.id);
+  });
+
+  it("does not let an agent mark a task done while it awaits human review", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const fields = { kind: "todo", title: "Review" } as const;
+    const { id } = find(await save(scope, { type: "create", fields }), "Review");
+    const key = { id, type: "task" } as const;
+    await save(scope, { ...key, action: "acceptance", enabled: true });
+    await save(scope, { ...key, action: "submit" });
+    await expect(save(scope, { ...key, action: "approve" }, "agent")).rejects.toThrow(/denied/);
+    await expect(
+      save(scope, { type: "update", id, fields: { ...fields, done: true } }, "agent"),
+    ).rejects.toThrow(/review/);
+    const rejected = await save(scope, { ...key, action: "reject", reason: "Check touch" });
+    expect(find(rejected, "Review").task?.rejectReason).toBe("Check touch");
+    await expect(save(scope, { ...key, action: "approve" })).rejects.toThrow();
+    await save(scope, { ...key, action: "submit" });
+    expect(find(await save(scope, { ...key, action: "approve" }), "Review").done).toBe(true);
+    expect(find(await save(scope, { ...key, action: "reopen" }), "Review").done).toBe(false);
+  });
   it("skips repository data for projects and threads without context", async ({
     onTestFinished,
   }) => {

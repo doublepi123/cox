@@ -64,6 +64,16 @@ export function makeValidateKnowledgeChange<R>(
   ) {
     if (change.type === "pin") {
       yield* validateThread(projectId, change.threadId);
+    } else if (change.type === "task") {
+      if (change.action === "assign") yield* validateThread(projectId, change.threadId);
+      if (change.action === "references") {
+        for (const link of change.links) {
+          if (link.kind !== "workflowRun" && !link.threadId) {
+            return yield* new KnowledgeError({ message: "Missing thread reference." });
+          }
+          if (link.threadId) yield* validateThread(projectId, link.threadId);
+        }
+      }
     } else if (change.type === "create" || change.type === "update") {
       const { source, threadId } = change.fields;
       if (threadId != null) yield* validateThread(projectId, threadId);

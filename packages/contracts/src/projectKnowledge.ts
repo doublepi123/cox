@@ -51,6 +51,44 @@ export const KnowledgeComment = knowledgeStruct({
 });
 export type KnowledgeComment = typeof KnowledgeComment.Type;
 
+const TaskMessage = Schema.String.check(Schema.isMaxLength(512), isNonBlank);
+const TaskLinks = Schema.Array(
+  knowledgeStruct({
+    kind: Schema.Literals(["thread", "message", "workflowRun"]),
+    id: TaskMessage,
+    title: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
+    threadId: Schema.optionalKey(KnowledgeThreadId),
+    messageId: Schema.optionalKey(TaskMessage),
+  }),
+).check(Schema.isMaxLength(200));
+const TokenLimit = PositiveInt.check(Schema.isLessThanOrEqualTo(1_000_000_000));
+const TaskReason = Schema.String.check(Schema.isMaxLength(4000), isNonBlank);
+const TurnRef = { threadId: KnowledgeThreadId, messageId: TaskMessage };
+const TaskKey = { type: Schema.Literal("task"), id: EntryId };
+export const KnowledgeTodoTask = knowledgeStruct({
+  acceptance: Schema.optionalKey(Schema.Literal("user")),
+  submittedAt: Schema.optionalKey(Timestamp),
+  rejectReason: Schema.optionalKey(TaskReason),
+  budget: Schema.optionalKey(knowledgeStruct({ softTokenLimit: TokenLimit })),
+  references: Schema.optionalKey(TaskLinks),
+  executions: Schema.optionalKey(
+    Schema.Array(knowledgeStruct(TurnRef)).check(Schema.isMaxLength(maxEntries)),
+  ),
+  history: Schema.optionalKey(
+    Schema.Array(
+      knowledgeStruct({
+        action: Schema.Literals(["approve", "reject", "reopen", "submit", "assign", "unassign"]),
+        at: Timestamp,
+        reason: Schema.optionalKey(TaskReason),
+        messageId: Schema.optionalKey(TaskMessage),
+        threadId: Schema.optionalKey(KnowledgeThreadId),
+        otherId: Schema.optionalKey(EntryId),
+      }),
+    ).check(Schema.isMaxLength(200)),
+  ),
+});
+export type KnowledgeTodoTask = typeof KnowledgeTodoTask.Type;
+
 export const KnowledgeEntry = knowledgeStruct({
   id: EntryId,
   kind: KnowledgeKind,
@@ -69,6 +107,7 @@ export const KnowledgeEntry = knowledgeStruct({
   personal: Schema.Boolean,
   shared: Schema.Boolean,
   comments: Schema.Array(KnowledgeComment).check(Schema.isMaxLength(500)),
+  task: Schema.optionalKey(KnowledgeTodoTask),
 });
 export type KnowledgeEntry = typeof KnowledgeEntry.Type;
 
@@ -97,6 +136,22 @@ export const KnowledgeEntryChanges = [
 
 export const KnowledgeChange = Schema.Union([
   ...KnowledgeEntryChanges,
+  knowledgeStruct({ ...TaskKey, action: Schema.Literals(["submit", "approve", "reopen"]) }),
+  knowledgeStruct({ ...TaskKey, action: Schema.Literal("reject"), reason: TaskReason }),
+  knowledgeStruct({ ...TaskKey, action: Schema.Literal("acceptance"), enabled: Schema.Boolean }),
+  knowledgeStruct({
+    ...TaskKey,
+    action: Schema.Literal("budget"),
+    limit: Schema.NullOr(TokenLimit),
+  }),
+  knowledgeStruct({ ...TaskKey, action: Schema.Literal("references"), links: TaskLinks }),
+  knowledgeStruct({
+    ...TaskKey,
+    action: Schema.Literal("assign"),
+    ...TurnRef,
+    fromId: Schema.NullOr(EntryId),
+  }),
+  knowledgeStruct({ ...TaskKey, action: Schema.Literal("unassign"), ...TurnRef }),
   knowledgeStruct({
     type: Schema.Literal("pin"),
     id: EntryId,

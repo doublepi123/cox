@@ -19,6 +19,7 @@ import {
   KnowledgeEntry,
   KnowledgeSnapshot,
   KnowledgeSource,
+  KnowledgeTodoTask,
   MemoryMaintenanceSettings,
   type MemoryCaptureSettings,
   MemorySuggestion,
@@ -93,6 +94,7 @@ const Local = Schema.Struct({
       id: Schema.String,
       source: Schema.NullOr(KnowledgeSource),
       threadId: Schema.NullOr(ThreadId),
+      task: Schema.optionalKey(KnowledgeTodoTask),
     }),
   ),
   baseline: Schema.Record(Schema.String, Schema.String),
@@ -332,7 +334,8 @@ function portable(entry: KnowledgeEntry) {
 }
 
 function withoutLinks(entry: KnowledgeEntry): KnowledgeEntry {
-  return { ...entry, source: null, threadId: null };
+  const { task: _task, ...rest } = entry;
+  return { ...rest, source: null, threadId: null };
 }
 
 function indexEntries(entries: readonly KnowledgeEntry[]) {
@@ -494,6 +497,138 @@ async function load(scope: KnowledgeScope) {
   return { local, snapshot: { ...snapshot, revision }, repository };
 }
 
+type TaskMutation = Extract<KnowledgeChange, { type: "task" }>;
+type TaskEvent = NonNullable<KnowledgeTodoTask["history"]>[number];
+
+function updateTask(
+  snapshot: KnowledgeSnapshot,
+  target: KnowledgeEntry,
+  change: TaskMutation,
+  time: string,
+): KnowledgeSnapshot {
+  if (target.kind !== "todo") throw new KnowledgeFailure("Expected a project todo.");
+  const task = target.task ?? {};
+  const { submittedAt, rejectReason: _reason, ...rest } = task;
+  const { entries } = snapshot;
+  const replace = (next: KnowledgeTodoTask, done = target.done): KnowledgeSnapshot => ({
+    ...snapshot,
+    entries: entries.map((entry) => (entry === target ? { ...entry, task: next, done } : entry)),
+  });
+  const record = (state: KnowledgeTodoTask, event: TaskEvent) => ({
+    ...state,
+    history: [...(state.history ?? []), event].slice(-200),
+  });
+  switch (change.action) {
+    case "references": {
+      if (
+        new Set(change.links.map((link) => JSON.stringify([link.kind, link.id]))).size !==
+        change.links.length
+      )
+        throw new KnowledgeFailure("Duplicate task reference.");
+      return replace({ ...task, references: change.links });
+    }
+    case "budget": {
+      const { budget: _budget, ...withoutBudget } = task;
+      return replace(
+        change.limit === null
+          ? withoutBudget
+          : { ...task, budget: { softTokenLimit: change.limit } },
+      );
+    }
+    case "acceptance": {
+      if (target.done || submittedAt)
+        throw new KnowledgeFailure("Reopen or return the task first.");
+      const { acceptance: _acceptance, ...withoutPolicy } = task;
+      return replace(change.enabled ? { ...task, acceptance: "user" } : withoutPolicy);
+    }
+    case "submit":
+    case "approve":
+    case "reject": {
+      if (target.done || !task.acceptance || Boolean(submittedAt) !== (change.action !== "submit"))
+        throw new KnowledgeFailure("Task review is no longer available.");
+      if (change.action === "reject") {
+        return replace(
+          record(
+            { ...rest, rejectReason: change.reason },
+            { action: "reject", at: time, reason: change.reason },
+          ),
+        );
+      }
+      if (
+        target.dependsOn.some(
+          (id) => !entries.some((e) => e.id === id && e.done && e.planId === target.planId),
+        )
+      )
+        throw new KnowledgeFailure("Complete dependencies before submitting or accepting.");
+      const approve = change.action === "approve";
+      return replace(
+        record(approve ? rest : { ...rest, submittedAt: time }, {
+          action: change.action,
+          at: time,
+        }),
+        approve,
+      );
+    }
+    case "reopen":
+      if (!target.done) throw new KnowledgeFailure("Task is already open.");
+      return replace(record(rest, { action: "reopen", at: time }), false);
+    case "assign":
+    case "unassign": {
+      const { threadId, messageId } = change;
+      const matches = (ref: { threadId: ThreadId; messageId: string }) =>
+        ref.threadId === threadId && ref.messageId === messageId;
+      const owner = entries.find((e) => e.task?.executions?.some(matches));
+      const assigning = change.action === "assign";
+      if (assigning && owner === target) return snapshot;
+      if ((owner?.id ?? null) !== (assigning ? change.fromId : target.id))
+        throw new KnowledgeFailure("Task assignment changed. Refresh before transferring.");
+      return {
+        ...snapshot,
+        entries: entries.map((entry) => {
+          const previous = entry.task ?? {};
+          if (entry === owner) {
+            return {
+              ...entry,
+              task: record(
+                {
+                  ...previous,
+                  executions: previous.executions?.filter((ref) => !matches(ref)) ?? [],
+                },
+                {
+                  action: "unassign",
+                  at: time,
+                  threadId,
+                  messageId,
+                  ...(assigning ? { otherId: target.id } : {}),
+                },
+              ),
+            };
+          }
+          if (assigning && entry === target) {
+            return {
+              ...entry,
+              task: record(
+                {
+                  ...previous,
+                  executions: [...(previous.executions ?? []), { threadId, messageId }],
+                },
+                {
+                  action: "assign",
+                  at: time,
+                  threadId,
+                  messageId,
+                  ...(owner ? { otherId: owner.id } : {}),
+                },
+              ),
+            };
+          }
+          return entry;
+        }),
+      };
+    }
+  }
+}
+
 function applyChange(
   snapshot: KnowledgeSnapshot,
   change: KnowledgeChange,
@@ -504,6 +639,7 @@ function applyChange(
     (!snapshot.toolsEnabled ||
       change.type === "settings" ||
       change.type === "pin" ||
+      change.type === "task" ||
       change.type === "sharePlan")
   ) {
     throw new KnowledgeFailure("Agent project knowledge access denied.");
@@ -547,6 +683,27 @@ function applyChange(
   }
   const target = entries.find((entry) => entry.id === change.id);
   if (!target) throw new KnowledgeFailure("Project knowledge entry not found.");
+  if (change.type === "task") return updateTask(snapshot, target, change, time);
+  if (
+    target.task?.acceptance &&
+    change.type === "update" &&
+    change.fields.done !== undefined &&
+    change.fields.done !== target.done
+  ) {
+    throw new KnowledgeFailure("This task requires an explicit review decision.");
+  }
+  if (target.task?.acceptance && change.type === "delete" && author === "agent")
+    throw new KnowledgeFailure("Only the user can remove a reviewed task.");
+  if (
+    change.type === "update" &&
+    !target.done &&
+    change.fields.done &&
+    (change.fields.dependsOn ?? target.dependsOn).some(
+      (id) => !entries.some((e) => e.id === id && e.done),
+    )
+  ) {
+    throw new KnowledgeFailure("Complete dependencies first.");
+  }
   if (change.type === "pin") {
     if (target.kind !== "note" && target.kind !== "decision" && target.kind !== "plan") {
       throw new KnowledgeFailure("Only notes, decisions and plans can be pinned.");
@@ -612,7 +769,12 @@ function mergeRepository(
     const localHash = digest(withoutLinks(current));
     if (localHash === remoteHash || remoteHash === base) merged.push(current);
     else if (localHash === base)
-      merged.push({ ...remote, source: current.source, threadId: current.threadId });
+      merged.push({
+        ...remote,
+        source: current.source,
+        threadId: current.threadId,
+        ...(current.task ? { task: current.task } : {}),
+      });
     else
       throw new KnowledgeFailure(
         "Conflicting local and repository changes. Resolve them before enabling repository storage.",
@@ -1334,7 +1496,11 @@ export function writeKnowledge(
       next.repositoryEnabled &&
       (enabling ||
         previous.length !== synced.length ||
-        synced.some((entry, i) => previous[i] !== entry));
+        synced.some(
+          (entry, i) =>
+            previous[i] !== entry &&
+            (!previous[i] || digest(withoutLinks(previous[i])) !== digest(withoutLinks(entry))),
+        ));
     if (
       repositoryChanged &&
       digest(remote) !== digest(await readKnowledgeRepository(scope.workspaceRoot))
@@ -1356,8 +1522,13 @@ export function writeKnowledge(
       },
       links: next.repositoryEnabled
         ? synced
-            .filter((entry) => entry.source || entry.threadId)
-            .map(({ id, source, threadId }) => ({ id, source, threadId }))
+            .filter((entry) => entry.source || entry.threadId || entry.task)
+            .map(({ id, source, threadId, task }) => ({
+              id,
+              source,
+              threadId,
+              ...(task ? { task } : {}),
+            }))
         : [],
       baseline: next.repositoryEnabled
         ? {}

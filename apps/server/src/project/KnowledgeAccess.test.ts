@@ -86,4 +86,26 @@ describe("project knowledge access", () => {
       }
     }),
   );
+
+  it.effect("validates execution owners and references against the task project", () =>
+    Effect.gen(function* () {
+      for (const threadId of [local, foreign, deleted, missing]) {
+        const key = { type: "task", id } as const;
+        const result = yield* validateKnowledgeChange(projectId, {
+          ...key,
+          action: "assign",
+          threadId,
+          messageId: "msg",
+          fromId: null,
+        }).pipe(Effect.result);
+        const link = yield* validateKnowledgeChange(projectId, {
+          ...key,
+          action: "references",
+          links: [{ kind: "thread", id: threadId, threadId }],
+        }).pipe(Effect.result);
+        expect(Result.isSuccess(result)).toBe(threadId === local);
+        expect(Result.isSuccess(link)).toBe(threadId === local);
+      }
+    }),
+  );
 });
