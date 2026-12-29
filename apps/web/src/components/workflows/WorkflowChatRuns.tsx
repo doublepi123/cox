@@ -30,6 +30,7 @@ import {
   RefreshCwIcon,
   SquareIcon,
   WorkflowIcon,
+  XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -907,30 +908,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
     void submitAnswer(question, draft.choice, draft.text);
   };
 
-  if (loadError !== null && mappedRuns.length === 0) {
-    return (
-      <section
-        aria-label={gt("Workflow runs in this chat")}
-        data-slot="workflow-chat-runs"
-        className="min-w-0"
-      >
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive-foreground">
-          <p role="alert" className="flex min-w-0 flex-1 items-start gap-2">
-            <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-            <span className="min-w-0 break-words">
-              {loadError === "" ? gt("Could not load workflow runs for this chat.") : loadError}
-            </span>
-          </p>
-          <Button size="xs" variant="outline" onClick={() => setReloadToken((token) => token + 1)}>
-            <RefreshCwIcon />
-            {gt("Try again")}
-          </Button>
-        </div>
-      </section>
-    );
-  }
-
-  if (mappedRuns.length === 0) return null;
+  if (mappedRuns.length === 0 && loadError === null) return null;
 
   return (
     <section
@@ -938,28 +916,42 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
       data-slot="workflow-chat-runs"
       className="min-w-0 space-y-2"
     >
-      <header className="flex min-w-0 items-center justify-end gap-2">
-        {loading ? <Spinner size="xs" tone="muted" /> : null}
-        <Link
-          to="/workflows"
-          search={{ env: environmentId }}
-          className="shrink-0 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        >
-          {gt("Open Workflows")}
-        </Link>
-      </header>
+      {mappedRuns.length === 0 ? null : (
+        <header className="flex min-w-0 items-center justify-end gap-2">
+          {loading ? <Spinner size="xs" tone="muted" /> : null}
+          <Link
+            to="/workflows"
+            search={{ env: environmentId }}
+            className="shrink-0 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            {gt("Open Workflows")}
+          </Link>
+        </header>
+      )}
 
       {loadError === null ? null : (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive-foreground">
           <p role="alert" className="flex min-w-0 flex-1 items-start gap-2">
             <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-            <span className="min-w-0 break-words">
-              {loadError === "" ? gt("Could not refresh workflow runs.") : loadError}
+            <span className="min-w-0 wrap-anywhere">
+              {loadError ||
+                (mappedRuns.length === 0
+                  ? gt("Could not load workflow runs for this chat.")
+                  : gt("Could not refresh workflow runs."))}
             </span>
           </p>
           <Button size="xs" variant="outline" onClick={() => setReloadToken((token) => token + 1)}>
             <RefreshCwIcon />
             {gt("Try again")}
+          </Button>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost-muted"
+            aria-label={gt("Dismiss error")}
+            onClick={() => setLoadError(null)}
+          >
+            <XIcon aria-hidden />
           </Button>
         </div>
       )}

@@ -62,6 +62,40 @@ const question = (overrides: Partial<WorkflowQuestion> = {}): WorkflowQuestion =
 });
 
 describe("WorkflowChatRuns", () => {
+  it.each([false, true])("dismisses without retrying (existing run: %s)", async (existing) => {
+    const threadId = "thread-runs-dismiss";
+    let loads = 0;
+    const actions: string[] = [];
+    await using _app = await openWorkflowApp({
+      width: existing ? 1440 : 390,
+      threads: [threadWithHistory(threadId, 1)],
+      route: threadRoute(threadId),
+      studio: (input) => {
+        if (input.action !== "thread") return {};
+        loads += 1;
+        if (existing && loads === 1) return { runs: [run()] };
+        throw new Error("The workflow request was cancelled.");
+      },
+      onAction: (method) => {
+        actions.push(method);
+      },
+    });
+    const runs = page.getByRole("region", { name: "Workflow runs in this chat" });
+    if (existing) await userEvent.click(runs.getByRole("button", { name: "Pause", exact: true }));
+    await expect.element(runs.getByRole("alert")).toBeVisible();
+    await expect.element(runs.getByRole("button", { name: "Try again" })).toBeVisible();
+    const before = loads;
+    await userEvent.click(runs.getByRole("button", { name: "Dismiss error" }));
+    await expect.element(runs.getByRole("alert")).not.toBeInTheDocument();
+    if (existing) {
+      await expect.element(runs.getByText("Release 1.4", { exact: true })).toBeVisible();
+    } else {
+      await expect.element(runs).not.toBeInTheDocument();
+    }
+    expect(loads).toBe(before);
+    expect(actions).toEqual([]);
+  });
+
   it("shows progress, controls, links, and inline answers with a required reason", async () => {
     const threadId = "thread-runs-progress";
     const studioCalls: WorkflowStudioInput[] = [];
