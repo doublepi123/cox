@@ -20,6 +20,22 @@ vi.mock(import("~/assets/assetUrls"), async (importOriginal) => ({
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 
 describe("HtmlRenderFrame", () => {
+  it("reloads the document on demand without changing its sandbox permissions", async () => {
+    await using screen = await render(
+      <HtmlRenderFrame
+        environmentId={EnvironmentId.make("environment")}
+        htmlRender={{ attachmentId: "attachment", title: "Report", height: 200 }}
+        threadRef={undefined}
+      />,
+    );
+    const first = screen.getByTitle("Report").element();
+    await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+    await expect.poll(() => first.isConnected).toBe(false);
+    await expect
+      .element(screen.getByTitle("Report"))
+      .toHaveAttribute("sandbox", "allow-scripts allow-forms");
+  });
+
   it("accepts selections only from the active preview and closes after a successful action", async () => {
     const onCite = vi.fn(() => true);
     const onAskInSideChat = vi.fn(() => true).mockReturnValueOnce(false);

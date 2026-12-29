@@ -11,7 +11,7 @@ import {
   htmlRenderFitHeight,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
-import { Maximize2Icon } from "lucide-react";
+import { DownloadIcon, Maximize2Icon, RefreshCwIcon } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
@@ -19,6 +19,7 @@ import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
+import { downloadMedia } from "../media/mediaContent";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
@@ -93,6 +94,33 @@ export function HtmlRenderFrame(props: {
   const src = loaded?.src ?? null;
   const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
+  const downloadUrl = useAssetUrlRefresh(props.environmentId, {
+    ...resource,
+    disposition: "attachment",
+  });
+  const [busy, setBusy] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  const recover = async (download: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const url = await (download ? downloadUrl() : refresh());
+      if (!url) throw new Error(t("Reconnect to the environment and try again."));
+      if (download) await downloadMedia(url, fileName);
+      else {
+        setLoaded({ src: url, expiresAt: 0 });
+        setGeneration((value) => value + 1);
+      }
+    } catch {
+      toastManager.add({
+        type: "error",
+        title: download ? t("Could not save file") : t("Page unavailable"),
+        description: t("Reconnect to the environment and try again."),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
   const { onFullscreenChange } = props;
   // Tied to the viewer's lifetime: unmounting while expanded must still release
@@ -106,78 +134,111 @@ export function HtmlRenderFrame(props: {
   }, [expanded, onFullscreenChange]);
 
   return (
-    <div ref={observeBox} className="group/html-render relative" style={{ height }}>
-      {src !== null ? (
-        <>
-          <HtmlRenderDocument
-            src={previewSrc(src, false)}
-            onCite={props.onCite}
-            onAskInSideChat={props.onAskInSideChat}
-            title={title}
-            threadRef={props.threadRef}
-            className="block size-full"
-            awaitingHeight={knownHeight === undefined}
-            onContentHeight={(displayHeight, measured) => {
-              // A held page asks for more than it gets, so its height would reopen it taller.
-              const held = displayHeight < clampHtmlRenderFitHeight(measured.height);
-              // Older published pages only send a height.
-              rememberRenderHeight(
-                renderHeightKey(props.environmentId, attachmentId, measured.width ?? width),
-                held ? HTML_RENDER_MAX_FIT_HEIGHT : measured.height,
-              );
-              setContentHeight(displayHeight);
-            }}
-            onFullscreenChange={onFullscreenChange}
-          />
-          <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  aria-label={t("Open full screen")}
-                  size="icon-xs"
-                  variant="glass"
-                  onClick={async () => {
-                    const url =
-                      loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
-                        ? src
-                        : await refresh().catch(() => null);
-                    if (url !== null) {
-                      setExpandedSrc(previewSrc(url, true));
-                    } else
-                      toastManager.add({
-                        type: "error",
-                        title: translateCurrent("Page unavailable"),
-                        description: translateCurrent(
-                          "Reconnect to the environment and try again.",
-                        ),
-                      });
-                  }}
-                />
-              }
-              side="left"
-              label={t("Open full screen")}
-            >
-              <Maximize2Icon className="size-3.5" />
-            </SharedTooltipTrigger>
-          </div>
-          {expandedSrc !== null ? (
-            <ExpandedHtmlRender
-              environmentId={props.environmentId}
-              resource={resource}
-              src={expandedSrc}
+    <div ref={observeBox} className="group/html-render relative">
+      <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate" dir="auto">
+          {fileName}
+        </span>
+        <Button
+          disabled={busy}
+          aria-label={t("Download")}
+          variant="ghost"
+          size="icon-xs"
+          className="max-sm:size-11"
+          onClick={() => void recover(true)}
+        >
+          <DownloadIcon />
+        </Button>
+        <Button
+          disabled={busy}
+          aria-label={failed ? t("Retry") : t("Reload")}
+          variant="ghost"
+          size="icon-xs"
+          className="max-sm:size-11"
+          onClick={() => void recover(false)}
+        >
+          <RefreshCwIcon />
+        </Button>
+      </div>
+      <div className="relative" style={{ height: failed ? "auto" : height }}>
+        {src !== null ? (
+          <>
+            <HtmlRenderDocument
+              key={generation}
+              src={previewSrc(src, false)}
               onCite={props.onCite}
               onAskInSideChat={props.onAskInSideChat}
               title={title}
               threadRef={props.threadRef}
-              onClose={() => setExpandedSrc(null)}
+              className="block size-full"
+              awaitingHeight={knownHeight === undefined}
+              onContentHeight={(displayHeight, measured) => {
+                // A held page asks for more than it gets, so its height would reopen it taller.
+                const held = displayHeight < clampHtmlRenderFitHeight(measured.height);
+                // Older published pages only send a height.
+                rememberRenderHeight(
+                  renderHeightKey(props.environmentId, attachmentId, measured.width ?? width),
+                  held ? HTML_RENDER_MAX_FIT_HEIGHT : measured.height,
+                );
+                setContentHeight(displayHeight);
+              }}
+              onFullscreenChange={onFullscreenChange}
             />
-          ) : null}
-        </>
-      ) : failed ? (
-        <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
-          {t("Unable to load {title}", { title })}
-        </p>
-      ) : null}
+            <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    aria-label={t("Open full screen")}
+                    className="max-sm:size-11"
+                    size="icon-xs"
+                    variant="glass"
+                    onClick={async () => {
+                      const url =
+                        loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
+                          ? src
+                          : await refresh().catch(() => null);
+                      if (url !== null) {
+                        setExpandedSrc(previewSrc(url, true));
+                      } else
+                        toastManager.add({
+                          type: "error",
+                          title: translateCurrent("Page unavailable"),
+                          description: translateCurrent(
+                            "Reconnect to the environment and try again.",
+                          ),
+                        });
+                    }}
+                  />
+                }
+                side="left"
+                label={t("Open full screen")}
+              >
+                <Maximize2Icon className="size-3.5" />
+              </SharedTooltipTrigger>
+            </div>
+            {expandedSrc !== null ? (
+              <ExpandedHtmlRender
+                environmentId={props.environmentId}
+                resource={resource}
+                src={expandedSrc}
+                onCite={props.onCite}
+                onAskInSideChat={props.onAskInSideChat}
+                title={title}
+                threadRef={props.threadRef}
+                onClose={() => setExpandedSrc(null)}
+              />
+            ) : null}
+          </>
+        ) : failed ? (
+          <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
+            {t("Unable to load {title}", { title })}
+          </p>
+        ) : (
+          <p role="status" className="text-xs text-muted-foreground">
+            {t("Loading...")}
+          </p>
+        )}
+      </div>
     </div>
   );
 }
