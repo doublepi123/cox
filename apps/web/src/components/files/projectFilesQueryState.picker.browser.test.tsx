@@ -64,6 +64,7 @@ function searchResult(
     error: null,
     isPending,
     searchedQuery,
+    searchedTarget: { environmentId: primaryEnvironmentId, cwd: "/repo" },
   };
 }
 
