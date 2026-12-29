@@ -395,6 +395,7 @@ function summarizeProjection(
   projection: UsageProjection,
   settings: Prices | null | undefined,
   scope: "thread" | "run",
+  record?: (model:string, amount:ThreadUsageAmount)=>void,
 ) {
   const byAgent = new Map<string, ThreadUsageAmount>();
   const children: ThreadUsageAmount[] = [];
@@ -424,6 +425,12 @@ function summarizeProjection(
           );
     byAgent.set(agent.id, row);
     children.push(row);
+    if (record && workflow && workflow.totalTokens === undefined && usage === undefined) {
+      for (const member of workflow.agents) {
+        const memberUsage=byAgent.get(`${agent.id}:agent:${member.index}`);
+        if (!member.cached && memberUsage) record(member.model ?? "",memberUsage);
+      }
+    } else record?.(agent.model ?? "", row);
   }
   const models = new Map((projection.runs ?? []).map((run) => [run.id, run.modelSelection?.model]));
   const attempts = new Map(
@@ -453,7 +460,9 @@ function summarizeProjection(
         ? usage.models[0]!
         : null
       : (turn.model ?? (turn.runAttemptId ? attempts.get(turn.runAttemptId) : null) ?? null);
-    turns.push(turnAmount(usage, model, settings));
+    const row=turnAmount(usage,model,settings);
+    turns.push(row);
+    record?.(model ?? usage.models?.join(" / ") ?? "",row);
   }
   if (
     scope === "thread" &&
@@ -501,6 +510,7 @@ export function summarizeRunUsage(
     children.set(agent.id, agent);
   }
   const providerTurns = [...turns.values()];
+  const charges: {model:string;amount:ThreadUsageAmount}[]=[];
   const summary = summarizeProjection(
     {
       runs,
@@ -510,11 +520,16 @@ export function summarizeRunUsage(
     },
     settings,
     "run",
+    (model,amount)=>charges.push({model,amount}),
   );
   const incomplete =
     !runs.length ||
     !providerTurns.length ||
     (children.size === 0 &&
       providerTurns.some((turn) => turn.turnTokenUsage?.hasSubagents && !turn.promptDropped));
-  return incomplete ? { ...summary, total: { ...summary.total, partial: true } } : summary;
+  return {
+    ...summary,
+    charges,
+    total:incomplete ? { ...summary.total, partial: true } : summary.total,
+  };
 }

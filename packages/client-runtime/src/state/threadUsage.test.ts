@@ -49,6 +49,21 @@ const usage = {
 const agent = { id: NodeId.make("worker"), model: "alpha" };
 
 describe("thread usage", () => {
+  it("keeps reported and estimated charges on their actual models within one run",()=>{
+    const {charges,total}=summarizeRunUsage({
+      ...projection,
+      providerTurns:[
+        {id:"one",...turn({...usage,costUsd:0.5}),model:"remote"},
+        {id:"two",...turn(usage),model:"alpha"},
+      ],
+      subagents:[{...agent,runId:"run",model:"worker",workflow:{totalTokens:90,phases:[],agents:[]}}],
+    },"run",settings);
+    expect(charges.map(({model,amount})=>[model,amount.tokens,amount.estimated])).toEqual([
+      ["worker",90,false],["remote",1200,false],["alpha",1200,true],
+    ]);
+    expect(total.tokens).toBe(2490);
+    expect(total.costUsd).toBeCloseTo(0.5028,8);
+  });
   it("attributes retries once by attempt and ignores other tasks and replayed snapshots", () => {
     const bill = summarizeRunUsage(
       {
