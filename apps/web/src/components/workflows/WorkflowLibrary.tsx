@@ -11,7 +11,6 @@ import {
   PlusIcon,
   RefreshCwIcon,
   SparklesIcon,
-  XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -26,7 +25,7 @@ import { formatDateTimeTimestamp, formatShortTimestamp } from "../../timestampFo
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Input } from "../ui/input";
+import { FilterInput } from "../ui/filter-input";
 import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { WorkflowAuthor } from "./WorkflowAuthor";
@@ -254,8 +253,8 @@ export function WorkflowLibrary({
     setActionError(null);
   };
 
-  const clearQuery = () => {
-    setQuery("");
+  const changeQuery = (next: string) => {
+    setQuery(next);
     setFailedOnly(false);
     setActionError(null);
     if (!wide) setDetailOpen(false);
@@ -454,40 +453,13 @@ export function WorkflowLibrary({
                 </ToggleGroup>
                 {view === "workflows" ? (
                   <div className="relative w-44 max-w-full sm:w-56">
-                    <Input
-                      type="search"
+                    <FilterInput
                       size="sm"
-                      dir="auto"
                       aria-label={gt("Filter workflows")}
                       placeholder={gt("Filter workflows")}
                       value={query}
-                      hasEndAddon={query !== ""}
-                      onChange={(event) => {
-                        setQuery(event.currentTarget.value);
-                        setFailedOnly(false);
-                        setActionError(null);
-                        if (!wide) setDetailOpen(false);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Escape" && query !== "") {
-                          event.preventDefault();
-                          clearQuery();
-                        }
-                      }}
+                      onQueryChange={changeQuery}
                     />
-                    {query === "" ? null : (
-                      <div className="absolute inset-y-0 end-1 flex items-center">
-                        <Button
-                          type="button"
-                          size="icon-micro"
-                          variant="ghost-muted"
-                          aria-label={gt("Clear search")}
-                          onClick={clearQuery}
-                        >
-                          <XIcon aria-hidden />
-                        </Button>
-                      </div>
-                    )}
                   </div>
                 ) : null}
               </div>

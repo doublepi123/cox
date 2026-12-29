@@ -1829,6 +1829,14 @@ describe("model services settings", () => {
     await dialog
       .getByRole("checkbox", { name: "Import model Discovered model", exact: true })
       .click();
+    const search = dialog.getByRole("searchbox", { name: "Search models" });
+    await search.fill("no such model");
+    await expect.element(dialog.getByText("No models match your search.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Clear search" }).click();
+    await expect.element(search).toHaveFocus();
+    await expect
+      .element(dialog.getByRole("checkbox", { name: "Import model Discovered model" }))
+      .toBeChecked();
     await dialog.getByRole("button", { name: "Import selected models (1)", exact: true }).click();
     await expect.element(screen.getByText(/Context: 128[,.]?000/)).toBeVisible();
     expect(state.discover).toHaveBeenCalledTimes(2);

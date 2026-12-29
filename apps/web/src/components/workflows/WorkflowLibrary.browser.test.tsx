@@ -767,6 +767,11 @@ describe("WorkflowLibrary", () => {
 
     await userEvent.click(clear);
     await expect.element(filter).toHaveValue("");
+    await expect.element(filter).toHaveFocus();
+    await filter.fill("second search");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(filter).toHaveValue("");
+    await expect.element(filter).toHaveFocus();
     await expect.element(dialog.getByRole("heading", { name: "release" })).toBeVisible();
     await expect.element(dialog.getByRole("button", { name: "Run", exact: true })).toBeVisible();
     void app;

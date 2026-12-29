@@ -44,6 +44,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { resolveShortcutCommand } from "../../keybindings";
+import { isImeComposing } from "../../lib/isImeComposing";
 import { latinLetterKey } from "../../lib/surfaceShortcutKey";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
@@ -55,7 +56,7 @@ import { textDirection } from "../../textDirection";
 import ChatMarkdown from "../ChatMarkdown";
 import { threadShortcutContext } from "../Sidebar.logic";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+import { FilterInput } from "../ui/filter-input";
 import { Kbd } from "../ui/kbd";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ScrollArea } from "../ui/scroll-area";
@@ -758,7 +759,7 @@ export function WorkflowInbox({
   };
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || isCommandPaletteOpen()) return;
+    if (event.defaultPrevented || isImeComposing(event) || isCommandPaletteOpen()) return;
     const area = focusAreaOf(event.target);
     if (event.metaKey || event.ctrlKey || event.altKey) {
       // The reason field's own way to send the choice it is armed with.
@@ -1205,14 +1206,13 @@ export function WorkflowInbox({
         >
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1.5">
             <div className="relative min-w-36 flex-1">
-              <Input
-                ref={filterInput}
+              <FilterInput
+                inputRef={filterInput}
                 size="sm"
-                type="search"
                 value={filter.text}
                 placeholder={t("Filter")}
                 aria-label={allRuns ? t("Filter runs") : t("Filter questions")}
-                onChange={(event) => setFilter({ ...filter, text: event.currentTarget.value })}
+                onQueryChange={(text) => setFilter({ ...filter, text })}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === "ArrowDown") {
                     event.preventDefault();

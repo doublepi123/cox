@@ -1212,6 +1212,18 @@ describe("WorkflowInbox filtered empty lists", () => {
     };
     await using screen = await render(<QueueWithPane scope="all" />);
     const filter = screen.getByRole("searchbox", { name: "Filter runs" });
+    await filter.fill("Nightly");
+    for (const key of ["Enter", "ArrowDown", "Escape"]) {
+      filter
+        .element()
+        .dispatchEvent(
+          new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing: true }),
+        );
+      await expect.element(filter).toHaveFocus();
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await expect.element(filter).toHaveFocus();
+    await expect.element(filter).toHaveValue("");
     await filter.fill("no such run");
     await expect.element(screen.getByText("No run matches the filter.")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));

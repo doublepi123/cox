@@ -1,5 +1,5 @@
 import type { ModelServiceDiscoveryResult, ModelServiceModel } from "@t3tools/contracts";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "../../i18n";
 import {
   AlertDialog,
@@ -12,7 +12,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
-import { Input } from "../ui/input";
+import { FilterInput } from "../ui/filter-input";
 
 export function ModelImportDialog({
   preview,
@@ -37,6 +37,7 @@ export function ModelImportDialog({
 }) {
   const { t } = useTranslation();
   const searchInput = useRef<HTMLInputElement>(null);
+  const searchId = useId();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const existingIds = new Set(existingModels.map((model) => model.id));
@@ -66,19 +67,19 @@ export function ModelImportDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="grid shrink-0 gap-3 px-6 pb-4">
-          <label className="grid gap-2 text-sm font-medium">
-            {t("Search models")}
+          <div className="grid gap-2 text-sm font-medium">
+            <label htmlFor={searchId}>{t("Search models")}</label>
             <div className="[&_[data-slot=input-control]]:h-11 [&_[data-slot=input-control]]:items-center [&_input]:h-11 [&_[data-slot=input-control]]:sm:h-9 [&_input]:sm:h-8">
-              <Input
-                ref={searchInput}
-                type="search"
+              <FilterInput
+                id={searchId}
+                inputRef={searchInput}
                 value={query}
                 disabled={busy}
                 placeholder={t("Search by name or model ID")}
-                onChange={(event) => setQuery(event.target.value)}
+                onQueryChange={setQuery}
               />
             </div>
-          </label>
+          </div>
           <div className="flex flex-wrap items-center gap-2 max-sm:[&_button]:min-h-11">
             <Button
               type="button"
