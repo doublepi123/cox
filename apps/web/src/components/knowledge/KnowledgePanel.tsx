@@ -81,6 +81,7 @@ const WorkflowAuthor = lazy(() =>
 );
 
 type KnowledgePanelProps = {
+  taskPicker?: React.ReactNode;
   environmentId: EnvironmentId;
   projectId: ProjectId;
   threadId: ThreadId | null;
@@ -559,10 +560,11 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
     });
   };
   const Section = kind === "todo" ? KnowledgeTodos : KnowledgeDocuments;
+  const tasks = props.taskPicker && kind === "todo";
 
   return (
     <section
-      aria-label={t("Project knowledge")}
+      aria-label={tasks ? t("Tasks") : t("Project knowledge")}
       className="@container/knowledge flex h-full min-h-0 min-w-0 flex-1 flex-col text-foreground"
       onKeyDown={(event) => {
         if (
@@ -582,11 +584,15 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
       }}
     >
       <header className="flex shrink-0 items-center gap-1 px-2.5 py-2 sm:px-4">
-        <BookOpenIcon
-          aria-hidden
-          className="me-1 hidden size-4 text-muted-foreground @sm/knowledge:block"
-        />
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t("Project knowledge")}</h2>
+        {!tasks && (
+          <BookOpenIcon
+            aria-hidden
+            className="me-1 hidden size-4 text-muted-foreground @sm/knowledge:block"
+          />
+        )}
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
+          {tasks ? t("Tasks") : t("Project knowledge")}
+        </h2>
         {visible && (
           <SharedTooltipTrigger
             label={t("Search project knowledge")}
@@ -639,11 +645,11 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
             <WorkflowIcon />
           </SharedTooltipTrigger>
         )}
-        {visible && <KnowledgeSettings data={visible} disabled={disabled} save={save} />}
+        {visible && !tasks && <KnowledgeSettings data={visible} disabled={disabled} save={save} />}
         <Button
           size="icon"
           variant="ghost-muted"
-          aria-label={t("Close project knowledge")}
+          aria-label={tasks ? t("Close") : t("Close project knowledge")}
           onClick={onClose}
         >
           <XIcon />
@@ -704,32 +710,34 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
                 </InputGroupAddon>
               </InputGroup>
             )}
-            <ToggleGroup
-              fill
-              size="touch"
-              aria-label={t("Knowledge sections")}
-              value={[kind]}
-              onValueChange={([value]) => {
-                const next = kinds.find((candidate) => candidate === value);
-                if (next) setSelection({ kind: next, id: null });
-              }}
-            >
-              {kinds.map((item) => {
-                if (item === "memory" && !visible.memoryEnabled) return null;
-                const Icon = sectionIcons[item];
-                return (
-                  <Toggle key={item} value={item}>
-                    <span className="flex min-w-0 flex-col items-center text-[11px] @xl/knowledge:flex-row @xl/knowledge:gap-1.5 @xl/knowledge:text-xs">
-                      <Icon aria-hidden className="hidden size-3.5 @2xl/knowledge:block" />
-                      <span className="max-w-full truncate">{labels[item]}</span>
-                      <span className="rounded bg-muted/70 px-1 text-[11px] font-normal text-muted-foreground tabular-nums">
-                        {counts[item]}
+            {!tasks && (
+              <ToggleGroup
+                fill
+                size="touch"
+                aria-label={t("Knowledge sections")}
+                value={[kind]}
+                onValueChange={([value]) => {
+                  const next = kinds.find((candidate) => candidate === value);
+                  if (next) setSelection({ kind: next, id: null });
+                }}
+              >
+                {kinds.map((item) => {
+                  if (item === "memory" && !visible.memoryEnabled) return null;
+                  const Icon = sectionIcons[item];
+                  return (
+                    <Toggle key={item} value={item}>
+                      <span className="flex min-w-0 flex-col items-center text-[11px] @xl/knowledge:flex-row @xl/knowledge:gap-1.5 @xl/knowledge:text-xs">
+                        <Icon aria-hidden className="hidden size-3.5 @2xl/knowledge:block" />
+                        <span className="max-w-full truncate">{labels[item]}</span>
+                        <span className="rounded bg-muted/70 px-1 text-[11px] font-normal text-muted-foreground tabular-nums">
+                          {counts[item]}
+                        </span>
                       </span>
-                    </span>
-                  </Toggle>
-                );
-              })}
-            </ToggleGroup>
+                    </Toggle>
+                  );
+                })}
+              </ToggleGroup>
+            )}
             {threadId && pins.length > 0 && (
               <Collapsible open={pinsOpen} onOpenChange={setPinsOpen}>
                 <CollapsibleTrigger variant="review-summary">
@@ -814,6 +822,7 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
           >
             <Section
               key={kind}
+              taskPicker={props.taskPicker}
               environmentId={environmentId}
               projectId={projectId}
               threadId={threadId}

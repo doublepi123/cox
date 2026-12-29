@@ -1,5 +1,9 @@
-import type { KnowledgeEntry } from "@t3tools/contracts";
+import type { EnvironmentId, KnowledgeEntry, ProjectId } from "@t3tools/contracts";
 import { create } from "zustand";
+
+export const useTaskCenter = create<{
+  target: { environmentId: EnvironmentId; projectId: ProjectId | null } | null;
+}>(() => ({ target: null }));
 
 type TodoDetailsRequest = {
   readonly environmentId: string;

@@ -40,6 +40,13 @@ const plan: KnowledgeEntry = {
 };
 
 describe("Knowledge handoff", () => {
+  it("keeps a returned task's feedback in a plan-only request without asking for completion", () => {
+    const task = { ...plan, kind: "todo" as const, task: { rejectReason: "Check phone layout" } };
+    const { text } = knowledgePrompt(task, "plan", project.environmentId, t);
+    expect(text).toContain("Check phone layout");
+    expect(text).toContain("Do not implement");
+    expect(text).not.toContain("mark it done");
+  });
   it.each(["implement", "improve"] as const)(
     "keeps review context and a portable source for %s",
     (mode) => {

@@ -50,6 +50,7 @@ export interface TodoBoardViewProps {
   readonly busy: boolean;
   readonly run: (action: () => Promise<unknown>) => Promise<boolean>;
   readonly onOpenDetails: (todo: KnowledgeEntry) => void;
+  readonly onDispatch: (todo: KnowledgeEntry) => void;
 }
 
 export function TodoBoardView(props: TodoBoardViewProps) {
@@ -168,6 +169,18 @@ function TodoCard({
               <span>{todo.task?.submittedAt ? t("Awaiting acceptance") : t("Needs you")}</span>
             )}
           </div>
+          {canWrite && !todo.done && !blocked.length && !inFlight && !todo.task?.submittedAt && (
+            <div className="mt-1">
+              <Button
+                size="sm-touch"
+                variant="outline"
+                disabled={busy}
+                onClick={() => props.onDispatch(todo)}
+              >
+                {todo.threadId ? t("Continue task") : t("Start task")}
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     </li>

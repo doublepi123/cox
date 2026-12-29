@@ -12,6 +12,9 @@ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { isDesktopPageWindow } from "../lib/desktopSettingsNavigation";
 import { lazy, Suspense } from "react";
 import { useAttention } from "../components/attention/attentionEvents";
+import { useTaskCenter } from "../components/knowledge/taskViewEvents";
+
+const TaskCenter = lazy(() => import("../components/knowledge/TaskCenter"));
 
 const AttentionSheet = lazy(() =>
   import("../components/attention/AttentionSheet").then((m) => ({ default: m.AttentionSheet })),
@@ -27,6 +30,7 @@ function MainChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
   const attentionOpen = useAttention((state) => state.open);
+  const tasks = useTaskCenter((state) => state.target);
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (
@@ -42,6 +46,11 @@ function MainChatRouteLayout() {
         <Outlet />
       )}
       {modalOpen ? <Outlet /> : null}
+      {tasks && (
+        <Suspense fallback={null}>
+          <TaskCenter key={tasks.environmentId} {...tasks} />
+        </Suspense>
+      )}
       {attentionOpen && (
         <Suspense fallback={null}>
           <AttentionSheet />

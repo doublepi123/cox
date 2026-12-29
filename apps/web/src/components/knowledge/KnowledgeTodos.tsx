@@ -25,6 +25,7 @@ import {
   ListIcon,
   LockKeyholeIcon,
   MessageSquareIcon,
+  PlusIcon,
   SendIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
@@ -44,6 +45,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { TodoBoardView } from "./TodoBoardView";
 import { TodoTaskDetails } from "./TodoTaskDetails";
+import { TaskDispatchDialog } from "./TaskDispatchDialog";
 import { closeTodoDetails, useTodoDetailsRequest } from "./taskViewEvents";
 import { executionKeys, useTaskActivity } from "./useTaskActivity";
 import { type KnowledgeActions, useKnowledgeActions } from "./useKnowledgeActions";
@@ -141,6 +143,7 @@ function reorderTodos(
 }
 
 interface TodoContext {
+  dispatch: (todo: KnowledgeEntry) => void;
   section: KnowledgeSectionProps;
   todos: readonly KnowledgeEntry[];
   plans: ReadonlyMap<string, KnowledgeEntry>;
@@ -443,7 +446,7 @@ function TodoRow({
       {editing ? (
         <TodoEditor context={context} entry={todo} />
       ) : (
-        <div className="flex items-start gap-1">
+        <div className="flex items-start gap-1 max-sm:flex-wrap">
           {canWrite && (
             <div className="grid shrink-0 touch-none place-items-center pointer-coarse:size-11">
               <Button
@@ -479,7 +482,7 @@ function TodoRow({
               }}
             />
           </div>
-          <div className="min-w-0 flex-1 px-1.5">
+          <div className="min-w-0 flex-1 px-1.5 max-sm:basis-[calc(100%-5rem)]">
             <button
               type="button"
               disabled={!canWrite || busy}
@@ -511,6 +514,10 @@ function TodoRow({
                   <LockKeyholeIcon className="mr-1 inline size-3" />
                   {t("Blocked by {todos}", { todos: blockers.join(", ") })}
                 </span>
+              ) : todo.task?.submittedAt ? (
+                <span>{t("Awaiting acceptance")}</span>
+              ) : inFlight ? (
+                <span>{t("Task board running")}</span>
               ) : !todo.done ? (
                 <span>{t("Ready")}</span>
               ) : null}
@@ -545,67 +552,85 @@ function TodoRow({
               )}
             </div>
           </div>
-          <Button size="sm-touch" variant="ghost" onClick={onDetails}>
-            {todo.task?.submittedAt ? t("Awaiting review") : t("Task details")}
-          </Button>
-          {canWrite && (
-            <>
-              <Menu>
-                <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
-                  <MenuTrigger
-                    render={<Button size="icon-sm" variant="ghost-muted" />}
-                    aria-label={t("Draft from todo: {title}", {
-                      title: todo.title,
-                    })}
-                    disabled={busy || blocked || todo.done}
-                  >
-                    <SendIcon />
-                  </MenuTrigger>
-                </div>
-                <MenuPopup align="end">
-                  <MenuItem onClick={() => send("current")}>{t("Add to current draft")}</MenuItem>
-                  <MenuItem onClick={() => send("new")}>{t("Draft in a new thread")}</MenuItem>
-                  {actions.canWorktree && (
-                    <MenuItem onClick={() => send("worktree")}>
-                      {t("Draft in a new worktree")}
-                    </MenuItem>
-                  )}
-                </MenuPopup>
-              </Menu>
-              <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-                <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
-                  <MenuTrigger
-                    render={<Button size="icon-sm" variant="ghost-muted" />}
-                    aria-label={t("Todo actions: {title}", {
-                      title: todo.title,
-                    })}
-                    disabled={busy}
-                  >
-                    <EllipsisIcon />
-                  </MenuTrigger>
-                </div>
-                <MenuPopup align="end">
-                  <MenuItem onClick={() => select(todo.id)}>{t("Edit")}</MenuItem>
-                  <MenuSeparator />
-                  <MenuItem variant="destructive" onClick={() => remove(todo)}>
-                    {t("Delete")}
-                  </MenuItem>
-                  {todo.done && (
-                    <MenuItem
-                      variant="destructive"
-                      onClick={() => {
-                        for (const item of todos)
-                          if (item.done && !item.task && !item.threadId && !item.source)
-                            remove(item);
-                      }}
+          <div className="flex items-center gap-1 max-sm:w-full max-sm:justify-end">
+            {canWrite && !todo.done && !blocked && !inFlight && !todo.task?.submittedAt && (
+              <div className="max-sm:me-auto">
+                <Button
+                  size="sm-touch"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => context.dispatch(todo)}
+                >
+                  {todo.threadId ? t("Continue task") : t("Start task")}
+                </Button>
+              </div>
+            )}
+            <Button size="sm-touch" variant="ghost" onClick={onDetails}>
+              {todo.task?.submittedAt ? t("Awaiting acceptance") : t("Task details")}
+            </Button>
+            {canWrite && (
+              <>
+                <Menu>
+                  <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
+                    <MenuTrigger
+                      render={<Button size="icon-sm" variant="ghost-muted" />}
+                      aria-label={t("Draft from todo: {title}", {
+                        title: todo.title,
+                      })}
+                      disabled={busy || blocked || todo.done}
                     >
-                      {t("Clear completed")}
+                      <SendIcon />
+                    </MenuTrigger>
+                  </div>
+                  <MenuPopup align="end">
+                    {!section.taskPicker && (
+                      <MenuItem onClick={() => send("current")}>
+                        {t("Add to current draft")}
+                      </MenuItem>
+                    )}
+                    <MenuItem onClick={() => send("new")}>{t("Draft in a new thread")}</MenuItem>
+                    {actions.canWorktree && (
+                      <MenuItem onClick={() => send("worktree")}>
+                        {t("Draft in a new worktree")}
+                      </MenuItem>
+                    )}
+                  </MenuPopup>
+                </Menu>
+                <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+                  <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
+                    <MenuTrigger
+                      render={<Button size="icon-sm" variant="ghost-muted" />}
+                      aria-label={t("Todo actions: {title}", {
+                        title: todo.title,
+                      })}
+                      disabled={busy}
+                    >
+                      <EllipsisIcon />
+                    </MenuTrigger>
+                  </div>
+                  <MenuPopup align="end">
+                    <MenuItem onClick={() => select(todo.id)}>{t("Edit")}</MenuItem>
+                    <MenuSeparator />
+                    <MenuItem variant="destructive" onClick={() => remove(todo)}>
+                      {t("Delete")}
                     </MenuItem>
-                  )}
-                </MenuPopup>
-              </Menu>
-            </>
-          )}
+                    {todo.done && (
+                      <MenuItem
+                        variant="destructive"
+                        onClick={() => {
+                          for (const item of todos)
+                            if (item.done && !item.task && !item.threadId && !item.source)
+                              remove(item);
+                        }}
+                      >
+                        {t("Clear completed")}
+                      </MenuItem>
+                    )}
+                  </MenuPopup>
+                </Menu>
+              </>
+            )}
+          </div>
         </div>
       )}
     </li>
@@ -683,7 +708,8 @@ export function KnowledgeTodosView({
     setPending(false);
     return true;
   };
-  const context = { section, todos, plans, busy, run };
+  const [dispatch, setDispatch] = useState<KnowledgeEntry | null | undefined>(undefined);
+  const context = { section, todos, plans, busy, run, dispatch: setDispatch };
   const visibleIds = useMemo(() => visible.map((todo) => todo.id), [visible]);
   const title = (id: string | number) => byId.get(String(id))?.title ?? "";
   const detailsRequest = useTodoDetailsRequest(({ request }) =>
@@ -723,7 +749,19 @@ export function KnowledgeTodosView({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 px-3 py-2">
       <div className="max-h-[50%] shrink-0 space-y-2 overflow-y-auto">
-        {canWrite && <TodoEditor context={context} />}
+        {section.taskPicker ? (
+          <div className="flex items-center gap-2">
+            {section.taskPicker}
+            {canWrite && (
+              <Button size="sm-touch" disabled={busy} onClick={() => setDispatch(null)}>
+                <PlusIcon aria-hidden />
+                {t("New task")}
+              </Button>
+            )}
+          </div>
+        ) : (
+          canWrite && <TodoEditor context={context} />
+        )}
         <div className="flex items-center justify-between gap-2">
           <div className="w-36 max-w-full">
             {view === "list" ? (
@@ -766,7 +804,7 @@ export function KnowledgeTodosView({
               </Toggle>
             </ToggleGroup>
             {view === "list" && (
-              <span className="text-xs text-muted-foreground tabular-nums">
+              <span className="text-xs text-muted-foreground tabular-nums max-sm:hidden">
                 {t("{done} of {total} completed", {
                   done: completed,
                   total: todos.length,
@@ -781,8 +819,20 @@ export function KnowledgeTodosView({
           {error}
         </p>
       )}
+      {dispatch !== undefined && (
+        <TaskDispatchDialog
+          entry={dispatch}
+          section={section}
+          canWorktree={actions.canWorktree}
+          close={() => {
+            setDispatch(undefined);
+            if (!dispatch) setFilter("all");
+          }}
+        />
+      )}
       {view === "board" ? (
         <TodoBoardView
+          onDispatch={setDispatch}
           section={section}
           actions={actions}
           todos={term ? visible : todos}

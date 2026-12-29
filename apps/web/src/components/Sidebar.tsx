@@ -73,6 +73,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  AuthFilesystemReadScope,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -85,6 +86,7 @@ import {
   PlusIcon,
   SettingsIcon,
   WorkflowIcon,
+  ListTodoIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -321,6 +323,8 @@ import {
 } from "./sidebar/SidebarListMarkers";
 import { WorkflowChatBadge } from "./workflows/WorkflowChatBadge";
 import { TaskAttentionButton } from "./attention/TaskAttentionButton";
+import { useTaskCenter } from "./knowledge/taskViewEvents";
+import { isGuestPage } from "~/guestPage";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 
 function sameSidebarProviderEntries(
@@ -1211,6 +1215,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftRedirect,
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
+  const taskEnvironment =
+    routeThreadRef?.environmentId ?? routeDraftThread?.environmentId ?? primaryEnvironmentId;
+  const canReadTasks = useEnvironmentScope(
+    isGuestPage() ? null : taskEnvironment,
+    AuthFilesystemReadScope,
+  );
   const pagePanelRef = usePagePanelRef();
   const shortcutPanelRef = routeThreadRef ?? pagePanelRef;
   // A selection made under one scope can hold threads the next scope hides.
@@ -3896,12 +3906,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             />
             <div className="mt-1 pointer-coarse:mt-2.5 pointer-coarse:[&_button]:min-h-11">
               <SidebarMenu>
+                {taskEnvironment && canReadTasks && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      type="button"
+                      onClick={() => {
+                        const projectId =
+                          (routeThreadRef && readThreadShell(routeThreadRef)?.projectId) ??
+                          routeDraftThread?.projectId ??
+                          null;
+                        useTaskCenter.setState({
+                          target: { environmentId: taskEnvironment, projectId },
+                        });
+                        if (isMobile) setOpenMobile(false);
+                      }}
+                    >
+                      <ListTodoIcon aria-hidden className="size-4 shrink-0" />
+                      <span>{t("Tasks")}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
                 <TaskAttentionButton
-                  environmentId={
-                    routeThreadRef?.environmentId ??
-                    routeDraftThread?.environmentId ??
-                    primaryEnvironmentId
-                  }
+                  environmentId={taskEnvironment}
                   closeDrawer={() => {
                     if (isMobile) setOpenMobile(false);
                   }}

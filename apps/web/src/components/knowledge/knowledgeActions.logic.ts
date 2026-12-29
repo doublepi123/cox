@@ -14,7 +14,7 @@ import type { ComposerThreadDraftState, KnowledgeExecution } from "~/composerDra
 import type { translateCurrent } from "~/i18n";
 
 export type KnowledgeDestination = "current" | "new" | "worktree";
-export type KnowledgeMode = "implement" | "improve" | "tidy";
+export type KnowledgeMode = "implement" | "improve" | "tidy" | "plan";
 type Translate = typeof translateCurrent;
 
 export function knowledgeTodoBlocked(entry: KnowledgeEntry, entries: readonly KnowledgeEntry[]) {
@@ -43,15 +43,17 @@ export function knowledgePrompt(
     );
   }
   const request =
-    mode === "improve"
-      ? t("Improve the saved plan using the review comments. Update the plan, not the code.")
-      : entry.kind === "todo"
-        ? entry.task?.acceptance === "user"
-          ? t("Verify this todo and report the evidence. Leave completion to the user.")
-          : t("Complete this todo, verify the result, and mark it done in project knowledge.")
-        : t(
-            "Implement this plan, address the review comments, and check off the steps as you finish them.",
-          );
+    mode === "plan"
+      ? t("Plan this task. Do not implement it or mark it complete.")
+      : mode === "improve"
+        ? t("Improve the saved plan using the review comments. Update the plan, not the code.")
+        : entry.kind === "todo"
+          ? entry.task?.acceptance === "user"
+            ? t("Verify this todo and report the evidence. Leave completion to the user.")
+            : t("Complete this todo, verify the result, and mark it done in project knowledge.")
+          : t(
+              "Implement this plan, address the review comments, and check off the steps as you finish them.",
+            );
   const parts = [request, `${entry.title} (${entry.id})`];
   if (entry.planId) parts.push(t("Parent plan: {id}", { id: entry.planId }));
   if (entry.source) {
@@ -60,6 +62,8 @@ export function knowledgePrompt(
     );
   }
   if (entry.body) parts.push(entry.body);
+  if (entry.task?.rejectReason)
+    parts.push(`${t("Returned for changes")}: ${entry.task.rejectReason}`);
   if (entry.comments.length > 0) {
     parts.push(
       [
