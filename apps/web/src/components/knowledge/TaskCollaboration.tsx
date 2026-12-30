@@ -150,14 +150,17 @@ export function TaskCollaboration({
     lock.current = true;
     setBusy(true);
     setError("");
-    try {
+    const run = async () => {
       await work();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t("Could not start the workflow."));
-    } finally {
-      setBusy(false);
-      lock.current = false;
-    }
+    };
+    await run()
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : t("Could not start the workflow."));
+      })
+      .finally(() => {
+        setBusy(false);
+        lock.current = false;
+      });
   };
   const record = async (id: string, name: string) => {
     setUnlinked({ id, name });

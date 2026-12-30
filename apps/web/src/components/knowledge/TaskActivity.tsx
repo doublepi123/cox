@@ -439,14 +439,15 @@ export function TaskActivity({
     lock.current = true;
     setBusy(true);
     setError("");
-    try {
-      await files.withUploads(deliver);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("Could not update task."));
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
+    await files
+      .withUploads(deliver)
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : t("Could not update task."));
+      })
+      .finally(() => {
+        lock.current = false;
+        setBusy(false);
+      });
   }
   const items = [
     ...(todo.task?.notes ?? []).map((n) => ({

@@ -46,7 +46,8 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
     (button ?? container).focus({ preventScroll: true });
     useAttention.setState({ resume: null });
   }, [resume, selection, rows.length]);
-  const leaveQueue = (key = selection?.key) =>
+  const selectedKey = selection?.key;
+  const leaveQueue = (key = selectedKey) =>
     useAttention.setState({
       open: false,
       returning: true,
