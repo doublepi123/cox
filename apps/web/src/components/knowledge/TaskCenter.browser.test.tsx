@@ -9,8 +9,107 @@ import * as Effect from "effect/Effect";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { dispatchedCommands } from "../../../test/fakeEnvironment";
-import { answerRpc, openWorkflowApp, PROJECT_ID } from "../../../test/workflowApp";
+import {
+  answerRpc,
+  openWorkflowApp,
+  PROJECT_ID,
+  threadWithHistory,
+} from "../../../test/workflowApp";
 import { setLanguagePreference } from "../../i18n";
+import { useTaskCenter } from "./taskViewEvents";
+
+it("keeps notes inert and sends one previewed request without taking ownership or leaking another turn", async () => {
+  setLanguagePreference("en");
+  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  const main = threadWithHistory("context", 2);
+  const at = "2026-01-01T00:00:00Z";
+  const id = "7ae88eca-fb84-438c-9f56-50739a06fea8";
+  const changes: KnowledgeChange[] = [];
+  const launches: unknown[] = [];
+  const data: KnowledgeSnapshot = {
+    revision: "a",
+    pins: [],
+    memoryEnabled: false,
+    repositoryEnabled: false,
+    toolsEnabled: true,
+    entries: [
+      {
+        id,
+        title: "One request",
+        body: "Inspect only",
+        kind: "todo",
+        done: false,
+        author: "user",
+        source: null,
+        category: "",
+        priority: "normal",
+        createdAt: at,
+        updatedAt: at,
+        planId: null,
+        threadId: main.id,
+        dependsOn: [],
+        comments: [],
+        personal: false,
+        shared: false,
+        task: { executions: [{ threadId: main.id, messageId: "context-user-0" }] },
+      },
+    ],
+  };
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  using _write = answerRpc(
+    WS_METHODS.projectsKnowledgeWrite,
+    ({ change }: { change: KnowledgeChange }) => {
+      changes.push(change);
+      return Effect.succeed(data);
+    },
+  );
+  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (input: unknown) => {
+    launches.push(input);
+    return Effect.succeed({ sequence: 1 });
+  });
+  await using app = await openWorkflowApp({ route: "/", threads: [main] });
+  using _close = { [Symbol.dispose]: () => useTaskCenter.setState({ target: null }) };
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Tasks").click();
+  await button("Task details").click();
+  await expect.element(page.getByText("Answer 0 for context.", { exact: false })).toBeVisible();
+  expect(page.getByText("Answer 1 for context.", { exact: false }).query()).toBeNull();
+  const message = page.getByRole("textbox", { name: "Task message" });
+  await message.fill("@Codex wait");
+  await button("Post note").click();
+  await expect.poll(() => changes.length).toBe(1);
+  expect(changes[0]).toMatchObject({ action: "note", text: "@Codex wait" });
+  await message.fill("Review the tests only");
+  await page.getByRole("combobox", { name: "Agent", exact: true }).selectOptions("codex");
+  await button("Preview").click();
+  expect(launches).toHaveLength(0);
+  await button("Send request").click();
+  await expect.poll(() => changes.length).toBe(2);
+  expect(changes[1]).toMatchObject({
+    action: "assign",
+    id,
+    request: { text: "Review the tests only" },
+  });
+  expect(launches).toMatchObject([
+    {
+      runtimeMode: "approval-required",
+      initialMessage: { text: expect.stringContaining("Review the tests only") },
+    },
+  ]);
+  expect(app.router.state.location.pathname).not.toContain(main.id);
+  await button("Reply").click();
+  await message.fill("What about the footer?");
+  await button("Preview").click();
+  await button("Send request").click();
+  await expect.poll(() => changes.length).toBe(3);
+  expect(dispatchedCommands()).toMatchObject([
+    {
+      type: "message.dispatch",
+      threadId: main.id,
+      text: expect.stringContaining("What about the footer?"),
+    },
+  ]);
+});
 
 it.each(["save", "retry"])(
   "charges only the successful turn, creating one task across %s",

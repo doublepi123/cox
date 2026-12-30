@@ -65,15 +65,25 @@ const TokenLimit = PositiveInt.check(Schema.isLessThanOrEqualTo(1_000_000_000));
 const TaskReason = Schema.String.check(Schema.isMaxLength(4000), isNonBlank);
 const TurnRef = { threadId: KnowledgeThreadId, messageId: TaskMessage };
 const TaskKey = { type: Schema.Literal("task"), id: EntryId };
+const TaskRequest = knowledgeStruct({ agent: TaskMessage, text: TaskReason });
+export const TaskExecution = knowledgeStruct({
+  ...TurnRef,
+  at: Schema.optionalKey(Timestamp),
+  request: Schema.optionalKey(TaskRequest),
+});
+export type TaskExecution = typeof TaskExecution.Type;
 export const KnowledgeTodoTask = knowledgeStruct({
+  notes: Schema.optionalKey(
+    Schema.Array(knowledgeStruct({ at: Timestamp, text: TaskReason })).check(
+      Schema.isMaxLength(500),
+    ),
+  ),
   acceptance: Schema.optionalKey(Schema.Literal("user")),
   submittedAt: Schema.optionalKey(Timestamp),
   rejectReason: Schema.optionalKey(TaskReason),
   budget: Schema.optionalKey(knowledgeStruct({ softTokenLimit: TokenLimit })),
   references: Schema.optionalKey(TaskLinks),
-  executions: Schema.optionalKey(
-    Schema.Array(knowledgeStruct(TurnRef)).check(Schema.isMaxLength(maxEntries)),
-  ),
+  executions: Schema.optionalKey(Schema.Array(TaskExecution).check(Schema.isMaxLength(maxEntries))),
   history: Schema.optionalKey(
     Schema.Array(
       knowledgeStruct({
@@ -136,6 +146,7 @@ export const KnowledgeEntryChanges = [
 
 export const KnowledgeChange = Schema.Union([
   ...KnowledgeEntryChanges,
+  knowledgeStruct({ ...TaskKey, action: Schema.Literal("note"), text: TaskReason }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literals(["submit", "approve", "reopen"]) }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("reject"), reason: TaskReason }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("acceptance"), enabled: Schema.Boolean }),
@@ -148,6 +159,7 @@ export const KnowledgeChange = Schema.Union([
   knowledgeStruct({
     ...TaskKey,
     action: Schema.Literal("assign"),
+    request: Schema.optionalKey(TaskRequest),
     ...TurnRef,
     fromId: Schema.NullOr(EntryId),
   }),

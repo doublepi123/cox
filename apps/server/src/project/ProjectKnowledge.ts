@@ -519,6 +519,8 @@ function updateTask(
     history: [...(state.history ?? []), event].slice(-200),
   });
   switch (change.action) {
+    case "note":
+      return replace({ ...task, notes: [...(task.notes ?? []), { at: time, text: change.text }] });
     case "references": {
       if (
         new Set(change.links.map((link) => JSON.stringify([link.kind, link.id]))).size !==
@@ -610,7 +612,12 @@ function updateTask(
               task: record(
                 {
                   ...previous,
-                  executions: [...(previous.executions ?? []), { threadId, messageId }],
+                  executions: [
+                    ...(previous.executions ?? []),
+                    ...(change.request
+                      ? [{ threadId, messageId, at: time, request: change.request }]
+                      : [{ threadId, messageId }]),
+                  ],
                 },
                 {
                   action: "assign",

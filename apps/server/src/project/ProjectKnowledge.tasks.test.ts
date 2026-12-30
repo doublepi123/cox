@@ -41,6 +41,37 @@ function find(snapshot: KnowledgeSnapshot, title: string) {
 }
 
 describe("project todo task authorization and dependencies", () => {
+  it("keeps private notes and one-off requests separate from ownership and completion", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const fields = {
+      kind: "todo",
+      title: "Review layout",
+      threadId: ThreadId.make("main"),
+    } as const;
+    const { id } = find(await save(scope, { type: "create", fields }), fields.title);
+    const key = { type: "task", id } as const;
+    const note = { ...key, action: "note", text: "@Reviewer wait for evidence" } as const;
+    await expect(save(scope, note, "agent")).rejects.toThrow();
+    await save(scope, note);
+    const request = { agent: "Reviewer", text: "Check sizes only" };
+    const turn = {
+      ...key,
+      action: "assign",
+      threadId: ThreadId.make("review"),
+      messageId: "m",
+      fromId: null,
+      request,
+    } as const;
+    await save(scope, turn);
+    await save(scope, turn);
+    const item = find(await readKnowledge(scope), fields.title);
+    expect(item).toMatchObject({ threadId: fields.threadId, done: false });
+    expect(item.task?.notes).toMatchObject([{ text: note.text }]);
+    expect(item.task?.executions).toMatchObject([{ request, messageId: "m" }]);
+    expect(item.task?.executions).toHaveLength(1);
+  });
   it("denies every task action to the agent while the user keeps control", async ({
     onTestFinished,
   }) => {

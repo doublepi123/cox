@@ -8,6 +8,7 @@ import {
   AuthFilesystemReadScope,
   type EnvironmentId,
   type KnowledgeChange,
+  type TaskExecution,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -33,12 +34,20 @@ export const projectKnowledgeQuery = knowledge.query;
 
 let linking = Promise.resolve();
 
-export function linkKnowledgeExecution(execution: KnowledgeExecution, messageId: string) {
-  linking = linking.then(() => recordExecution(execution, messageId));
+export function linkKnowledgeExecution(
+  execution: KnowledgeExecution,
+  messageId: string,
+  request?: TaskExecution["request"],
+) {
+  linking = linking.then(() => recordExecution(execution, messageId, request));
   return linking;
 }
 
-async function recordExecution(execution: KnowledgeExecution, messageId: string) {
+async function recordExecution(
+  execution: KnowledgeExecution,
+  messageId: string,
+  request?: TaskExecution["request"],
+) {
   const { environmentId, projectId, threadId, entries } = execution;
   if (
     isGuestPage() ||
@@ -54,7 +63,15 @@ async function recordExecution(execution: KnowledgeExecution, messageId: string)
         appAtomRegistry,
         environmentId,
         projectId,
-        { type: "task", id: execution.taskId, action: "assign", threadId, messageId, fromId: null },
+        {
+          type: "task",
+          id: execution.taskId,
+          action: "assign",
+          threadId,
+          messageId,
+          fromId: null,
+          ...(request ? { request } : {}),
+        },
         snapshot.revision,
       );
     }

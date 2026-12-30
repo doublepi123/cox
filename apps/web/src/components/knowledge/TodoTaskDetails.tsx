@@ -20,6 +20,7 @@ import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentId
 import { knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { TaskUsage } from "./TaskUsage";
+import { TaskActivity } from "./TaskActivity";
 import type { KnowledgeActions } from "./useKnowledgeActions";
 import { executionKeys, useTaskActivity } from "./useTaskActivity";
 
@@ -67,7 +68,7 @@ export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
   const [destination, setDestination] = useState("");
   const [candidate, setCandidate] = useState("");
   const [historical, setHistorical] = useState("");
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState(section.taskPicker && !todo.task?.submittedAt ? 3 : 0);
   const links = task?.references ?? [];
   const executions = task?.executions ?? [];
   const blocked = knowledgeTodoBlocked(todo, data.entries);
@@ -136,23 +137,28 @@ export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
         )}
       </div>
       <div className="my-3 flex flex-wrap gap-1 border-b pb-2">
-        {[t("Task details"), t("Linked conversations"), t("Usage")].map((label, index) => (
-          <Button
-            key={label}
-            size="sm"
-            variant={tab === index ? "secondary" : "ghost"}
-            aria-pressed={tab === index}
-            onClick={() => setTab(index)}
-          >
-            {label}
-          </Button>
-        ))}
+        {[t("Task details"), t("Linked conversations"), t("Usage"), t("Activity")].map(
+          (label, index) => (
+            <Button
+              key={label}
+              size="sm"
+              variant={tab === index ? "secondary" : "ghost"}
+              aria-pressed={tab === index}
+              onClick={() => setTab(index)}
+            >
+              {label}
+            </Button>
+          ),
+        )}
       </div>
       {error && (
         <p role="alert" className="py-2 text-destructive wrap-anywhere">
           {error}
         </p>
       )}
+      <div hidden={tab !== 3}>
+        <TaskActivity todo={todo} section={section} open={open} />
+      </div>
       {tab === 0 && (
         <div className="grid gap-4">
           {todo.body && <p className="whitespace-pre-wrap wrap-anywhere">{todo.body}</p>}

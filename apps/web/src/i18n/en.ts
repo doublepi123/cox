@@ -12,6 +12,17 @@ export const en = {
     "The todo is shared in the repository. Conversation links stay local.",
   "Wait for active work before accepting.": "Wait for active work before accepting.",
   "Action inbox": "Action inbox",
+  "Task message": "Task message",
+  "Run after this turn": "Run after this turn",
+  "Add to current turn": "Add to current turn",
+  "Stop and restart": "Stop and restart",
+  "Leave a note or pick @Agent for a request": "Leave a note or pick @Agent for a request",
+  "Note only": "Note only",
+  "Post note": "Post note",
+  "Handle only this request. Do not close or reassign the task.":
+    "Handle only this request. Do not close or reassign the task.",
+  "One request only. The primary conversation stays unchanged.":
+    "One request only. The primary conversation stays unchanged.",
   "Archived runs ({count})": "Archived runs ({count})",
   "Restore to list": "Restore to list",
   "Back to all runs": "Back to all runs",
