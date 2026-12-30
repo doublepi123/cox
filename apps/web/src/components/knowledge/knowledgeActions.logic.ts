@@ -51,11 +51,23 @@ export function knowledgePrompt(
         : entry.kind === "todo"
           ? entry.task?.acceptance === "user"
             ? t("Verify this task and report the evidence. Leave completion to the user.")
-            : t("Complete this task, verify the result, and mark the task done.")
+            : t(
+                "Complete and verify this task. Only after verification, read it again and use cox_project_knowledge_write with the latest revision and change={type:'update',id,fields:{kind:'todo',title,done:true}}. Keep the current title. If blocked, report why and leave it open.",
+              )
           : t(
               "Implement this plan, address the review comments, and check off the steps as you finish them.",
             );
-  const parts = [request, `${entry.title} (${entry.id})`];
+  const parts =
+    entry.kind === "todo"
+      ? [
+          t(
+            "Project todo: cox_project_knowledge_read({id:'{id}'}). This is not a delegated task. Never pass this ID to task_status or task_cancel.",
+            { id: entry.id },
+          ),
+          request,
+          entry.title,
+        ]
+      : [request, `${entry.title} (${entry.id})`];
   if (entry.planId) parts.push(t("Parent plan: {id}", { id: entry.planId }));
   if (entry.source) {
     parts.push(

@@ -1977,7 +1977,8 @@ const make = Effect.gen(function* () {
       `No delegated task with id ${taskId} exists on thread ${scope.thread.threadId}. ` +
         (open.length === 0
           ? "This thread has no open delegated tasks."
-          : `Open delegated tasks on this thread: ${listed}${more}.`),
+          : `Open delegated tasks on this thread: ${listed}${more}.`) +
+        " Do not retry this ID. For a project todo, use cox_project_knowledge_read with id instead.",
     );
   });
 

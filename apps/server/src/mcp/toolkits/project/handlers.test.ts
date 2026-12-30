@@ -366,6 +366,28 @@ it.effect("knowledge writes honor the read revision and cannot link another proj
   }).pipe(Effect.provide(knowledgeLayer())),
 );
 
+it.effect("completes a linked todo only with a fresh revision and no review gate", () =>
+  Effect.gen(function* () {
+    const { read, write } = yield* knowledgeTools;
+    const { save } = yield* knowledgeStore;
+    const fields = { kind: "todo", title: "Check layout" } as const;
+    const created = yield* save({ type: "create", fields });
+    const id = created.entries[0]!.id;
+    const update = { type: "update", id, fields: { ...fields, done: true } } as const;
+    const threadId = knowledgeCaller.id;
+    yield* save({ type: "update", id, fields: { ...fields, threadId } });
+    expect(yield* write(created.revision, update)).toMatchObject({ code: "invalid_request" });
+    const review = yield* save({ type: "task", id, action: "acceptance", enabled: true });
+    expect(yield* write(review.revision, update)).toMatchObject({ code: "invalid_request" });
+    yield* save({ type: "task", id, action: "acceptance", enabled: false });
+    const fresh = yield* read({ id });
+    if (!("revision" in fresh)) return yield* Effect.die(fresh);
+    expect(fresh.entries).toMatchObject([{ id, threadId, done: false }]);
+    expect(yield* write(fresh.revision, update)).toMatchObject({ id });
+    expect(yield* read({ id })).toMatchObject({ entries: [{ id, threadId, done: true }] });
+  }).pipe(Effect.provide(knowledgeLayer())),
+);
+
 it.effect("ready todos use completion outside the search results and exclude finished work", () =>
   Effect.gen(function* () {
     const { read, write } = yield* knowledgeTools;
