@@ -1,8 +1,27 @@
 import { TASK_TEAM_WORKFLOW, TaskTeamInput, type TaskParticipant } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { title, within, workflow } from "./workflow.ts";
+import { RunContext, title, within, workflow, WorkflowStop } from "./workflow.ts";
 import { agent } from "./workflowAgent.ts";
+import { WorkflowAgents } from "./WorkflowAgents.ts";
+
+const fingerprint = "cox-task-team-v1";
+
+class TaskFiles {
+  readonly projectId: TaskTeamInput["projectId"];
+  readonly taskId: string;
+  readonly ids: readonly string[];
+
+  constructor(team: TaskTeamInput, ids: readonly string[]) {
+    this.projectId = team.projectId;
+    this.taskId = team.taskId;
+    this.ids = ids;
+  }
+}
+
+export type TaskFileSelection = TaskFiles;
+export const isTaskFileSelection = (value: unknown): value is TaskFiles =>
+  value instanceof TaskFiles;
 
 export const taskTeamWorkflow = {
   ...workflow(
@@ -21,6 +40,22 @@ export const taskTeamWorkflow = {
     },
     (team) =>
       Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        let roleAgents = agents;
+        if (team.attachmentIds?.length) {
+          const context = yield* RunContext;
+          const saved = yield* context.store.run(context.runId);
+          if (
+            saved?.checkpoint_fingerprint !== fingerprint ||
+            saved.workflow !== TASK_TEAM_WORKFLOW
+          )
+            return yield* new WorkflowStop({ reason: "Start a task team from its task." });
+          const taskFiles = new TaskFiles(team, team.attachmentIds);
+          roleAgents = {
+            ...agents,
+            start: (input) => agents.start({ ...input, taskFiles }),
+          };
+        }
         yield* title(team.title);
         const run = (step: string, member: TaskParticipant, job: string, evidence: string) =>
           within(
@@ -45,7 +80,7 @@ export const taskTeamWorkflow = {
               ]
                 .filter(Boolean)
                 .join("\n\n"),
-            }),
+            }).pipe(Effect.provideService(WorkflowAgents, roleAgents)),
           );
         const plan = team.lead
           ? (yield* run(
@@ -89,5 +124,5 @@ export const taskTeamWorkflow = {
           : output;
       }),
   ),
-  fingerprint: "cox-task-team-v1",
+  fingerprint,
 };

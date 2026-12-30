@@ -279,6 +279,7 @@ const requiredScopesForRpcCall = (
     const { resource } = decodeAssetCreateUrlInput(payload);
     return [
       resource._tag === "workspace-file" ||
+      resource._tag === "task-attachment" ||
       resource._tag === "media-file" ||
       resource._tag === "draft-workspace-file"
         ? AuthFilesystemReadScope

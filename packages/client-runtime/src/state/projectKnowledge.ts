@@ -65,12 +65,17 @@ export function createProjectKnowledgeAtoms<R, E>(
     label: "environment-data:projects:knowledge-write",
     tag: WS_METHODS.projectsKnowledgeWrite,
   });
+  const prepareAttachments = createEnvironmentRpcCommand(runtime, {
+    label: "environment-command:projects:prepare-task-attachments",
+    tag: WS_METHODS.projectsPrepareTaskAttachments,
+  });
   const maintenance = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:projects:memory-maintenance",
     tag: WS_METHODS.projectsMemoryMaintenance,
   });
   return {
     maintenance,
+    prepareAttachments,
     query,
     taskList,
     mutation,

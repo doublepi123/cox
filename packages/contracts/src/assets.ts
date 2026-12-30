@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import {
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
 import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -19,6 +25,11 @@ const ASSET_PATH_MAX_LENGTH = 4096;
 export const SOURCE_CONTROL_MEDIA_ASSET = "github-media" as const;
 
 export const AssetResource = Schema.Union([
+  Schema.TaggedStruct("task-attachment", {
+    projectId: ProjectId,
+    taskId: Schema.String.check(Schema.isUUID()),
+    attachmentId: Schema.String.check(Schema.isUUID()),
+  }),
   Schema.TaggedStruct("workspace-file", {
     threadId: ThreadId,
     path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),

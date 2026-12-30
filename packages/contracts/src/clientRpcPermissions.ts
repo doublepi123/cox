@@ -53,6 +53,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsKnowledgeWrite]: AuthFilesystemWriteScope,
+  [WS_METHODS.projectsPrepareTaskAttachments]: AuthFilesystemReadScope,
   [WS_METHODS.projectsMemoryMaintenance]: AuthFilesystemWriteScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
@@ -124,6 +125,8 @@ export function clientRpcRequiredScopes(
   ) {
     return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
   }
+  if (method === WS_METHODS.projectsPrepareTaskAttachments)
+    return [AuthFilesystemReadScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.projectsMemoryMaintenance)
     return [
       AuthFilesystemReadScope,

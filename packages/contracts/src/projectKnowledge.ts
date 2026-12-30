@@ -2,6 +2,14 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { IsoDateTime, PositiveInt, ProjectId, ThreadId, isNonBlank } from "./baseSchemas.ts";
+import {
+  AgentChatFileAttachment,
+  ChatAttachmentId,
+  ChatImageAttachment,
+  getProviderAttachmentLimitError,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
+} from "./chatAttachment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { ModelServiceId } from "./modelServiceBinding.ts";
@@ -66,6 +74,40 @@ const TokenLimit = PositiveInt.check(Schema.isLessThanOrEqualTo(1_000_000_000));
 const TaskReason = Schema.String.check(Schema.isMaxLength(4000), isNonBlank);
 const TurnRef = { threadId: KnowledgeThreadId, messageId: TaskMessage };
 const TaskKey = { type: Schema.Literal("task"), id: EntryId };
+const attachmentFields = {
+  id: ChatAttachmentId,
+  name: ChatImageAttachment.fields.name.check(Schema.isPattern(/^[^/\\\u0000-\u001f\u007f]+$/)),
+};
+export const TaskAttachment = Schema.Union([
+  knowledgeStruct({
+    ...attachmentFields,
+    type: Schema.Literal("image"),
+    mimeType: Schema.Literals(PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES),
+    sizeBytes: ChatImageAttachment.fields.sizeBytes.check(Schema.isGreaterThanOrEqualTo(1)),
+  }),
+  knowledgeStruct({
+    ...attachmentFields,
+    type: Schema.Literal("file"),
+    mimeType: AgentChatFileAttachment.fields.mimeType.check(Schema.isPattern(/^[^\r\n]+$/)),
+    sizeBytes: AgentChatFileAttachment.fields.sizeBytes,
+  }),
+]);
+export type TaskAttachment = typeof TaskAttachment.Type;
+
+export const TaskAttachments = Schema.Array(TaskAttachment).check(
+  Schema.makeFilter((items) => getProviderAttachmentLimitError(items) ?? true),
+  Schema.makeFilter((items) => new Set(items.map((a) => a.id)).size === items.length),
+);
+const attachments = Schema.optionalKey(TaskAttachments);
+const taskFileIds = Schema.Array(EntryId).check(
+  Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
+  Schema.makeFilter((ids) => new Set(ids).size === ids.length),
+);
+export const PrepareTaskAttachmentsInput = knowledgeStruct({
+  projectId: KnowledgeProjectId,
+  taskId: EntryId,
+  attachmentIds: taskFileIds,
+});
 export const TaskRole = knowledgeStruct({
   id: EntryId,
   name: Schema.String.check(Schema.isMaxLength(60), isNonBlank),
@@ -97,6 +139,7 @@ export type TaskParticipant = typeof TaskParticipant.Type;
 export const TaskTeamInput = knowledgeStruct({
   projectId: KnowledgeProjectId,
   taskId: EntryId,
+  attachmentIds: Schema.optionalKey(taskFileIds),
   title: Schema.String.check(Schema.isMaxLength(240), isNonBlank),
   brief: Schema.String.check(Schema.isMaxLength(128000), isNonBlank),
   mode: Schema.Literals(["parallel", "sequence"]),
@@ -114,6 +157,7 @@ const TaskRequest = knowledgeStruct({
   agent: TaskMessage,
   text: TaskReason,
   roleId: Schema.optionalKey(EntryId),
+  attachments,
 });
 export const TaskExecution = knowledgeStruct({
   ...TurnRef,
@@ -122,6 +166,7 @@ export const TaskExecution = knowledgeStruct({
 });
 export type TaskExecution = typeof TaskExecution.Type;
 export const KnowledgeTodoTask = knowledgeStruct({
+  attachments,
   workflow: Schema.optionalKey(
     knowledgeStruct({ name: TaskMessage, version: PositiveInt, fingerprint: TaskMessage }),
   ),
@@ -137,7 +182,7 @@ export const KnowledgeTodoTask = knowledgeStruct({
     ),
   ),
   notes: Schema.optionalKey(
-    Schema.Array(knowledgeStruct({ at: Timestamp, text: TaskReason })).check(
+    Schema.Array(knowledgeStruct({ at: Timestamp, text: TaskReason, attachments })).check(
       Schema.isMaxLength(500),
     ),
   ),
@@ -217,8 +262,13 @@ export const KnowledgeFields = knowledgeStruct({
 export type KnowledgeFields = typeof KnowledgeFields.Type;
 
 export const KnowledgeEntryChanges = [
-  knowledgeStruct({ type: Schema.Literal("create"), fields: KnowledgeFields }),
-  knowledgeStruct({ type: Schema.Literal("update"), id: EntryId, fields: KnowledgeFields }),
+  knowledgeStruct({ type: Schema.Literal("create"), fields: KnowledgeFields, attachments }),
+  knowledgeStruct({
+    type: Schema.Literal("update"),
+    id: EntryId,
+    fields: KnowledgeFields,
+    attachments,
+  }),
   knowledgeStruct({ type: Schema.Literal("delete"), id: EntryId }),
   knowledgeStruct({ type: Schema.Literal("reorder"), ids: EntryIds }),
 ] as const;
@@ -248,7 +298,12 @@ export const KnowledgeChange = Schema.Union([
     messageId: TaskMessage,
   }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("release"), messageId: TaskMessage }),
-  knowledgeStruct({ ...TaskKey, action: Schema.Literal("note"), text: TaskReason }),
+  knowledgeStruct({ ...TaskKey, action: Schema.Literal("note"), text: TaskReason, attachments }),
+  knowledgeStruct({
+    ...TaskKey,
+    action: Schema.Literal("removeAttachment"),
+    attachmentId: EntryId,
+  }),
   knowledgeStruct({
     ...TaskKey,
     action: Schema.Literal("document"),

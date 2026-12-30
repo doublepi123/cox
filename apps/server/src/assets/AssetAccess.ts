@@ -430,8 +430,9 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
       });
     }
     const download =
-      (input.resource._tag === "media-file" || input.resource._tag === "draft-workspace-file") &&
-      input.resource.disposition === "attachment";
+      input.resource._tag === "task-attachment" ||
+      ((input.resource._tag === "media-file" || input.resource._tag === "draft-workspace-file") &&
+        input.resource.disposition === "attachment");
     if (!download && hostPreviewMimeTypeFromExtension(path.extname(canonicalFile)) === null) {
       return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
     }
@@ -604,6 +605,7 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
 
 export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (input: {
   readonly resource: AssetResource;
+  readonly taskFilePath?: string;
   readonly workspaceRoot?: string;
   readonly projectFaviconPath?: string;
   /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
@@ -620,6 +622,21 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   let fileRevision: string | undefined;
 
   switch (input.resource._tag) {
+    case "task-attachment": {
+      if (!input.taskFilePath)
+        return yield* new AssetAttachmentNotFoundError({ resource: input.resource });
+      const finalized = yield* finalizeAbsoluteMediaFileAsset({
+        resource: input.resource,
+        requestedPath: input.taskFilePath,
+        expectedCanonicalPath: input.taskFilePath,
+        workspaceRoot: undefined,
+        expiresAt,
+      });
+      claims = finalized.claims;
+      fileName = finalized.fileName;
+      fileRevision = finalized.fileRevision;
+      break;
+    }
     case "media-file": {
       let requestedPath = expandHomePath(
         yield* toWslDrivePath(input.resource.path),

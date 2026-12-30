@@ -47,13 +47,47 @@ export class ResourceCleanupService extends Context.Reference<{
   }),
 }) {}
 
+export const makeAttachmentCleanup = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const config = yield* ServerConfig.ServerConfig;
+  return Effect.fn("ResourceCleanupService.cleanupAttachments")(function (
+    attachmentIds: ReadonlyArray<string>,
+  ) {
+    return Effect.forEach(
+      attachmentIds,
+      (attachmentId) => {
+        const extension = parseAttachmentFileExtension(attachmentId);
+        const path =
+          resolveAttachmentPathById({
+            attachmentsDir: config.attachmentsDir,
+            attachmentId,
+          }) ??
+          (extension
+            ? resolveAttachmentRelativePath({
+                attachmentsDir: config.attachmentsDir,
+                relativePath: `${attachmentId}.${extension}`,
+              })
+            : null);
+        return path === null
+          ? Effect.void
+          : removeAttachmentFiles(fileSystem, path).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ResourceCleanupError({ operation: "attachment", attachmentId, cause }),
+              ),
+            );
+      },
+      { discard: true, concurrency: 4 },
+    );
+  });
+});
+
 export const layer = Layer.effect(
   ResourceCleanupService,
   Effect.gen(function* () {
     const terminals = yield* TerminalManager.TerminalManager;
     const previews = yield* PreviewManager.PreviewManager;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const config = yield* ServerConfig.ServerConfig;
+    const cleanupAttachments = yield* makeAttachmentCleanup;
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
     return {
       moveScheduledTasks: Effect.fn("ResourceCleanupService.moveScheduledTasks")(function (
@@ -103,36 +137,7 @@ export const layer = Layer.effect(
             ),
           );
       }),
-      cleanupAttachments: Effect.fn("ResourceCleanupService.cleanupAttachments")(function (
-        attachmentIds: ReadonlyArray<string>,
-      ) {
-        return Effect.forEach(
-          attachmentIds,
-          (attachmentId) => {
-            const extension = parseAttachmentFileExtension(attachmentId);
-            const path =
-              resolveAttachmentPathById({
-                attachmentsDir: config.attachmentsDir,
-                attachmentId,
-              }) ??
-              (extension
-                ? resolveAttachmentRelativePath({
-                    attachmentsDir: config.attachmentsDir,
-                    relativePath: `${attachmentId}.${extension}`,
-                  })
-                : null);
-            return path === null
-              ? Effect.void
-              : removeAttachmentFiles(fileSystem, path).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ResourceCleanupError({ operation: "attachment", attachmentId, cause }),
-                  ),
-                );
-          },
-          { discard: true, concurrency: 4 },
-        );
-      }),
+      cleanupAttachments,
     };
   }),
 );

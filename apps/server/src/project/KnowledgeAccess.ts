@@ -26,6 +26,7 @@ export function knowledgeScopeForProject(
   projectId: ProjectId,
   project: Option.Option<Project>,
   stateDir: string,
+  attachmentsDir?: string,
 ): Effect.Effect<KnowledgeScope, KnowledgeError> {
   if (
     Option.isNone(project) ||
@@ -35,7 +36,12 @@ export function knowledgeScopeForProject(
   ) {
     return Effect.fail(new KnowledgeError({ message: "Project is unavailable." }));
   }
-  return Effect.succeed({ stateDir, projectId, workspaceRoot: project.value.workspaceRoot });
+  return Effect.succeed({
+    stateDir,
+    projectId,
+    workspaceRoot: project.value.workspaceRoot,
+    ...(attachmentsDir ? { attachmentsDir } : {}),
+  });
 }
 
 export const resolveKnowledgeScope = Effect.fn("KnowledgeAccess.resolveKnowledgeScope")(function* (
@@ -46,8 +52,8 @@ export const resolveKnowledgeScope = Effect.fn("KnowledgeAccess.resolveKnowledge
     Effect.tapError((cause) => Effect.logError("Could not read the project.", cause)),
     Effect.mapError(() => new KnowledgeError({ message: "Could not read the project." })),
   );
-  const { stateDir } = yield* ServerConfig.ServerConfig;
-  return yield* knowledgeScopeForProject(projectId, project, stateDir);
+  const { stateDir, attachmentsDir } = yield* ServerConfig.ServerConfig;
+  return yield* knowledgeScopeForProject(projectId, project, stateDir, attachmentsDir);
 });
 
 type KnowledgeThread = Pick<OrchestrationV2ThreadShell, "projectId" | "deletedAt">;
@@ -60,6 +66,8 @@ export function taskTeamReady(data: KnowledgeSnapshot, team: TaskTeamInput, revi
     task.done ||
     task.task?.submittedAt ||
     task.title !== team.title ||
+    (task.task?.attachments?.length ?? 0) !== (team.attachmentIds?.length ?? 0) ||
+    team.attachmentIds?.some((id, index) => task.task?.attachments?.[index]?.id !== id) ||
     task.dependsOn.some((id) => !data.entries.some((e) => e.id === id && e.done))
   )
     return false;

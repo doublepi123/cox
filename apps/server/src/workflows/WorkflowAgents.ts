@@ -11,6 +11,7 @@ import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type { TaskFileSelection } from "./TaskTeamWorkflow.ts";
 
 export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()(
   "WorkflowAgentError",
@@ -88,6 +89,7 @@ export class WorkflowAgents extends Context.Service<
       readonly origin: { readonly runId: string; readonly workflow: string; readonly step: string };
       readonly title: string;
       readonly prompt: string;
+      readonly taskFiles?: TaskFileSelection;
       readonly outputSchema: Readonly<Record<string, Schema.Json>> | undefined;
       readonly model: AgentModel | undefined;
       /** The project a new thread is made in: its id, or its folder. Not needed to continue `thread`. */

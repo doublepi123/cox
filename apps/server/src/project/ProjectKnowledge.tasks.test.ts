@@ -9,10 +9,14 @@ import {
   ThreadId,
   type KnowledgeChange,
   type KnowledgeSnapshot,
+  type TaskAttachment,
 } from "@t3tools/contracts";
+import { createPendingAttachmentId } from "../attachmentStore.ts";
 import {
+  prepareTaskAttachments,
   readKnowledge,
   readTaskList,
+  resolveTaskAttachment,
   writeKnowledge,
   type KnowledgeScope,
 } from "./ProjectKnowledge.ts";
@@ -46,6 +50,130 @@ function find(snapshot: KnowledgeSnapshot, title: string) {
   if (!entry) throw new Error(`Missing ${title}`);
   return entry;
 }
+
+async function filesFixture(cleanup: (fn: () => Promise<void>) => void) {
+  const { scope } = await fixture(cleanup);
+  const attachmentsDir = Path.join(scope.stateDir, "attachments");
+  await Fs.mkdir(attachmentsDir, { recursive: true });
+  const file: TaskAttachment = {
+    type: "file",
+    id: createPendingAttachmentId("txt"),
+    name: "private-brief.txt",
+    mimeType: "text/plain",
+    sizeBytes: 5,
+  };
+  const pending = Path.join(attachmentsDir, `${file.id}.txt`);
+  await Fs.writeFile(pending, "draft");
+  return { scope: { ...scope, attachmentsDir }, file, pending };
+}
+
+describe("private task files", () => {
+  const fields = { kind: "todo", title: "Layout" } as const;
+  it("keeps a local original across repository sync, out of summaries and other tasks", async ({
+    onTestFinished,
+  }) => {
+    const { scope, file, pending } = await filesFixture(onTestFinished);
+    await save(scope, { type: "settings", repositoryEnabled: true });
+    const created = await save(scope, { type: "create", fields, attachments: [file] });
+    const entry = find(created, fields.title);
+    const original = entry.task?.attachments?.[0];
+    if (!original) throw new Error("Expected a saved attachment");
+    await Fs.unlink(pending);
+    const path = await resolveTaskAttachment(scope, entry.id, original.id);
+    expect(await Fs.readFile(path, "utf8")).toBe("draft");
+    const shared = await Fs.readFile(
+      Path.join(scope.workspaceRoot, ".cox/notes-todos.json"),
+      "utf8",
+    );
+    for (const serialized of [shared, JSON.stringify(await readTaskList(scope))]) {
+      expect(serialized).not.toContain(original.id);
+      expect(serialized).not.toContain(file.name);
+    }
+    const other = find(
+      await save(scope, { type: "create", fields: { ...fields, title: "Other" } }),
+      "Other",
+    );
+    await expect(resolveTaskAttachment(scope, other.id, original.id)).rejects.toThrow();
+    await expect(
+      prepareTaskAttachments({ ...scope, projectId: ProjectId.make("other") }, entry.id, [
+        original.id,
+      ]),
+    ).rejects.toThrow();
+    await expect(
+      save(scope, { type: "update", id: other.id, fields, attachments: [original] }),
+    ).rejects.toThrow();
+    const updated = await save(scope, {
+      type: "update",
+      id: entry.id,
+      fields,
+      attachments: [{ ...original, name: "forged.txt" }],
+    });
+    expect(find(updated, fields.title).task?.attachments).toEqual([original]);
+    await save(scope, { type: "update", id: entry.id, fields, attachments: [] });
+    await expect(Fs.stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("rolls back partial batches and refuses expired, oversized or agent-supplied uploads", async ({
+    onTestFinished,
+  }) => {
+    const { scope, file, pending } = await filesFixture(onTestFinished);
+    const original = await readKnowledge(scope);
+    const create = { type: "create", fields, attachments: [file] } as const;
+    await expect(save(scope, create, "agent")).rejects.toThrow("access denied");
+    for (const invalid of [
+      { ...file, id: createPendingAttachmentId("txt") },
+      { ...file, sizeBytes: 51 * 1024 * 1024 },
+      { ...file, name: "mismatch.pdf" },
+      { ...file, name: "../private.txt" },
+    ])
+      await expect(save(scope, { ...create, attachments: [invalid] })).rejects.toThrow();
+    const second = { ...file, id: createPendingAttachmentId("txt") };
+    await Fs.writeFile(
+      Path.join(scope.attachmentsDir, `${second.id}.txt`),
+      "shorter than declared",
+    );
+    await expect(save(scope, { ...create, attachments: [file, second] })).rejects.toThrow(
+      "changed",
+    );
+    expect(await readKnowledge(scope)).toEqual(original);
+    const remaining = await Fs.readdir(Path.join(scope.stateDir, "knowledge"), { recursive: true });
+    expect(remaining.filter((path) => path.includes(`task-files${Path.sep}`))).toEqual([]);
+    expect(await Fs.readFile(pending, "utf8")).toBe("draft");
+  });
+
+  it("keeps notes and requests scoped to their own activity, including a replay", async ({
+    onTestFinished,
+  }) => {
+    const { scope, file } = await filesFixture(onTestFinished);
+    const { id } = find(await save(scope, { type: "create", fields }), fields.title);
+    const key = { type: "task", id } as const;
+    await save(scope, { ...key, action: "note", text: "Note", attachments: [file] });
+    const assign = {
+      ...key,
+      action: "assign",
+      fromId: null,
+      request: { agent: "QA", text: "Check", attachments: [file] },
+      threadId: ThreadId.make("thread"),
+      messageId: "turn",
+    } as const;
+    await save(scope, assign);
+    const task = find(await save(scope, assign), fields.title).task;
+    const note = task?.notes?.[0]?.attachments?.[0];
+    const request = task?.executions?.[0]?.request?.attachments?.[0];
+    if (!note || !request) throw new Error("Missing activity attachments");
+    expect(task?.attachments).toBeUndefined();
+    expect(task?.executions).toHaveLength(1);
+    const path = await resolveTaskAttachment(scope, id, note.id);
+    const requestPath = await resolveTaskAttachment(scope, id, request.id);
+    expect(await Fs.readdir(Path.dirname(path))).toHaveLength(2);
+    await expect(prepareTaskAttachments(scope, id, [note.id])).rejects.toThrow();
+    await save(scope, { ...key, action: "removeAttachment", attachmentId: note.id });
+    await expect(Fs.stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await Fs.readFile(requestPath, "utf8")).toBe("draft");
+    await save(scope, { type: "delete", id });
+    await expect(Fs.stat(requestPath)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
 
 describe("project todo task authorization and dependencies", () => {
   it("links only project documents without changing task history or copying private links into the repository", async ({

@@ -41,7 +41,19 @@ import {
   writeKnowledgeRepository,
 } from "./knowledgeRepository.ts";
 
+import {
+  type FileCopy,
+  TaskFileError,
+  originalTaskFile,
+  planTaskCopies,
+  planTaskFiles,
+  removedTaskFiles,
+  taskFiles,
+  withoutTaskFile,
+} from "./TaskFiles.ts";
+
 export type KnowledgeScope = {
+  readonly attachmentsDir?: string;
   readonly stateDir: string;
   readonly projectId: ProjectId;
   readonly workspaceRoot: string;
@@ -268,7 +280,7 @@ class KnowledgeFailure extends Error {}
 let pending = Promise.resolve();
 function serialize<T>(work: () => Promise<T>): Promise<T> {
   const result = pending.then(work).catch((error: unknown) => {
-    if (error instanceof KnowledgeFailure) throw error;
+    if (error instanceof KnowledgeFailure || error instanceof TaskFileError) throw error;
     throw new Error(
       "Cannot access project knowledge. Check file permissions, format and repository conflicts.",
       { cause: error },
@@ -290,6 +302,7 @@ function locations(scope: KnowledgeScope) {
   const project = Path.join(home, digest(scope.projectId));
   return {
     local: Path.join(project, "knowledge.json"),
+    files: { originals: Path.join(project, "task-files"), uploads: scope.attachmentsDir },
     personal: Path.join(home, "personal.json"),
     privatePlans: Path.join(project, "plans"),
     sharedPlans: Path.join(scope.workspaceRoot, ".cox", "plans"),
@@ -596,7 +609,19 @@ function updateTask(
         reservations: (task.reservations ?? []).filter((r) => r.messageId !== change.messageId),
       });
     case "note":
-      return replace({ ...task, notes: [...(task.notes ?? []), { at: time, text: change.text }] });
+      return replace({
+        ...task,
+        notes: [
+          ...(task.notes ?? []),
+          {
+            at: time,
+            text: change.text,
+            ...(change.attachments?.length ? { attachments: change.attachments } : {}),
+          },
+        ],
+      });
+    case "removeAttachment":
+      return replace(withoutTaskFile(task, change.attachmentId));
     case "document": {
       const ids = task.documentIds ?? [];
       if (
@@ -805,7 +830,15 @@ function applyChange(
     const entry = newEntry(kind, title, author, NodeCrypto.randomUUID(), time);
     return {
       ...snapshot,
-      entries: [...entries, { ...entry, ...change.fields, title: title.trim() }],
+      entries: [
+        ...entries,
+        {
+          ...entry,
+          ...change.fields,
+          title: title.trim(),
+          ...(change.attachments?.length ? { task: { attachments: change.attachments } } : {}),
+        },
+      ],
     };
   }
   const target = entries.find((entry) => entry.id === change.id);
@@ -819,8 +852,12 @@ function applyChange(
   ) {
     throw new KnowledgeFailure("This task requires an explicit review decision.");
   }
-  if (target.task?.acceptance && change.type === "delete" && author === "agent")
-    throw new KnowledgeFailure("Only the user can remove a reviewed task.");
+  if (
+    change.type === "delete" &&
+    author === "agent" &&
+    (target.task?.acceptance || taskFiles(target.task).length)
+  )
+    throw new KnowledgeFailure("Only the user can remove a reviewed task or a task with files.");
   if (
     change.type === "update" &&
     !target.done &&
@@ -874,7 +911,13 @@ function applyChange(
   const patch =
     change.type === "sharePlan"
       ? { shared: change.shared }
-      : { ...change.fields, title: change.fields.title.trim() };
+      : {
+          ...change.fields,
+          title: change.fields.title.trim(),
+          ...(change.attachments
+            ? { task: { ...target.task, attachments: change.attachments } }
+            : {}),
+        };
   return {
     ...snapshot,
     entries: entries.map((entry) =>
@@ -1614,6 +1657,60 @@ export function readKnowledgeForTurn(
   });
 }
 
+async function checkFile(path: string, size: number) {
+  const info = await Fs.lstat(path).catch((error: unknown) => {
+    throw new TaskFileError("Attachment is unavailable. Select the file again.", { cause: error });
+  });
+  if (!info.isFile() || info.size !== size)
+    throw new TaskFileError("The attachment is missing or has changed.");
+}
+
+async function withFileCopies<T>(copies: readonly FileCopy[], commit: () => Promise<T>) {
+  const written: string[] = [];
+  try {
+    for (const copy of copies) {
+      await checkFile(copy.source, copy.size);
+      await Fs.mkdir(Path.dirname(copy.destination), { recursive: true, mode: 0o700 });
+      await Fs.copyFile(copy.source, copy.destination, Fs.constants.COPYFILE_EXCL);
+      written.push(copy.destination);
+      await checkFile(copy.destination, copy.size);
+    }
+    return await commit();
+  } catch (error) {
+    await Promise.all(written.map((file) => Fs.rm(file, { force: true })));
+    throw error;
+  }
+}
+
+function taskWithFiles(snapshot: KnowledgeSnapshot, taskId: string) {
+  const task = snapshot.entries.find((entry) => entry.id === taskId && entry.kind === "todo")?.task;
+  if (!task) throw new TaskFileError("Task attachment unavailable.");
+  return task;
+}
+
+export function resolveTaskAttachment(scope: KnowledgeScope, taskId: string, id: string) {
+  return serialize(async () => {
+    const task = taskWithFiles((await load(scope)).snapshot, taskId);
+    const file = taskFiles(task).find((item) => item.id === id);
+    if (!file) throw new TaskFileError("Attachment not found on this task.");
+    const path = originalTaskFile(locations(scope).files, id);
+    await checkFile(path, file.sizeBytes);
+    return Fs.realpath(path);
+  });
+}
+
+export function prepareTaskAttachments(
+  scope: KnowledgeScope,
+  taskId: string,
+  ids: readonly string[],
+) {
+  return serialize(async () => {
+    const task = taskWithFiles((await load(scope)).snapshot, taskId);
+    const { copies, pending } = planTaskCopies(locations(scope).files, task, ids);
+    return withFileCopies(copies, async () => pending);
+  });
+}
+
 export function writeKnowledge(
   scope: KnowledgeScope,
   revision: string,
@@ -1625,7 +1722,14 @@ export function writeKnowledge(
     const { local, snapshot, repository } = await load(scope);
     if (revision !== snapshot.revision)
       throw new KnowledgeFailure("Project knowledge changed. Refresh before saving.");
-    let next = applyChange(snapshot, decodeChange(change), author);
+    const decoded = decodeChange(change);
+    if (
+      author === "agent" &&
+      (decoded.type === "task" || ("attachments" in decoded && decoded.attachments))
+    )
+      throw new KnowledgeFailure("Agent project knowledge access denied.");
+    const files = planTaskFiles(paths.files, decoded, snapshot.entries);
+    let next = applyChange(snapshot, files.change, author);
     const enabling = next.repositoryEnabled && !snapshot.repositoryEnabled;
     const remote = enabling ? await readKnowledgeRepository(scope.workspaceRoot) : repository;
     if (enabling) next = mergeRepository(next, remote, local.baseline);
@@ -1721,18 +1825,23 @@ export function writeKnowledge(
     const personalChanged =
       previousPersonal.length !== personal.length ||
       personal.some((entry, i) => previousPersonal[i] !== entry);
-    for (const entry of next.entries) {
-      if (entry.kind !== "plan") continue;
-      const old = before.get(entry.id);
-      if (old?.shared !== entry.shared || old.body !== entry.body) {
-        await writeKnowledgePlan(planDir(entry), entry.id, entry.body);
+    await withFileCopies(files.copies, async () => {
+      for (const entry of next.entries) {
+        if (entry.kind !== "plan") continue;
+        const old = before.get(entry.id);
+        if (old?.shared !== entry.shared || old.body !== entry.body) {
+          await writeKnowledgePlan(planDir(entry), entry.id, entry.body);
+        }
       }
+      if (repositoryChanged)
+        await writeKnowledgeRepository(scope.workspaceRoot, synced.map(withoutLinks));
+      if (personalChanged && personal.length >= previousPersonal.length)
+        await saveFile(paths.personal, personal);
+      await saveFile(paths.local, stored);
+    });
+    for (const file of removedTaskFiles(snapshot.entries, next.entries)) {
+      await Fs.rm(originalTaskFile(paths.files, file.id), { force: true });
     }
-    if (repositoryChanged)
-      await writeKnowledgeRepository(scope.workspaceRoot, synced.map(withoutLinks));
-    if (personalChanged && personal.length >= previousPersonal.length)
-      await saveFile(paths.personal, personal);
-    await saveFile(paths.local, stored);
     if (personalChanged && personal.length < previousPersonal.length)
       await saveFile(paths.personal, personal);
     for (const entry of snapshot.entries) {

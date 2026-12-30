@@ -67,7 +67,7 @@ import {
 } from "./WorkflowForge.ts";
 import { noteReference } from "./runReferences.ts";
 import { agent, ask, settleTurn } from "./workflowAgent.ts";
-import { taskTeamWorkflow } from "./TaskTeamWorkflow.ts";
+import { isTaskFileSelection, taskTeamWorkflow } from "./TaskTeamWorkflow.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import type { WorkflowRun, WorkflowRunStatus } from "./WorkflowStore.ts";
@@ -2916,6 +2916,7 @@ it.effect(
           const workflows = yield* Workflows.Workflows;
           const { runId } = yield* workflows.start(taskTeamWorkflow.name, teamInput, studioTeam);
           const first = yield* agents.started(runId, "work-1/0");
+          assert.isUndefined(first.taskFiles);
           assert.equal(first.model?.model, "pinned");
           assert.equal(first.launch?.runtimeMode, "approval-required");
           assert.include(first.prompt, "Inspect part 1");
@@ -2945,6 +2946,42 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+const attachmentIds = ["ce0f483b-2987-4abb-b553-a1ad6c96018a"];
+
+const checkTaskFiles = (input: Started) => {
+  assert.isTrue(isTaskFileSelection(input.taskFiles));
+  assert.isFalse(isTaskFileSelection({ ...input.taskFiles }));
+  assert.equal(input.taskFiles?.projectId, teamInput.projectId);
+  assert.equal(input.taskFiles?.taskId, teamInput.taskId);
+  assert.deepEqual(input.taskFiles?.ids, attachmentIds);
+  for (const id of attachmentIds) assert.notInclude(input.prompt, id);
+};
+
+it.effect("keeps task files on sequential roles and retries, but rejects generic starts", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const input = { ...teamInput, attachmentIds };
+        const refused = yield* Effect.flip(
+          workflows.start(taskTeamWorkflow.name, input, { idempotencyKey: "generic" }),
+        );
+        assert.equal(refused._tag, "WorkflowInputError");
+        const { runId } = yield* workflows.start(taskTeamWorkflow.name, input, studioTeam);
+        checkTaskFiles(yield* agents.started(runId, "work-1/0"));
+        yield* agents.end(runId, "work-1/0", { ending: "failed", detail: "interrupted" });
+        checkTaskFiles(yield* agents.started(runId, "work-1/1"));
+        yield* agents.end(runId, "work-1/1", { reply: "first" });
+        checkTaskFiles(yield* agents.started(runId, "work-2/0"));
+        yield* agents.end(runId, "work-2/0", { reply: "second" });
+        yield* workflows.waitFor(runId, status("completed"));
+      }),
+      [taskTeamWorkflow],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "runs distinct task roles in parallel between a lead plan and a bounded final review",
   () =>
@@ -2955,16 +2992,20 @@ it.effect(
           const workflows = yield* Workflows.Workflows;
           const { runId } = yield* workflows.start(
             taskTeamWorkflow.name,
-            { ...teamInput, mode: "parallel", lead: participant(3) },
+            { ...teamInput, mode: "parallel", lead: participant(3), attachmentIds },
             studioTeam,
           );
-          yield* agents.started(runId, "plan/0");
+          checkTaskFiles(yield* agents.started(runId, "plan/0"));
           yield* agents.end(runId, "plan/0", { reply: "lead plan" });
-          for (const name of ["work-1", "work-2"])
-            assert.include((yield* agents.started(runId, `${name}/0`)).prompt, "lead plan");
+          for (const name of ["work-1", "work-2"]) {
+            const worker = yield* agents.started(runId, `${name}/0`);
+            checkTaskFiles(worker);
+            assert.include(worker.prompt, "lead plan");
+          }
           yield* agents.end(runId, "work-2/0", { reply: "second report" });
           yield* agents.end(runId, "work-1/0", { reply: "first report" });
           const review = yield* agents.started(runId, "review/0");
+          checkTaskFiles(review);
           assert.include(review.prompt, "second report");
           assert.include(review.prompt, "first report");
           yield* agents.end(runId, "review/0", { reply: "done" });

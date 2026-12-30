@@ -123,6 +123,7 @@ import {
   usageLimitSourceCheckStamps,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
+  AssetAttachmentNotFoundError,
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -293,9 +294,11 @@ import {
   validateKnowledgeChange,
 } from "./project/KnowledgeAccess.ts";
 import {
+  prepareTaskAttachments,
   readKnowledge,
   readPendingReviews,
   readTaskList,
+  resolveTaskAttachment,
   writeKnowledge,
 } from "./project/ProjectKnowledge.ts";
 import { maintainProject, memoryRuntimeFor } from "./project/MemoryMaintenance.ts";
@@ -3944,6 +3947,16 @@ export const layerWsRpc = (
             ),
             Effect.provide(knowledgeContext),
           ),
+        [WS_METHODS.projectsPrepareTaskAttachments]: ({ projectId, taskId, attachmentIds }) =>
+          resolveKnowledgeScope(projectId).pipe(
+            Effect.flatMap((scope) =>
+              Effect.tryPromise({
+                try: () => prepareTaskAttachments(scope, taskId, attachmentIds),
+                catch: knowledgeStoreError,
+              }),
+            ),
+            Effect.provide(knowledgeContext),
+          ),
         [WS_METHODS.projectsKnowledgeRead]: ({ projectId }) =>
           Effect.gen(function* () {
             const scope = yield* resolveKnowledgeScope(projectId);
@@ -4155,6 +4168,20 @@ export const layerWsRpc = (
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
             const path = yield* Path.Path;
+            if (input.resource._tag === "task-attachment") {
+              const { resource } = input;
+              const taskFilePath = yield* resolveKnowledgeScope(resource.projectId).pipe(
+                Effect.provide(knowledgeContext),
+                Effect.flatMap((scope) =>
+                  Effect.tryPromise(() =>
+                    resolveTaskAttachment(scope, resource.taskId, resource.attachmentId),
+                  ),
+                ),
+                Effect.tapError((cause) => Effect.logDebug("Task attachment unavailable.", cause)),
+                Effect.mapError(() => new AssetAttachmentNotFoundError({ resource })),
+              );
+              return yield* issueAssetUrl({ resource, taskFilePath });
+            }
             if (
               input.resource._tag === "attachment" ||
               input.resource._tag === "native-app-icon" ||

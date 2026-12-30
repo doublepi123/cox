@@ -206,6 +206,7 @@ it.effect("denies project knowledge to thread operators and prevents read-only e
   Effect.gen(function* () {
     const read = WS_METHODS.projectsKnowledgeRead;
     const list = WS_METHODS.projectsTaskList;
+    const files = WS_METHODS.projectsPrepareTaskAttachments;
     const write = WS_METHODS.projectsKnowledgeWrite;
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
@@ -213,8 +214,8 @@ it.effect("denies project knowledge to thread operators and prevents read-only e
           method,
         ): method is Exclude<
           keyof typeof RPC_REQUIRED_SCOPES,
-          typeof read | typeof write | typeof list
-        > => method !== read && method !== write && method !== list,
+          typeof read | typeof write | typeof list | typeof files
+        > => method !== read && method !== write && method !== list && method !== files,
       ),
     );
     const projectId = ProjectId.make("project-1");
@@ -232,6 +233,7 @@ it.effect("denies project knowledge to thread operators and prevents read-only e
           Layer.mergeAll(
             group.toLayerHandler(read, () => Effect.succeed(snapshot)),
             group.toLayerHandler(list, () => Effect.succeed([])),
+            group.toLayerHandler(files, () => Effect.succeed([])),
             group.toLayerHandler(write, () => Effect.succeed(snapshot)),
             RpcAuthorization.layer([
               AuthOrchestrationReadScope,
@@ -242,6 +244,14 @@ it.effect("denies project knowledge to thread operators and prevents read-only e
         ),
       );
     const threadClient = yield* clientFor(false);
+    const selection = {
+      projectId,
+      taskId: "11111111-1111-4111-8111-111111111111",
+      attachmentIds: ["22222222-2222-4222-8222-222222222222"],
+    };
+    expect(yield* threadClient[files](selection).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthFilesystemReadScope,
+    });
     expect(yield* threadClient[list]({ projectId }).pipe(Effect.flip)).toMatchObject({
       _tag: "EnvironmentAuthorizationError",
       requiredPermission: AuthFilesystemReadScope,
@@ -251,6 +261,7 @@ it.effect("denies project knowledge to thread operators and prevents read-only e
       requiredPermission: AuthFilesystemReadScope,
     });
     const reader = yield* clientFor(true);
+    expect(yield* reader[files](selection)).toEqual([]);
     expect(yield* reader[list]({ projectId })).toEqual([]);
     expect(yield* reader[read]({ projectId })).toEqual(snapshot);
     expect(
@@ -680,6 +691,12 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
       { _tag: "workspace-file", threadId: ThreadId.make("thread"), path: "file.txt" },
       { _tag: "media-file", threadId: ThreadId.make("thread"), path: "/repo/image.png" },
       { _tag: "draft-workspace-file", cwd: "/repo", path: "file.txt" },
+      {
+        _tag: "task-attachment",
+        projectId: ProjectId.make("project"),
+        taskId: "11111111-1111-4111-8111-111111111111",
+        attachmentId: "22222222-2222-4222-8222-222222222222",
+      },
     ] as const) {
       expect(
         yield* client[WS_METHODS.assetsCreateUrl]({ resource }).pipe(Effect.flip),

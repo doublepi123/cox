@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts";
+import { ChatAttachmentId, type ChatAttachment, ProjectId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -20,6 +20,13 @@ import {
 import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
+import { makeAttachmentCleanup } from "./ResourceCleanupService.ts";
+import {
+  prepareTaskAttachments,
+  readKnowledge,
+  resolveTaskAttachment,
+  writeKnowledge,
+} from "../project/ProjectKnowledge.ts";
 import {
   attachmentIsPendingUpload,
   claimPendingAttachments,
@@ -53,6 +60,66 @@ const stagePendingUpload = Effect.fn("test.stagePendingUpload")(function* (input
 });
 
 describe("AttachmentClaims", () => {
+  it.effect(
+    "can send a saved task image again after cleanup deletes its thread and pending copies",
+    () =>
+      Effect.gen(function* () {
+        const { attachmentsDir, stateDir, baseDir } = yield* ServerConfig.ServerConfig;
+        const scope = {
+          stateDir,
+          attachmentsDir,
+          workspaceRoot: baseDir,
+          projectId: ProjectId.make("task-files"),
+        };
+        const bytes = new Uint8Array([1, 2, 3, 4]);
+        const id = createPendingAttachmentId();
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.png`), bytes);
+        const entry = yield* Effect.promise(async () => {
+          const snapshot = await readKnowledge(scope);
+          const created = await writeKnowledge(
+            scope,
+            snapshot.revision,
+            {
+              type: "create",
+              fields: { kind: "todo", title: "Layout" },
+              attachments: [
+                {
+                  type: "image",
+                  id,
+                  name: "example.png",
+                  mimeType: "image/png",
+                  sizeBytes: bytes.length,
+                },
+              ],
+            },
+            "user",
+          );
+          return created.entries[0];
+        });
+        const saved = entry?.task?.attachments?.[0];
+        if (!entry || !saved) throw new Error("Missing task image");
+        const prepare = () =>
+          Effect.promise(() => prepareTaskAttachments(scope, entry.id, [saved.id]));
+        const first = yield* prepare();
+        const claim = yield* claimPendingAttachments({ threadId: "one", attachments: first });
+        const cleanupAttachments = yield* makeAttachmentCleanup;
+        yield* cleanupAttachments([
+          id,
+          ...first.map((a) => a.id),
+          ...claim.attachments.map((a) => a.id),
+        ]);
+        expect(NodeFS.readdirSync(attachmentsDir)).toEqual([]);
+        const path = yield* Effect.promise(() => resolveTaskAttachment(scope, entry.id, saved.id));
+        expect([...NodeFS.readFileSync(path)]).toEqual([...bytes]);
+        const second = yield* claimPendingAttachments({
+          threadId: "two",
+          attachments: yield* prepare(),
+        });
+        expect(second.attachments[0]?.id).not.toBe(claim.attachments[0]?.id);
+        expect([...NodeFS.readFileSync(second.claimedPaths[0] ?? "")]).toEqual([...bytes]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("copies a pending document's extraction without parsing it again", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

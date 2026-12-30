@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   type RunId,
+  TASK_TEAM_WORKFLOW,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -20,18 +21,25 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 
+import { ServerConfig } from "../config.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { launchThread } from "../orchestration-v2/ThreadMessageIntake.ts";
+import { knowledgeScopeForProject } from "../project/KnowledgeAccess.ts";
+import { prepareTaskAttachments } from "../project/ProjectKnowledge.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { DocumentText } from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { isTaskFileSelection } from "./TaskTeamWorkflow.ts";
 import {
   agentMessageId,
   isProjectPath,
@@ -66,6 +74,11 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const storage = yield* Effect.all({
+    config: Effect.serviceOption(ServerConfig),
+    fs: Effect.serviceOption(FileSystem.FileSystem),
+    documents: Effect.serviceOption(DocumentText),
+  }).pipe(Effect.map(Option.all));
   // What the agent opened or linked while it worked is part of what its step touched.
   const noteLinked = (threadId: ThreadId, sinceMillis: number | undefined) =>
     threads.getThreadShell(threadId).pipe(
@@ -102,7 +115,10 @@ const make = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(
       Effect.mapError(failed("Could not read settings")),
     );
-    return resolveProjectSettings(current, projectId, project.value).settings;
+    return {
+      project,
+      defaults: resolveProjectSettings(current, projectId, project.value).settings,
+    };
   });
 
   const projectIdOf = Effect.fn("WorkflowAgentThreads.projectIdOf")(function* (project: string) {
@@ -122,6 +138,16 @@ const make = Effect.gen(function* () {
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
       const id = agentMessageId(input.key);
       yield* requireLocal(input.environment);
+      const { taskFiles } = input;
+      if (
+        taskFiles !== undefined &&
+        (!isTaskFileSelection(taskFiles) ||
+          input.origin.workflow !== TASK_TEAM_WORKFLOW ||
+          input.project !== taskFiles.projectId ||
+          input.thread !== undefined)
+      ) {
+        return yield* new WorkflowAgentError({ reason: "Invalid task attachment scope." });
+      }
       const commandId = CommandId.make(id);
       const messageId = MessageId.make(id);
       const outputSchema =
@@ -160,8 +186,8 @@ const make = Effect.gen(function* () {
           reason: "An agent step needs a `project` to start in, or a `thread` to continue.",
         });
       }
-      const projectId = yield* projectIdOf(input.project);
-      const defaults = yield* projectDefaults(projectId);
+      const projectId = taskFiles?.projectId ?? (yield* projectIdOf(input.project));
+      const { project, defaults } = yield* projectDefaults(projectId);
       const configuredModelSelection: ModelSelection | undefined =
         input.model === undefined
           ? (resolveNewThreadModelSelection({
@@ -183,23 +209,47 @@ const make = Effect.gen(function* () {
         });
       }
       const modelSelection = normalizeModelServiceSelection(defaults, configuredModelSelection);
-      const launched = yield* launches
-        .launch({
-          commandId,
-          threadId: ThreadId.make(id),
+      const request = (
+        attachments: ThreadLaunch.ThreadLaunchInitialMessage["attachments"],
+      ): ThreadLaunch.ThreadLaunchInput => ({
+        commandId,
+        threadId: ThreadId.make(id),
+        projectId,
+        title: input.title,
+        titleRenamed: true,
+        modelSelection,
+        runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
+        interactionMode: input.launch?.interactionMode ?? "default",
+        workspaceStrategy: input.launch?.workspace ?? { type: "root" },
+        initialMessage: { messageId, text: input.prompt, attachments, ...outputSchema },
+        createdBy: "system",
+        creationSource: "server",
+        workflowRun: { environmentId: here, ...input.origin },
+      });
+      const launch = Effect.gen(function* () {
+        if (!taskFiles) return yield* launches.launch(request([]));
+        if (Option.isNone(storage)) {
+          return yield* new WorkflowAgentError({ reason: "Task attachment storage unavailable." });
+        }
+        const { config, fs, documents } = storage.value;
+        const scope = yield* knowledgeScopeForProject(
           projectId,
-          title: input.title,
-          titleRenamed: true,
-          modelSelection,
-          runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
-          interactionMode: input.launch?.interactionMode ?? "default",
-          workspaceStrategy: input.launch?.workspace ?? { type: "root" },
-          initialMessage: { messageId, text: input.prompt, attachments: [], ...outputSchema },
-          createdBy: "system",
-          creationSource: "server",
-          workflowRun: { environmentId: here, ...input.origin },
-        })
-        .pipe(Effect.mapError(failed("Could not start the thread")));
+          project,
+          config.stateDir,
+          config.attachmentsDir,
+        );
+        const attachments = yield* Effect.tryPromise({
+          try: () => prepareTaskAttachments(scope, taskFiles.taskId, taskFiles.ids),
+          catch: failed("Could not prepare task attachments"),
+        });
+        return yield* launchThread(request(attachments)).pipe(
+          Effect.provideService(ThreadLaunch.ThreadLaunchService, launches),
+          Effect.provideService(ServerConfig, config),
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(DocumentText, documents),
+        );
+      });
+      const launched = yield* launch.pipe(Effect.mapError(failed("Could not start the thread")));
       const run = launched.projection.runs.find(
         (candidate) => candidate.userMessageId === messageId,
       );
