@@ -520,6 +520,19 @@ function updateTask(
     history: [...(state.history ?? []), event].slice(-200),
   });
   switch (change.action) {
+    case "bind": {
+      const { workflow: _old, ...base } = task;
+      return replace(change.workflow ? { ...base, workflow: change.workflow } : base);
+    }
+    case "run": {
+      const owner = entries.find((e) => e.task?.runs?.some((r) => r.id === change.runId));
+      if (owner === target) return snapshot;
+      if (owner) throw new KnowledgeFailure("Workflow run already assigned to a task.");
+      return replace({
+        ...task,
+        runs: [...(task.runs ?? []), { id: change.runId, title: change.title, at: time }],
+      });
+    }
     case "role": {
       const role = change.role;
       if (

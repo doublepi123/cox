@@ -92,6 +92,7 @@ interface RunningThread {
 }
 
 export interface StepRow {
+  readonly message_id: string | null;
   readonly name: string;
   readonly kind: WorkflowStep["kind"];
   readonly status: WorkflowStep["status"];
@@ -2207,7 +2208,7 @@ export const make = Effect.gen(function* () {
       // places it takes back together do not queue behind each other. Resumed runs go back in the
       // order of their first returning place in any pool, as `give` lets them in.
       return yield* sql<StepRow>`
-        SELECT s.name, s.kind,
+        SELECT s.name, s.kind,s.message_id,
                CASE WHEN back.seq IS NULL THEN s.status ELSE 'running' END AS status,
                s.attempts, s.detail, s.thread_id, s.environment_id, s.result_json, s.said,
                s.started_at, CASE WHEN back.seq IS NULL THEN s.ended_at END AS ended_at,

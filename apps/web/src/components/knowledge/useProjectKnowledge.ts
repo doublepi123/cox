@@ -34,6 +34,23 @@ export const projectKnowledgeQuery = knowledge.query;
 
 let linking = Promise.resolve();
 
+export async function linkTaskRun(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  id: string,
+  runId: string,
+  title: string,
+) {
+  const latest = await knowledge.refresh(appAtomRegistry, environmentId, projectId);
+  return knowledge.mutate(
+    appAtomRegistry,
+    environmentId,
+    projectId,
+    { type: "task", action: "run", id, runId, title: title.slice(0, 512) },
+    latest.revision,
+  );
+}
+
 export function linkKnowledgeExecution(
   execution: KnowledgeExecution,
   messageId: string,

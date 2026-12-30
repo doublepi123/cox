@@ -4,13 +4,47 @@ import {
   type ThreadUsageAmount,
   type ThreadUsagePrices,
 } from "@t3tools/client-runtime/state/thread-usage";
-import type { OrchestrationV2ThreadProjection, ThreadId } from "@t3tools/contracts";
+import {
+  ThreadId,
+  type OrchestrationV2ThreadProjection,
+  type TaskExecution,
+  type WorkflowStep,
+} from "@t3tools/contracts";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 
 export type TaskUsageExecution = {
   readonly threadId: ThreadId;
   readonly messageId: string;
 };
+
+export function taskWorkflowTurns(
+  steps: readonly Pick<WorkflowStep, "threadId" | "messageId" | "environmentId" | "startedAt">[],
+  environmentId: string,
+  available: ReadonlySet<string>,
+  assigned: readonly TaskUsageExecution[],
+): TaskExecution[] {
+  const counted = new Set(assigned.map(taskUsageExecutionKey));
+  const result: TaskExecution[] = [];
+  for (const step of steps) {
+    if (
+      !step.threadId ||
+      !step.messageId ||
+      (step.environmentId && step.environmentId !== environmentId) ||
+      !available.has(step.threadId)
+    )
+      continue;
+    const turn = {
+      threadId: ThreadId.make(step.threadId),
+      messageId: step.messageId,
+      at: step.startedAt,
+    };
+    const key = taskUsageExecutionKey(turn);
+    if (counted.has(key)) continue;
+    counted.add(key);
+    result.push(turn);
+  }
+  return result;
+}
 
 export type TaskUsageRunStage = "initial" | "steering_restart" | "retry" | "provider_recovery";
 

@@ -31,6 +31,7 @@ import {
 } from "./taskUsage.logic";
 
 export interface TaskUsageProps {
+  readonly canCorrect?: (execution: TaskUsageExecution) => boolean;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly executions: readonly TaskUsageExecution[];
@@ -128,6 +129,7 @@ export function useTaskBill({
 }
 
 export function TaskUsage({
+  canCorrect,
   environmentId,
   projectId,
   executions,
@@ -242,7 +244,7 @@ export function TaskUsage({
                     row.execution.threadId.slice(-8)
                   }
                   budget={budget}
-                  onCorrect={onCorrect}
+                  onCorrect={canCorrect && !canCorrect(row.execution) ? undefined : onCorrect}
                   onOpen={onOpen}
                 />
               ))}
@@ -258,7 +260,7 @@ export function TaskUsage({
               className="text-xs text-muted-foreground"
             >
               {t("Turn unavailable: {id}", { id: row.messageId.slice(-10) })}
-              {onCorrect && (
+              {onCorrect && (!canCorrect || canCorrect(row)) && (
                 <Button
                   size="sm"
                   variant="ghost"

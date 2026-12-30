@@ -288,6 +288,7 @@ import * as ReviewService from "./review/ReviewService.ts";
 import {
   checkTaskSettlement,
   checkRoleCapacity,
+  taskTeamReady,
   resolveKnowledgeScope,
   validateKnowledgeChange,
 } from "./project/KnowledgeAccess.ts";
@@ -3177,7 +3178,27 @@ export const layerWsRpc = (
             ? workflowDefinitions.remove(input.name)
             : Effect.succeed({ changed: false, problems: [problem] });
         },
-        [WS_METHODS.workflowsStudio]: (input) => WorkflowStudio.workflowStudio(input),
+        [WS_METHODS.workflowsStudio]: (input) => {
+          if (input.action !== "taskTeam") return WorkflowStudio.workflowStudio(input);
+          const check = Effect.gen(function* () {
+            const scope = yield* resolveKnowledgeScope(input.team.projectId);
+            const data = yield* Effect.tryPromise({
+              try: () => readKnowledge(scope),
+              catch: knowledgeStoreError,
+            });
+            if (!taskTeamReady(data, input.team, input.revision))
+              return yield* new KnowledgeError({
+                message: "Task or team changed. Review it again.",
+              });
+            for (const role of [...input.team.participants, input.team.lead]) {
+              if (role) yield* checkRoleCapacity(scope.projectId, data, role.id);
+            }
+          }).pipe(
+            Effect.provide(knowledgeContext),
+            Effect.mapError((error) => new WorkflowRequestError({ message: error.message })),
+          );
+          return Effect.andThen(check, WorkflowStudio.workflowStudio(input));
+        },
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
@@ -3937,7 +3958,18 @@ export const layerWsRpc = (
               const task = snapshot.entries.find((entry) => entry.id === change.id)?.task;
               if (change.type === "task" && change.action === "reserve")
                 yield* checkRoleCapacity(projectId, snapshot, change.roleId);
-              else if (task) yield* checkTaskSettlement(projectId, task);
+              else if (task) {
+                yield* checkTaskSettlement(projectId, task);
+                for (const run of task.runs ?? []) {
+                  const detail = yield* workflows
+                    .get(run.id)
+                    .pipe(Effect.mapError(knowledgeStoreError));
+                  if (!detail.run.endedAt)
+                    return yield* new KnowledgeError({
+                      message: "Wait for active work before accepting.",
+                    });
+                }
+              }
             }
             return yield* Effect.tryPromise({
               try: () => writeKnowledge(scope, revision, change, "user"),

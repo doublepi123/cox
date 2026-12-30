@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { PullRequestRef } from "./pullRequest.ts";
 import { TurnTokenUsage } from "./providerRuntime.ts";
+import { TaskTeamInput } from "./projectKnowledge.ts";
 
 export const WorkflowRunStatus = Schema.Literals([
   "running",
@@ -93,6 +94,7 @@ export const WorkflowRun = Schema.Struct({
 export type WorkflowRun = typeof WorkflowRun.Type;
 
 export const WorkflowStep = Schema.Struct({
+  messageId: Schema.optionalKey(Schema.String),
   name: Schema.String,
   // A sleep's `detail` is when it wakes, as an ISO time. A `queue` step waits for a place in a pool.
   kind: Schema.Literals(["step", "wait", "agent", "ask", "sleep", "queue"]),
@@ -446,6 +448,12 @@ export const WorkflowStudioResult = Schema.Struct({
 export type WorkflowStudioResult = typeof WorkflowStudioResult.Type;
 
 export const WorkflowStudioInput = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("taskTeam"),
+    key: Schema.String.check(Schema.isUUID()),
+    team: TaskTeamInput,
+    revision: Schema.String,
+  }),
   Schema.Struct({ action: Schema.Literal("catalog") }),
   Schema.Struct({ action: Schema.Literal("inspect"), runId: Schema.String }),
   Schema.Struct({ action: Schema.Literal("search"), query: Schema.String }),

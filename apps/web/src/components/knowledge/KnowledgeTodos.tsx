@@ -485,8 +485,8 @@ function TodoRow({
           <div className="min-w-0 flex-1 px-1.5 max-sm:basis-[calc(100%-5rem)]">
             <button
               type="button"
-              disabled={!canWrite || busy}
-              onClick={() => select(todo.id)}
+              disabled={(!section.taskPicker && !canWrite) || busy}
+              onClick={() => (section.taskPicker ? onDetails() : select(todo.id))}
               className={cn(
                 "min-h-7 w-full rounded-sm text-left text-sm wrap-anywhere enabled:cursor-pointer enabled:hover:underline focus-visible:outline-ring",
                 todo.done && "text-muted-foreground line-through",

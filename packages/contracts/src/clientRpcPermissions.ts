@@ -154,7 +154,18 @@ export function clientRpcRequiredScopes(
       return [AuthSourceControlWriteScope, AuthOrchestrationReadScope];
   }
   if (method === WS_METHODS.workflowsStudio && input !== undefined) {
-    const { action } = decodeWorkflowStudioInput(input);
+    const payload = decodeWorkflowStudioInput(input);
+    const { action } = payload;
+    if (action === "taskTeam") {
+      const members = [...payload.team.participants, payload.team.lead];
+      return [
+        AuthTerminalOperateScope,
+        AuthOrchestrationOperateScope,
+        AuthFilesystemReadScope,
+        AuthFilesystemWriteScope,
+        ...(members.some((member) => member?.worktree) ? [AuthSourceControlWriteScope] : []),
+      ];
+    }
     if (action === "start" || action === "pause" || action === "recover" || action === "archive") {
       return [AuthTerminalOperateScope, AuthOrchestrationOperateScope];
     }

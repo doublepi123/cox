@@ -1,6 +1,7 @@
 import {
   type KnowledgeChange,
   type KnowledgeSnapshot,
+  type TaskTeamInput,
   type KnowledgeTodoTask,
   KnowledgeError,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
@@ -11,6 +12,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { isAbsolutePath } from "@t3tools/shared/path";
+import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -49,6 +51,39 @@ export const resolveKnowledgeScope = Effect.fn("KnowledgeAccess.resolveKnowledge
 });
 
 type KnowledgeThread = Pick<OrchestrationV2ThreadShell, "projectId" | "deletedAt">;
+
+export function taskTeamReady(data: KnowledgeSnapshot, team: TaskTeamInput, revision: string) {
+  const task = data.entries.find((e) => e.id === team.taskId && e.kind === "todo");
+  if (
+    data.revision !== revision ||
+    !task ||
+    task.done ||
+    task.task?.submittedAt ||
+    task.title !== team.title ||
+    task.dependsOn.some((id) => !data.entries.some((e) => e.id === id && e.done))
+  )
+    return false;
+  const members = team.lead ? [team.lead, ...team.participants] : team.participants;
+  return (
+    new Set(members.map((r) => r.id)).size === members.length &&
+    members.every((member) => {
+      const role = data.taskRoles?.find((r) => r.id === member.id);
+      return (
+        role &&
+        role.name === member.name &&
+        sanitizeLinkedPrompt(role.instructions).text === member.role &&
+        role.runtimeMode === member.runtimeMode &&
+        role.worktree === member.worktree &&
+        role.concurrency === member.concurrency &&
+        role.skills.length === member.skills.length &&
+        role.skills.every((s, i) => s === member.skills[i]) &&
+        (!role.model ||
+          (role.model.instanceId === member.model.instanceId &&
+            role.model.model === member.model.model))
+      );
+    })
+  );
+}
 
 export const validateTaskSettlement = Effect.fn("KnowledgeAccess.validateTaskSettlement")(
   function* <R>(

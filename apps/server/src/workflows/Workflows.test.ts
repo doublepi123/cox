@@ -67,6 +67,7 @@ import {
 } from "./WorkflowForge.ts";
 import { noteReference } from "./runReferences.ts";
 import { agent, ask, settleTurn } from "./workflowAgent.ts";
+import { taskTeamWorkflow } from "./TaskTeamWorkflow.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import type { WorkflowRun, WorkflowRunStatus } from "./WorkflowStore.ts";
@@ -2878,6 +2879,100 @@ it.effect("honors the step deadline while a restarted agent turn is still runnin
     const end = Option.getOrUndefined(yield* Fiber.join(settling));
     assert.equal(end && "result" in end ? end.result.ending : undefined, "stopped");
   }),
+);
+
+const participant = (index: number) => ({
+  id: `7ae88eca-fb84-438c-9f56-50739a06fea${index}`,
+  name: `Reviewer ${index}`,
+  model: { instanceId: "codex", model: "pinned" },
+  runtimeMode: "approval-required",
+  worktree: false,
+  concurrency: 1,
+  skills: [],
+  role: "Inspect only",
+  assignment: `Inspect part ${index}`,
+});
+const teamInput = {
+  projectId: "demo",
+  taskId: "7ae88eca-fb84-438c-9f56-50739a06fea8",
+  title: "Review",
+  brief: "Check layout",
+  mode: "sequence",
+  participants: [participant(1), participant(2)],
+  lead: null,
+};
+const studioTeam = {
+  idempotencyKey: "review",
+  studio: { fingerprint: taskTeamWorkflow.fingerprint },
+};
+
+it.effect(
+  "hands each task result to the next role, reuses the submission key and stops on failure",
+  () =>
+    Effect.gen(function* () {
+      const { boot, agents } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const { runId } = yield* workflows.start(taskTeamWorkflow.name, teamInput, studioTeam);
+          const first = yield* agents.started(runId, "work-1/0");
+          assert.equal(first.model?.model, "pinned");
+          assert.equal(first.launch?.runtimeMode, "approval-required");
+          assert.include(first.prompt, "Inspect part 1");
+          yield* agents.end(runId, "work-1/0", { reply: "first evidence" });
+          const next = yield* agents.started(runId, "work-2/0");
+          assert.include(next.prompt, "first evidence");
+          assert.include(next.prompt, "Inspect part 2");
+          yield* agents.end(runId, "work-2/0", {
+            ending: "failed",
+            detail: "limit",
+            usageLimited: true,
+          });
+          yield* workflows.waitFor(runId, status("paused"));
+          const detail = yield* workflows.get(runId);
+          assert.isTrue(
+            detail.steps.some(
+              (s) => s.name === "work-1" && s.status === "completed" && Boolean(s.messageId),
+            ),
+          );
+          assert.equal(
+            (yield* workflows.start(taskTeamWorkflow.name, teamInput, studioTeam)).runId,
+            runId,
+          );
+        }),
+        [taskTeamWorkflow],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "runs distinct task roles in parallel between a lead plan and a bounded final review",
+  () =>
+    Effect.gen(function* () {
+      const { boot, agents } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const { runId } = yield* workflows.start(
+            taskTeamWorkflow.name,
+            { ...teamInput, mode: "parallel", lead: participant(3) },
+            studioTeam,
+          );
+          yield* agents.started(runId, "plan/0");
+          yield* agents.end(runId, "plan/0", { reply: "lead plan" });
+          for (const name of ["work-1", "work-2"])
+            assert.include((yield* agents.started(runId, `${name}/0`)).prompt, "lead plan");
+          yield* agents.end(runId, "work-2/0", { reply: "second report" });
+          yield* agents.end(runId, "work-1/0", { reply: "first report" });
+          const review = yield* agents.started(runId, "review/0");
+          assert.include(review.prompt, "second report");
+          assert.include(review.prompt, "first report");
+          yield* agents.end(runId, "review/0", { reply: "done" });
+          assert.equal((yield* workflows.waitFor(runId, status("completed"))).result, "done");
+        }),
+        [taskTeamWorkflow],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("two agents run side by side, and one past its time limit is stopped", () =>

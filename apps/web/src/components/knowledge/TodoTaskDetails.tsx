@@ -6,9 +6,11 @@ import {
   type KnowledgeChange,
   type KnowledgeEntry,
   type ThreadId,
+  type WorkflowRunDetail,
+  type TaskExecution,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
-import { useState } from "react";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useState, useMemo } from "react";
 import { useTranslation } from "~/i18n";
 import { useQuietThreadProjection, useQuietThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
@@ -21,6 +23,7 @@ import { knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { TaskUsage } from "./TaskUsage";
 import { TaskActivity } from "./TaskActivity";
+import { taskWorkflowTurns } from "./taskUsage.logic";
 import type { KnowledgeActions } from "./useKnowledgeActions";
 import { executionKeys, useTaskActivity } from "./useTaskActivity";
 
@@ -70,7 +73,33 @@ export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
   const [historical, setHistorical] = useState("");
   const [tab, setTab] = useState(section.taskPicker && !todo.task?.submittedAt ? 3 : 0);
   const links = task?.references ?? [];
-  const executions = task?.executions ?? [];
+  const details = useAtomValue(
+    useMemo(
+      () =>
+        Atom.make((get) => {
+          const found = new Map<string, WorkflowRunDetail>();
+          if (enabled)
+            for (const run of task?.runs ?? []) {
+              const result = get(
+                serverEnvironment.workflowRun({ environmentId, input: { runId: run.id } }),
+              );
+              if (result._tag === "Success" && result.value.run.runId === run.id)
+                found.set(run.id, result.value);
+            }
+          return found;
+        }),
+      [enabled, environmentId, task?.runs],
+    ),
+  );
+  const executions: TaskExecution[] = [
+    ...(task?.executions ?? []),
+    ...taskWorkflowTurns(
+      [...details.values()].flatMap((detail) => detail.steps),
+      environmentId,
+      new Set(available.map((th) => th.id)),
+      data.entries.flatMap((e) => e.task?.executions ?? []),
+    ),
+  ];
   const blocked = knowledgeTodoBlocked(todo, data.entries);
   const busy = !canWrite || pending || section.saving;
   const main = available.find((thread) => thread.id === todo.threadId);
@@ -136,12 +165,12 @@ export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
           </Button>
         )}
       </div>
-      <div className="my-3 flex flex-wrap gap-1 border-b pb-2">
+      <div className="my-3 flex flex-wrap border-b pb-2 sm:gap-1">
         {[t("Task details"), t("Linked conversations"), t("Usage"), t("Activity")].map(
           (label, index) => (
             <Button
               key={label}
-              size="sm"
+              size="sm-touch"
               variant={tab === index ? "secondary" : "ghost"}
               aria-pressed={tab === index}
               onClick={() => setTab(index)}
@@ -157,7 +186,13 @@ export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
         </p>
       )}
       <div hidden={tab !== 3}>
-        <TaskActivity todo={todo} section={section} open={open} />
+        <TaskActivity
+          todo={todo}
+          section={section}
+          open={open}
+          details={details}
+          executions={executions}
+        />
       </div>
       {tab === 0 && (
         <div className="grid gap-4">
@@ -387,6 +422,13 @@ export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
             environmentId={environmentId}
             projectId={projectId}
             executions={executions}
+            canCorrect={(turn) =>
+              Boolean(
+                task?.executions?.some(
+                  (e) => e.threadId === turn.threadId && e.messageId === turn.messageId,
+                ),
+              )
+            }
             budget={task?.budget?.softTokenLimit ?? null}
             onCorrect={(threadId, messageId) => {
               setCorrection({ threadId, messageId });

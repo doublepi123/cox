@@ -6,12 +6,14 @@ import {
   type KnowledgeEntry,
   type ProjectId,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { Atom, AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
 import { useDestinationThreadShells } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
-import { todoBoardThreadState } from "./todoBoard.logic";
+import { todoBoardThreadState, type TodoBoardThreadStatus } from "./todoBoard.logic";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
+import { serverEnvironment } from "~/state/server";
 
 export function useTaskActivity(
   environmentId: EnvironmentId,
@@ -20,13 +22,35 @@ export function useTaskActivity(
 ) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const shells = useDestinationThreadShells(canRead && todos.length > 0);
+  const watch =
+    useWorkflowEnvironmentIds().includes(environmentId) &&
+    canRead &&
+    todos.some((t) => t.task?.runs?.length);
   const active = useMemo(
     () =>
       Atom.make((get) => {
         const related = new Set(
           todos.flatMap((todo) => todo.task?.executions?.map((turn) => turn.threadId) ?? []),
         );
-        const map = new Map<string, (typeof shells)[number]>();
+        const map = new Map<string, TodoBoardThreadStatus>();
+        if (watch) {
+          const live = get(serverEnvironment.workflowsLive({ environmentId, input: {} }));
+          const snapshot = AsyncResult.getOrElse(live, () => null);
+          for (const run of snapshot?.runs ?? []) {
+            if (run.endedAt) continue;
+            map.set(JSON.stringify(["workflow", run.runId]), {
+              hasPendingApprovals: false,
+              hasPendingUserInput:
+                (run.status === "paused" && !run.resumesAt) ||
+                Boolean(snapshot?.questions.some((q) => q.runId === run.runId)),
+              pendingSubagentRequest: null,
+              pendingGuestMessageCount: 0,
+              blockedOnThreadWait: false,
+              connectionPhase: undefined,
+              runtime: { status: "running", activeRunId: null, activityStartedAt: null },
+            });
+          }
+        }
         for (const shell of shells) {
           if (
             shell.environmentId !== environmentId ||
@@ -46,13 +70,15 @@ export function useTaskActivity(
         }
         return map;
       }),
-    [shells, environmentId, projectId, todos],
+    [shells, environmentId, projectId, todos, watch],
   );
   return useAtomValue(active);
 }
 
 export function executionKeys(todo: KnowledgeEntry) {
-  return (
-    todo.task?.executions?.map((turn) => JSON.stringify([turn.threadId, turn.messageId])) ?? []
-  );
+  return [
+    ...(todo.task?.executions?.map((turn) => JSON.stringify([turn.threadId, turn.messageId])) ??
+      []),
+    ...(todo.task?.runs?.map((run) => JSON.stringify(["workflow", run.id])) ?? []),
+  ];
 }

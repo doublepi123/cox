@@ -5,6 +5,7 @@
 // every payload schema.
 import {
   ThreadId,
+  TASK_TEAM_WORKFLOW,
   WorkflowRequestError,
   type WorkflowStudioEntry,
   type WorkflowStudioInput,
@@ -148,6 +149,22 @@ export const workflowStudio = Effect.fn("workflowStudio")(function* (
 > {
   const workflows = yield* Workflows.Workflows;
   switch (input.action) {
+    case "taskTeam": {
+      yield* requireOn(workflows);
+      const catalog = yield* readCatalog(workflows);
+      if (
+        Option.isNone(catalog) ||
+        catalog.value.some((entry) => entry.name === TASK_TEAM_WORKFLOW)
+      )
+        return yield* requestError("Task team workflow unavailable.");
+      return yield* workflows
+        .start(TASK_TEAM_WORKFLOW, input.team, {
+          idempotencyKey: `task:${input.team.taskId}:${input.key}`,
+          version: 1,
+          studio: { fingerprint: "cox-task-team-v1" },
+        })
+        .pipe(Effect.mapError(toRequestError));
+    }
     case "catalog": {
       const entries = yield* readCatalog(workflows);
       return {

@@ -62,6 +62,7 @@ import {
 import { noteFor, stepReferences, subjectSet } from "./runReferences.ts";
 import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
+import { taskTeamWorkflow } from "./TaskTeamWorkflow.ts";
 import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
   answersPullRequestQuery,
@@ -377,6 +378,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       });
     }
     const [definition, engine] = found;
+    if (
+      definition === taskTeamWorkflow &&
+      options.studio?.fingerprint !== taskTeamWorkflow.fingerprint
+    )
+      return yield* new WorkflowInputError({ problem: "Start a task team from its task." });
     // A key is one run of the workflow: the engine's own id also counts the version, so a
     // start after a new version would otherwise begin the same work again.
     const other = Effect.fnUntraced(function* (earlier: WorkflowStore.RunRow) {
@@ -1400,7 +1406,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     const controls = yield* withSql(WorkflowAdmission.readTriggerControls());
     const mappings = yield* withSql(WorkflowAdmission.readProjectMappings());
     return yield* Effect.forEach(
-      registered.map(([definition]) => definition),
+      registered
+        .map(([definition]) => definition)
+        .filter((definition) => definition !== taskTeamWorkflow),
       (definition) =>
         Effect.gen(function* () {
           const file = WorkflowAdmission.definitionFile(definition);
@@ -2026,6 +2034,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           attempts: Number(step.attempts),
           detail: step.detail,
           threadId: step.thread_id,
+          ...(step.message_id ? { messageId: step.message_id } : {}),
           environmentId: step.environment_id,
           result: step.result_json === null ? null : WorkflowStore.jsonValue(step.result_json),
           said: step.said,
@@ -2134,6 +2143,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
  * The workflow service with these definitions registered, on the SQLite database provided to it.
  * Only one process may run this layer against a database.
  */
+export const withTaskTeam = (definitions: ReadonlyArray<WorkflowDefinition>) =>
+  definitions.some((d) => d.name === taskTeamWorkflow.name)
+    ? definitions
+    : [...definitions, taskTeamWorkflow];
+
 export const layer = (
   definitions: ReadonlyArray<WorkflowDefinition>,
   store: typeof WorkflowStore.layer = WorkflowStore.layer,

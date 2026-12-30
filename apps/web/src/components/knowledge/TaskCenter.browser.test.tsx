@@ -81,7 +81,18 @@ it("keeps notes inert and sends one previewed request without taking ownership o
     launches.push(input);
     return Effect.succeed({ sequence: 1 });
   });
-  await using app = await openWorkflowApp({ route: "/", threads: [main] });
+  const teams: unknown[] = [];
+  await using app = await openWorkflowApp({
+    route: "/",
+    threads: [main],
+    studio: (input) => {
+      if (input.action === "taskTeam") {
+        teams.push(input);
+        return { runId: "team-one" };
+      }
+      return {};
+    },
+  });
   using _close = { [Symbol.dispose]: () => useTaskCenter.setState({ target: null }) };
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("Tasks").click();
@@ -138,6 +149,29 @@ it("keeps notes inert and sends one previewed request without taking ownership o
     initialMessage: { text: expect.stringContaining("Answer 0 for context.") },
   });
   expect(JSON.stringify(launches[1])).not.toContain("Answer 1 for context.");
+  await message.fill("Do a second pass");
+  await page.getByText("Team and workflows", { exact: true }).click();
+  await page.getByRole("checkbox", { name: /Reviewer/ }).click();
+  await page.getByRole("textbox", { name: "Reviewer", exact: true }).fill("Check touch only");
+  await button("Preview team").click();
+  expect(teams).toHaveLength(0);
+  await button("Start team").click();
+  await expect.poll(() => changes.length).toBe(6);
+  expect(teams).toMatchObject([
+    {
+      revision: "a",
+      team: {
+        lead: null,
+        mode: "parallel",
+        taskId: id,
+        participants: [
+          { name: "Reviewer", assignment: "Check touch only", runtimeMode: "approval-required" },
+        ],
+      },
+    },
+  ]);
+  expect(changes[5]).toMatchObject({ action: "run", runId: "team-one", id });
+  expect(launches).toHaveLength(2);
 });
 
 it.each(["save", "retry"])(

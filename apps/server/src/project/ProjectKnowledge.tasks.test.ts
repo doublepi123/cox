@@ -5,11 +5,13 @@ import * as Path from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import {
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
   type KnowledgeChange,
   type KnowledgeSnapshot,
 } from "@t3tools/contracts";
 import { readKnowledge, writeKnowledge, type KnowledgeScope } from "./ProjectKnowledge.ts";
+import { taskTeamReady } from "./KnowledgeAccess.ts";
 
 async function fixture(cleanup: (fn: () => Promise<void>) => void) {
   const root = await Fs.mkdtemp(Path.join(Os.tmpdir(), "cox-knowledge-"));
@@ -41,6 +43,27 @@ function find(snapshot: KnowledgeSnapshot, title: string) {
 }
 
 describe("project todo task authorization and dependencies", () => {
+  it("keeps workflow binding inert and attributes the same run to at most one task", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const create = (title: string) =>
+      save(scope, { type: "create", fields: { kind: "todo", title } });
+    const a = find(await create("A"), "A");
+    const b = find(await create("B"), "B");
+    const key = { type: "task", id: a.id } as const;
+    const workflow = { name: "check", version: 1, fingerprint: "accepted" };
+    const bound = await save(scope, { ...key, action: "bind", workflow });
+    expect(find(bound, "A").task).toEqual({ workflow });
+    const change = { ...key, action: "run", runId: "run-a", title: "check" } as const;
+    await expect(save(scope, change, "agent")).rejects.toThrow();
+    await save(scope, change);
+    await save(scope, change);
+    await expect(save(scope, { ...change, id: b.id })).rejects.toThrow("already assigned");
+    const released = await save(scope, { ...key, action: "bind", workflow: null });
+    expect(find(released, "A").task?.runs).toHaveLength(1);
+    expect(find(released, "A").task?.workflow).toBeUndefined();
+  });
   it("shares roles across tasks but protects ownership, defaults and concurrent reservations", async ({
     onTestFinished,
   }) => {
@@ -67,6 +90,31 @@ describe("project todo task authorization and dependencies", () => {
     await save(scope, configure);
     expect((await readKnowledge(scope)).taskRoles).toEqual([role]);
     const owned = await save(scope, { ...key, action: "owner", roleId: role.id });
+    const member = {
+      ...role,
+      role: role.instructions,
+      assignment: "Inspect only",
+      model: { instanceId: ProviderInstanceId.make("codex"), model: "alpha" },
+    };
+    const team = {
+      projectId: scope.projectId,
+      taskId: a.id,
+      title: a.title,
+      brief: "Inspect",
+      mode: "parallel",
+      lead: null,
+      participants: [member],
+    } as const;
+    expect(taskTeamReady(owned, team, owned.revision)).toBe(true);
+    expect(taskTeamReady(owned, team, "outdated")).toBe(false);
+    expect(taskTeamReady(owned, { ...team, lead: member }, owned.revision)).toBe(false);
+    expect(
+      taskTeamReady(
+        owned,
+        { ...team, participants: [{ ...member, runtimeMode: "full-access" }] },
+        owned.revision,
+      ),
+    ).toBe(false);
     expect(find(owned, "First").task).toMatchObject({
       ownerId: role.id,
       budget: { softTokenLimit: 5000 },

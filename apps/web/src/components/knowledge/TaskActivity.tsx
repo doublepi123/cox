@@ -11,6 +11,7 @@ import {
   type KnowledgeEntry,
   type TaskExecution,
   type ThreadId,
+  type WorkflowRunDetail,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
@@ -31,6 +32,7 @@ import { Textarea } from "../ui/textarea";
 import { knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { linkKnowledgeExecution } from "./useProjectKnowledge";
+import { TaskCollaboration } from "./TaskCollaboration";
 
 type Props = {
   section: KnowledgeSectionProps;
@@ -146,7 +148,16 @@ function Turn({
   );
 }
 
-export function TaskActivity({ section, todo, open }: Props) {
+export function TaskActivity({
+  section,
+  todo,
+  open,
+  details,
+  executions,
+}: Props & {
+  details: ReadonlyMap<string, WorkflowRunDetail>;
+  executions: readonly TaskExecution[];
+}) {
   const { environmentId, projectId, canWrite, data, mutate } = section;
   const { t } = useTranslation();
   const roster = useTaskRoster(section);
@@ -154,7 +165,7 @@ export function TaskActivity({ section, todo, open }: Props) {
   const { breakdown } = useTaskBill({
     environmentId,
     projectId,
-    executions: todo.task?.executions ?? [],
+    executions,
   });
   const [handoff, setHandoff] = useState(new Map<string, string>());
   const online = useConnectedEnvironmentIds().includes(environmentId);
@@ -514,6 +525,19 @@ export function TaskActivity({ section, todo, open }: Props) {
           )}
         </p>
       )}
+      <TaskCollaboration
+        section={section}
+        todo={todo}
+        roster={roster}
+        message={text}
+        history={context}
+        details={details}
+        onSent={() => {
+          setText("");
+          setHandoff(new Map());
+          choose("");
+        }}
+      />
       <div className="divide-y">
         {items.map((item) =>
           "turn" in item ? (

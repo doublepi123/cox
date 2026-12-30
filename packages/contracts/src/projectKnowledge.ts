@@ -81,6 +81,35 @@ export const TaskRole = knowledgeStruct({
   ).check(Schema.isMaxLength(12)),
 });
 export type TaskRole = typeof TaskRole.Type;
+export const TASK_TEAM_WORKFLOW = "cox-task-team";
+export const TaskParticipant = knowledgeStruct({
+  id: EntryId,
+  name: TaskRole.fields.name,
+  model: ModelSelection,
+  role: TaskRole.fields.instructions,
+  skills: TaskRole.fields.skills,
+  runtimeMode: RuntimeMode,
+  worktree: Schema.Boolean,
+  concurrency: TaskRole.fields.concurrency,
+  assignment: Schema.String.check(Schema.isMaxLength(4000)),
+});
+export type TaskParticipant = typeof TaskParticipant.Type;
+export const TaskTeamInput = knowledgeStruct({
+  projectId: KnowledgeProjectId,
+  taskId: EntryId,
+  title: Schema.String.check(Schema.isMaxLength(240), isNonBlank),
+  brief: Schema.String.check(Schema.isMaxLength(128000), isNonBlank),
+  mode: Schema.Literals(["parallel", "sequence"]),
+  participants: Schema.Array(TaskParticipant).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(8),
+    Schema.makeFilter((rows) => new Set(rows.map((r) => r.id)).size === rows.length, {
+      expected: "distinct participants",
+    }),
+  ),
+  lead: Schema.NullOr(TaskParticipant),
+});
+export type TaskTeamInput = typeof TaskTeamInput.Type;
 const TaskRequest = knowledgeStruct({
   agent: TaskMessage,
   text: TaskReason,
@@ -93,6 +122,14 @@ export const TaskExecution = knowledgeStruct({
 });
 export type TaskExecution = typeof TaskExecution.Type;
 export const KnowledgeTodoTask = knowledgeStruct({
+  workflow: Schema.optionalKey(
+    knowledgeStruct({ name: TaskMessage, version: PositiveInt, fingerprint: TaskMessage }),
+  ),
+  runs: Schema.optionalKey(
+    Schema.Array(knowledgeStruct({ id: TaskMessage, title: TaskMessage, at: Timestamp })).check(
+      Schema.isMaxLength(200),
+    ),
+  ),
   ownerId: Schema.optionalKey(EntryId),
   reservations: Schema.optionalKey(
     Schema.Array(knowledgeStruct({ roleId: EntryId, messageId: TaskMessage, at: Timestamp })).check(
@@ -172,6 +209,19 @@ export const KnowledgeEntryChanges = [
 
 export const KnowledgeChange = Schema.Union([
   ...KnowledgeEntryChanges,
+  knowledgeStruct({
+    ...TaskKey,
+    action: Schema.Literal("bind"),
+    workflow: Schema.NullOr(
+      knowledgeStruct({ name: TaskMessage, version: PositiveInt, fingerprint: TaskMessage }),
+    ),
+  }),
+  knowledgeStruct({
+    ...TaskKey,
+    action: Schema.Literal("run"),
+    runId: TaskMessage,
+    title: TaskMessage,
+  }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("role"), role: TaskRole }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("removeRole"), roleId: EntryId }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("owner"), roleId: Schema.NullOr(EntryId) }),

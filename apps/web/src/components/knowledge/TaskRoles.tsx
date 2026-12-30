@@ -140,10 +140,10 @@ export function TaskRoles({
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <label className="flex min-w-0 flex-1 items-center gap-2">
+        <label className="flex min-w-0 flex-1 items-center gap-2 max-sm:basis-full">
           <span className="shrink-0 text-muted-foreground">{t("Task owner")}</span>
           <select
-            className={taskSelect}
+            className={`${taskSelect} max-sm:flex-1`}
             disabled={busy}
             value={owner?.id ?? ""}
             onChange={(e) => void change("owner", e.target.value)}
@@ -157,8 +157,8 @@ export function TaskRoles({
           </select>
         </label>
         {owner && section.canWrite && (
-          <Button variant="outline" size="sm-touch" onClick={() => request(owner)}>
-            @{owner.name}
+          <Button variant="outline" size="sm-touch" shrink onClick={() => request(owner)}>
+            <span className="truncate">@{owner.name}</span>
           </Button>
         )}
         {section.canWrite && (
