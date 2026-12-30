@@ -407,12 +407,12 @@ export function UsagePage({
 
   const windowLabel = t("{start} to {end}", usageWindowEndpoints(shownWindow, locale, hour12));
   const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2 @4xl/usage-header:flex">
+    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-3 py-2 @4xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel="Usage breadcrumb" className="min-w-0">
-        <WorkspaceBreadcrumbItem>
+        <WorkspaceBreadcrumbItem className="@max-sm/usage-header:sr-only">
           <h1>{t("Usage")}</h1>
         </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
+        <WorkspaceBreadcrumbSeparator className="@max-sm/usage-header:hidden" />
         <WorkspaceBreadcrumbItem className="min-w-10 shrink">
           <UsageEnvironmentFilter
             environments={environments}
@@ -427,7 +427,7 @@ export function UsagePage({
             onOpenModelPrices={() => setPriceDialog({})}
           />
         </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
+        <WorkspaceBreadcrumbSeparator className="@max-sm/usage-header:hidden" />
         <WorkspaceBreadcrumbItem current className="min-w-10">
           <UsageProviderFilter
             hiddenProviders={hiddenProviders}
@@ -472,7 +472,14 @@ export function UsagePage({
               >
                 <SelectTrigger fit aria-label={t("Usage period")} size="compact" variant="ghost">
                   <SelectValue>
-                    {t(WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label ?? "")}
+                    <span className="@max-sm/usage-header:hidden">
+                      {t(WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label ?? "")}
+                    </span>
+                    <span className="@sm/usage-header:hidden">
+                      {windowDays === 1
+                        ? t("{count}h", { count: 24 })
+                        : t("{count}d", { count: windowDays })}
+                    </span>
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="start" alignItemWithTrigger={false}>
@@ -514,7 +521,7 @@ export function UsagePage({
           </ToggleGroup>
         </div>
       </div>
-      <div className="col-start-2 row-start-1">
+      <div className="col-start-2 row-start-1 flex items-center gap-3 @4xl/usage-header:gap-1">
         <Button
           onClick={refreshWindow}
           aria-label={t(showingLimits ? "Refresh limits" : "Refresh usage")}
@@ -525,6 +532,7 @@ export function UsagePage({
         >
           <RefreshIcon size="sm" refreshing={isRefreshing} />
         </Button>
+        <UsageModalClose />
       </div>
     </div>
   );
@@ -544,7 +552,6 @@ export function UsagePage({
           )}
         >
           {topbarContent}
-          <UsageModalClose />
         </header>
 
         <ScrollArea key={view} sizing="flex" observeContent>
@@ -679,7 +686,8 @@ function UsageOverview({
   readonly onSelectModel: (key: string) => void;
 }) {
   const { t } = useTranslation();
-  const locale = useFormattingLocale() ?? new Intl.DateTimeFormat().resolvedOptions().locale;
+  const formatLocale = useFormattingLocale();
+  const locale = formatLocale ?? new Intl.DateTimeFormat().resolvedOptions().locale;
   const [breakdown, setBreakdown] = useState<"model" | "time">("model");
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
@@ -773,7 +781,7 @@ function UsageOverview({
             value={
               merged.costQuality.unpricedShare === 1
                 ? t("Unpriced")
-                : formatUsd(merged.costUsd, locale)
+                : formatUsd(merged.costUsd, formatLocale)
             }
             onClick={() => onSelectMetric("cost")}
           />
@@ -855,7 +863,7 @@ function UsageOverview({
                       )
                     : t("{share} of tokens · {cost}", {
                         share: formatPercent(share, undefined, locale),
-                        cost: formatUsd(totals?.costUsd ?? 0, locale),
+                        cost: formatUsd(totals?.costUsd ?? 0, formatLocale),
                       })}
                 </p>
               </div>
@@ -1202,7 +1210,9 @@ function UsageEnvironmentFilter({
   return (
     <Menu>
       <MenuTrigger render={<InlineButton fit reveal="environment" />}>
-        <WorkspaceBreadcrumbText>{label}</WorkspaceBreadcrumbText>
+        <WorkspaceBreadcrumbText className="@max-md/usage-header:text-xs">
+          {label}
+        </WorkspaceBreadcrumbText>
         <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
           {showUsageStatus && hasIssue ? (
             <CircleAlertIcon
@@ -1327,7 +1337,7 @@ function UsageProviderFilter({
   return (
     <Menu>
       <MenuTrigger render={<InlineButton fit reveal="provider" />}>
-        <span className="min-w-0 truncate">{label}</span>
+        <span className="min-w-0 truncate @max-md/usage-header:text-xs">{label}</span>
         <ChevronDownIcon
           className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/usage-provider:opacity-100 group-focus-visible/usage-provider:opacity-100 group-data-popup-open/usage-provider:opacity-100"
           aria-hidden

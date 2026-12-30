@@ -182,6 +182,38 @@ it("falls back to session usage without channels and allows inspecting the empty
   await expect.element(page.getByText(/当前范围没有渠道请求/)).toBeVisible();
 });
 
+it("keeps the active period and default filters readable beside all three views at 320px", async () => {
+  using _selection = usageSelection('{"metric":"cost","windowDays":1}');
+  setLanguagePreference("en");
+  state.tokens = 123;
+  await page.viewport(320, 700);
+  try {
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <UsagePage />
+      </AppAtomRegistryProvider>,
+    );
+    const period = page.getByRole("combobox", { name: "Usage period" });
+    await expect.element(period).toBeVisible();
+    const labels = [
+      page.getByText("All environments", { exact: true }).element(),
+      page.getByText("All providers", { exact: true }).element(),
+      period.element().querySelector("[data-slot=select-value]"),
+    ];
+    for (const label of labels) {
+      if (!label) throw new Error("Missing usage filter");
+      expect(label.clientWidth).toBeGreaterThan(0);
+      expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth + 1);
+    }
+    const tabs = page.getByRole("group", { name: "Usage view" }).element().getBoundingClientRect();
+    expect(period.element().getBoundingClientRect().right).toBeLessThanOrEqual(tabs.left);
+    expect(tabs.right).toBeLessThanOrEqual(window.innerWidth);
+  } finally {
+    setLanguagePreference("system");
+    await page.viewport(414, 896);
+  }
+});
+
 it("localizes the mobile limits header, filters and empty state", async () => {
   using _language = chineseLanguage();
   using _selection = usageSelection('{"metric":"limits","windowDays":30}');
