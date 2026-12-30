@@ -26,6 +26,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { teamBudgetAllowsNext } from "./WorkflowStepUsage.ts";
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 
 import { ServerConfig } from "../config.ts";
@@ -69,6 +71,7 @@ const failed = (reason: string) => (cause: unknown) =>
   });
 
 const make = Effect.gen(function* () {
+  const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const threads = yield* ThreadManagement.ThreadManagementService;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const projects = yield* ProjectService.ProjectService;
@@ -209,6 +212,28 @@ const make = Effect.gen(function* () {
         });
       }
       const modelSelection = normalizeModelServiceSelection(defaults, configuredModelSelection);
+      if (input.managedTeam && input.origin.workflow === TASK_TEAM_WORKFLOW) {
+        const provider = (yield* providers.getProviders).find(
+          (item) => item.instanceId === modelSelection.instanceId,
+        );
+        if (
+          !provider ||
+          !provider.enabled ||
+          !provider.installed ||
+          provider.status === "disabled" ||
+          provider.status === "error" ||
+          provider.availability === "unavailable" ||
+          provider.auth.status === "unauthenticated"
+        ) {
+          return yield* new WorkflowAgentError({ reason: "Provider unavailable" });
+        }
+        const mode = input.launch?.runtimeMode ?? defaults.defaultRuntimeMode;
+        if (provider.supportedRuntimeModes && !provider.supportedRuntimeModes.includes(mode)) {
+          return yield* new WorkflowAgentError({
+            reason: "Provider does not support the approved permission mode.",
+          });
+        }
+      }
       const request = (
         attachments: ThreadLaunch.ThreadLaunchInitialMessage["attachments"],
       ): ThreadLaunch.ThreadLaunchInput => ({
@@ -385,6 +410,12 @@ const make = Effect.gen(function* () {
   });
   // Thread launches and sends are user work, not engine bookkeeping, so they are never sampled.
   return WorkflowAgents.of({
+    checkTeamBudget: Effect.fn("WorkflowAgents.checkTeamBudget")(function* (runId, limit) {
+      if (Option.isNone(sql)) return false;
+      return yield* teamBudgetAllowsNext(runId, limit).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql.value),
+      );
+    }),
     start: Effect.fnUntraced(function* (input) {
       return yield* withoutRoutineSpans(agents.start(input));
     }),

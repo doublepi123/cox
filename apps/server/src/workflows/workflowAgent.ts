@@ -1,5 +1,6 @@
 // The steps that involve someone else: an agent that returns data, and a person who answers.
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { identity } from "effect/Function";
@@ -38,6 +39,9 @@ export interface AgentThread {
 }
 
 const CORRECTIONS = 2;
+export const SingleAgentTurn = Context.Reference<boolean>("cox/workflows/SingleAgentTurn", {
+  defaultValue: () => false,
+});
 
 export interface AgentOptions<A, I> extends AgentLaunch {
   readonly brief: string;
@@ -209,6 +213,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   }
   const run = yield* claim(name);
   const agents = yield* WorkflowAgents;
+  const singleTurn = yield* SingleAgentTurn;
   const outputSchema =
     options.returns === undefined ? undefined : jsonSchemaOf(options.returns, true);
   // Only a turn asked for a result can owe one from a later turn.
@@ -419,7 +424,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         misfit === undefined
           ? "the agent did not return a result: its turn ended with none accepted"
           : `the agent's result did not fit: ${misfit}`;
-      if (correction >= CORRECTIONS) break;
+      if (singleTurn || correction >= CORRECTIONS) break;
       // Back to the same thread: it has the context and only owes the result.
       const corrected = yield* journaled(
         run,
@@ -471,7 +476,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     // or on the same thread for a step that continues one, since only that thread has its project.
     // Anything else is not tried again behind a person's back: one they stopped, one that never
     // started, one a usage limit ended, or one that did its work and would not give its result.
-    if (round % 2 === 0 && died && !lingers && !limited) continue;
+    if (!singleTurn && round % 2 === 0 && died && !lingers && !limited) continue;
     if (onFailure === "return") {
       yield* journaled(
         run,

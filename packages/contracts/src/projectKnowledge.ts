@@ -109,7 +109,23 @@ export const PrepareTaskAttachmentsInput = knowledgeStruct({
   attachmentIds: taskFileIds,
 });
 export const TASK_PINNED_SKILL_LIMIT = 12;
+export const TaskSpecialty = Schema.Literals([
+  "orchestrator",
+  "explorer",
+  "librarian",
+  "oracle",
+  "engineer",
+  "designer",
+  "reviewer",
+  "qa",
+]);
+export type TaskSpecialty = typeof TaskSpecialty.Type;
+const teamProfile = {
+  specialty: Schema.optionalKey(TaskSpecialty),
+  fallbacks: Schema.optionalKey(Schema.Array(ModelSelection).check(Schema.isMaxLength(3))),
+};
 export const TaskRole = knowledgeStruct({
+  ...teamProfile,
   id: EntryId,
   name: Schema.String.check(Schema.isMaxLength(60), isNonBlank),
   model: Schema.NullOr(ModelSelection),
@@ -149,6 +165,7 @@ export const AgentDirectoryWrite = knowledgeStruct({
 export type AgentDirectoryWrite = typeof AgentDirectoryWrite.Type;
 export const TASK_TEAM_WORKFLOW = "cox-task-team";
 export const TaskParticipant = knowledgeStruct({
+  ...teamProfile,
   id: EntryId,
   name: TaskRole.fields.name,
   model: ModelSelection,
@@ -161,6 +178,13 @@ export const TaskParticipant = knowledgeStruct({
 });
 export type TaskParticipant = typeof TaskParticipant.Type;
 export const TaskTeamInput = knowledgeStruct({
+  recipe: Schema.optionalKey(Schema.Literals(["quick", "standard", "ui", "complex", "council"])),
+  maxSteps: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(24))),
+  parallelism: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(4))),
+  maxCostUsd: Schema.optionalKey(
+    Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0.01), Schema.isLessThanOrEqualTo(1000)),
+  ),
+  experience: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000))),
   projectId: KnowledgeProjectId,
   taskId: EntryId,
   attachmentIds: Schema.optionalKey(taskFileIds),
@@ -190,6 +214,13 @@ export const TaskExecution = knowledgeStruct({
 });
 export type TaskExecution = typeof TaskExecution.Type;
 export const KnowledgeTodoTask = knowledgeStruct({
+  teamLesson: Schema.optionalKey(
+    knowledgeStruct({
+      documentId: EntryId,
+      runId: TaskMessage,
+      digest: Schema.String.check(Schema.isMaxLength(128)),
+    }),
+  ),
   attachments,
   workflow: Schema.optionalKey(
     knowledgeStruct({ name: TaskMessage, version: PositiveInt, fingerprint: TaskMessage }),

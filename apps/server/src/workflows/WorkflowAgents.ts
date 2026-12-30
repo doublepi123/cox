@@ -82,8 +82,10 @@ export const agentMessageId = (key: string) =>
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,
   {
+    readonly checkTeamBudget?: (runId: string, limit: number) => Effect.Effect<boolean>;
     /** Start a turn. The same `key` is the same turn, however often it is asked for. */
     readonly start: (input: {
+      readonly managedTeam?: boolean;
       readonly key: string;
       /** The run and step this turn is for, which a new thread is marked with. */
       readonly origin: { readonly runId: string; readonly workflow: string; readonly step: string };

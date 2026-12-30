@@ -168,6 +168,8 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as WorkflowStudio from "./workflows/WorkflowStudio.ts";
+import { reviewedTeamRun, teamExperience } from "./project/TeamLessons.ts";
+import type { WorkflowRun as TeamReviewRun } from "@t3tools/contracts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
@@ -3203,11 +3205,16 @@ export const layerWsRpc = (
             for (const role of [...input.team.participants, input.team.lead]) {
               if (role) yield* checkRoleCapacity(scope.projectId, data, role.id);
             }
+            return teamExperience(data, input.team);
           }).pipe(
             Effect.provide(knowledgeContext),
             Effect.mapError((error) => new WorkflowRequestError({ message: error.message })),
           );
-          return Effect.andThen(check, WorkflowStudio.workflowStudio(input));
+          return Effect.flatMap(check, (experience) =>
+            WorkflowStudio.workflowStudio(
+              experience ? { ...input, team: { ...input.team, experience } } : input,
+            ),
+          );
         },
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
           Stream.unwrap(
@@ -3991,6 +3998,7 @@ export const layerWsRpc = (
           Effect.gen(function* () {
             const scope = yield* resolveKnowledgeScope(projectId);
             yield* validateKnowledgeChange(scope.projectId, change);
+            let verifiedRun: TeamReviewRun | undefined;
             if (
               (change.type === "update" && change.fields.done) ||
               (change.type === "task" &&
@@ -4015,11 +4023,12 @@ export const layerWsRpc = (
                     return yield* new KnowledgeError({
                       message: "Wait for active work before accepting.",
                     });
+                  verifiedRun = reviewedTeamRun(detail);
                 }
               }
             }
             return yield* Effect.tryPromise({
-              try: () => writeKnowledge(scope, revision, change, "user"),
+              try: () => writeKnowledge(scope, revision, change, "user", verifiedRun),
               catch: knowledgeStoreError,
             });
           }).pipe(Effect.provide(knowledgeContext)),

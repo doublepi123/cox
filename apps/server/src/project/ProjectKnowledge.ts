@@ -30,8 +30,10 @@ import {
   type ProjectId,
   type ProjectTaskSummary,
   type MemoryMaintenanceState,
+  type WorkflowRun,
   ThreadId,
 } from "@t3tools/contracts";
+import { captureTeamLesson } from "./TeamLessons.ts";
 import {
   deleteKnowledgePlan,
   listKnowledgePlans,
@@ -1836,6 +1838,7 @@ export function writeKnowledge(
   revision: string,
   change: KnowledgeChange,
   author: KnowledgeEntry["author"],
+  verifiedRun?: WorkflowRun,
 ): Promise<KnowledgeSnapshot> {
   return serialize(async () => {
     const paths = locations(scope);
@@ -1850,6 +1853,26 @@ export function writeKnowledge(
       throw new KnowledgeFailure("Agent project knowledge access denied.");
     const files = planTaskFiles(paths.files, decoded, snapshot.entries);
     let next = applyChange(snapshot, files.change, author);
+    if (
+      author === "user" &&
+      verifiedRun &&
+      ((decoded.type === "task" && decoded.action === "approve") ||
+        (decoded.type === "update" && decoded.fields.done && decoded.fields.kind === "todo")) &&
+      snapshot.entries.some((entry) => entry.id === decoded.id && !entry.done)
+    ) {
+      const enriched = captureTeamLesson(
+        next,
+        { projectId: scope.projectId, taskId: decoded.id, run: verifiedRun },
+        newEntry(
+          "decision",
+          "",
+          "agent",
+          NodeCrypto.randomUUID(),
+          DateTime.formatIso(DateTime.nowUnsafe()),
+        ),
+      );
+      if (enriched !== next && localBytes(enriched) <= maxKnowledgeBytes) next = enriched;
+    }
     const enabling = next.repositoryEnabled && !snapshot.repositoryEnabled;
     const remote = enabling ? await readKnowledgeRepository(scope.workspaceRoot) : repository;
     if (enabling) next = mergeRepository(next, remote, local.baseline);

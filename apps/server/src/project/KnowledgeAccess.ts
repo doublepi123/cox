@@ -1,6 +1,9 @@
 import {
   type KnowledgeChange,
   type KnowledgeSnapshot,
+  type ModelSelection,
+  type TaskParticipant,
+  type TaskRole,
   type TaskTeamInput,
   type KnowledgeTodoTask,
   KnowledgeError,
@@ -58,9 +61,77 @@ export const resolveKnowledgeScope = Effect.fn("KnowledgeAccess.resolveKnowledge
 
 type KnowledgeThread = Pick<OrchestrationV2ThreadShell, "projectId" | "deletedAt">;
 
+function sameSelection(a: ModelSelection, b: ModelSelection) {
+  return (
+    a.instanceId === b.instanceId &&
+    a.model === b.model &&
+    (a.options?.length ?? 0) === (b.options?.length ?? 0) &&
+    (a.options ?? []).every(
+      ({ id, value }, index) => b.options?.[index]?.id === id && b.options[index]?.value === value,
+    )
+  );
+}
+
+function authorizedModels(role: TaskRole, member: TaskParticipant, managed: boolean) {
+  if (!managed)
+    return !member.fallbacks?.length && (!role.model || sameSelection(role.model, member.model));
+  const allowed = [role.model ?? member.model, ...(role.fallbacks ?? [])];
+  const selected = [member.model, ...(member.fallbacks ?? [])];
+  return (
+    new Set(selected.map((m) => JSON.stringify([m.instanceId, m.model]))).size ===
+      selected.length && selected.every((m) => allowed.some((a) => sameSelection(a, m)))
+  );
+}
+
+function validRecipe(team: TaskTeamInput) {
+  if (team.experience !== undefined) return false;
+  if (!team.recipe)
+    return (
+      team.maxCostUsd === undefined && team.maxSteps === undefined && team.parallelism === undefined
+    );
+  if (
+    team.lead?.worktree ||
+    team.participants.some((member) => member.worktree || !member.specialty)
+  )
+    return false;
+  if (team.lead ? team.lead.specialty !== "orchestrator" : team.recipe !== "quick") return false;
+  const roles = team.participants.map((p) => p.specialty);
+  if (team.recipe === "council") {
+    return (
+      team.mode === "parallel" &&
+      team.lead?.runtimeMode === "approval-required" &&
+      team.participants.every(
+        (p) => p.runtimeMode === "approval-required" && !p.fallbacks?.length,
+      ) &&
+      team.participants.length >= 2 &&
+      new Set(team.participants.map((p) => p.model.model.split("/").at(-1)?.trim().toLowerCase()))
+        .size === team.participants.length
+    );
+  }
+  if (
+    team.mode !== "sequence" ||
+    new Set(roles).size !== roles.length ||
+    roles.includes("orchestrator")
+  )
+    return false;
+  const required = roles.filter(
+    (role) => role !== "explorer" && role !== "oracle" && role !== "librarian",
+  );
+  switch (team.recipe) {
+    case "quick":
+      return required.join() === "engineer";
+    case "ui":
+      return required.join() === "designer,qa" || required.join() === "designer,reviewer,qa";
+    case "standard":
+    case "complex":
+      return required.join() === "engineer,reviewer,qa";
+  }
+}
+
 export function taskTeamReady(data: KnowledgeSnapshot, team: TaskTeamInput, revision: string) {
   const task = data.entries.find((e) => e.id === team.taskId && e.kind === "todo");
   if (
+    !validRecipe(team) ||
     data.revision !== revision ||
     !task ||
     task.done ||
@@ -89,9 +160,8 @@ export function taskTeamReady(data: KnowledgeSnapshot, team: TaskTeamInput, revi
           ? role.skills === member.skills
           : role.skills.length === member.skills.length &&
             role.skills.every((s, i) => s === member.skills[i])) &&
-        (!role.model ||
-          (role.model.instanceId === member.model.instanceId &&
-            role.model.model === member.model.model))
+        (!team.recipe || role.specialty === member.specialty) &&
+        authorizedModels(role, member, Boolean(team.recipe))
       );
     })
   );

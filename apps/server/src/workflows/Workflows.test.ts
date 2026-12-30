@@ -68,6 +68,8 @@ import {
 import { noteReference } from "./runReferences.ts";
 import { agent, ask, settleTurn } from "./workflowAgent.ts";
 import { isTaskFileSelection, taskTeamWorkflow } from "./TaskTeamWorkflow.ts";
+import { managedTeamCases } from "./ManagedTeam.testCases.ts";
+import { teamDeliveryCase } from "./TeamDelivery.testCases.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import type { WorkflowRun, WorkflowRunStatus } from "./WorkflowStore.ts";
@@ -1125,7 +1127,10 @@ const stampedBetween = (stamp: string, from: DateTime.Utc, to: DateTime.Utc) => 
   return DateTime.toEpochMillis(from) <= at && at <= DateTime.toEpochMillis(to);
 };
 
-const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer) {
+const harness = Effect.fnUntraced(function* (
+  store?: typeof WorkflowStore.layer,
+  provider?: WorkflowAgents["Service"],
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cox-workflows-" });
@@ -1182,7 +1187,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
   ];
   const engineOf = (registered: typeof all) =>
     WorkflowEngine.layer(registered, store).pipe(
-      Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
+      Layer.provide(Layer.succeed(WorkflowAgents, provider ?? agents.service)),
       Layer.provide(Layer.succeed(WorkflowForge, forge.service)),
       Layer.provide(database),
       Layer.provide(NodeCrypto.layer),
@@ -2905,6 +2910,26 @@ const studioTeam = {
   idempotencyKey: "review",
   studio: { fingerprint: taskTeamWorkflow.fingerprint },
 };
+
+const runTeamDelivery = (input: unknown, provider: WorkflowAgents["Service"]) =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness(undefined, provider);
+    return yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(taskTeamWorkflow.name, input, studioTeam);
+        const ended = yield* workflows.waitFor(
+          runId,
+          status("completed", "paused", "stopped", "cancelled"),
+        );
+        return { ...ended, steps: (yield* workflows.get(runId)).steps };
+      }),
+      [taskTeamWorkflow],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped, Effect.orDie);
+
+managedTeamCases(runTeamDelivery);
+teamDeliveryCase(runTeamDelivery);
 
 it.effect(
   "hands each task result to the next role, reuses the submission key and stops on failure",

@@ -10,6 +10,34 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 const decodeUsage = Schema.decodeUnknownOption(Schema.fromJsonString(TurnTokenUsageSchema));
 
+export const teamBudgetAllowsNext = Effect.fn("WorkflowStepUsage.teamBudgetAllowsNext")(function* (
+  runId: string,
+  limit: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const turns = yield* sql<{ usage: string | null; attempts: number }>`
+    SELECT json_extract(t.payload_json, '$.turnTokenUsage') AS usage, s.attempts
+    FROM workflow_steps s
+    LEFT JOIN orchestration_v2_projection_run_attempts a
+      ON a.thread_id = s.thread_id AND a.run_id = s.turn_id
+    LEFT JOIN orchestration_v2_projection_provider_turns t
+      ON t.run_attempt_id = a.attempt_id AND t.thread_id = a.thread_id
+    WHERE s.run_id = ${runId} AND s.kind = 'agent'
+      AND (s.thread_id IS NOT NULL OR s.status = 'completed')
+      AND COALESCE(json_extract(t.payload_json, '$.promptDropped'), 0) != 1
+  `.pipe(Effect.orDie);
+  let spent = 0;
+  for (const turn of turns) {
+    const usage = turn.usage && Option.getOrUndefined(decodeUsage(turn.usage));
+    if (!usage || Number(turn.attempts) !== 1) return false;
+    if (usage.localCommand) continue;
+    if (usage.usageStatus !== "complete" || usage.hasSubagents || usage.costUsd === undefined)
+      return false;
+    spent += usage.costUsd;
+  }
+  return spent < limit;
+});
+
 const nonEmpty = (value: string | null | undefined): string | undefined => {
   if (value === null || value === undefined) return undefined;
   const trimmed = value.trim();

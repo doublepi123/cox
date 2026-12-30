@@ -16,6 +16,7 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as WorkflowStudioStore from "./WorkflowStudioStore.ts";
+import { teamBudgetAllowsNext } from "./WorkflowStepUsage.ts";
 import * as Workflows from "./Workflows.ts";
 
 interface SentMessage {
@@ -537,6 +538,59 @@ it.effect("inspection keeps each run's studio data and journal apart", () =>
         assert.equal(missing._tag, "Failure");
         if (missing._tag === "Failure") {
           assert.equal(missing.failure._tag, "WorkflowRequestError");
+        }
+      }),
+      stack(file, [], new Map<string, string>()),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("holds further team work at the spending threshold or on missing usage", () =>
+  Effect.gen(function* () {
+    const file = yield* databaseFile();
+    yield* Effect.provide(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const runId = "metered";
+        const startedAt = "2026-01-02T00:00:00.000Z";
+        yield* insertRun(sql, {
+          runId,
+          workflow: "cox-task-team",
+          title: "Build",
+          status: "running",
+          startedAt,
+        });
+        assert.isTrue(yield* teamBudgetAllowsNext(runId, 1));
+        for (const i of [1, 2]) {
+          const threadId = `worker-${i}`;
+          const turnId = `run-${i}`;
+          const attemptId = `attempt-${i}`;
+          yield* insertStep(sql, {
+            runId,
+            name: threadId,
+            threadId,
+            turnId,
+            kind: "agent",
+            status: "completed",
+            startedAt,
+          });
+          yield* insertProjectionRun(sql, { runId: turnId, threadId, model: "alpha", ordinal: 1 });
+          yield* insertProjectionAttempt(sql, { runId: turnId, threadId, attemptId, ordinal: 1 });
+          assert.isFalse(yield* teamBudgetAllowsNext(runId, 1));
+          yield* insertProjectionTurn(sql, {
+            turnId,
+            threadId,
+            attemptId,
+            usage: {
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              costUsd: 0.5,
+              inputTokens: 10,
+              outputTokens: 20,
+              hasSubagents: false,
+            },
+          });
+          assert.strictEqual(yield* teamBudgetAllowsNext(runId, 1), i === 1);
         }
       }),
       stack(file, [], new Map<string, string>()),

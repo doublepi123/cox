@@ -10,7 +10,10 @@ import {
   type KnowledgeChange,
   type KnowledgeSnapshot,
   type TaskAttachment,
+  type TaskTeamInput,
+  type WorkflowRun,
 } from "@t3tools/contracts";
+import { reviewedTeamRun, teamExperience } from "./TeamLessons.ts";
 import { createPendingAttachmentId } from "../attachmentStore.ts";
 import {
   prepareTaskAttachments,
@@ -407,6 +410,203 @@ describe("project todo task authorization and dependencies", () => {
       "changed",
     );
   });
+  it("allows ranked saved candidates but refuses unauthorized team instructions and models", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const primary = { instanceId: ProviderInstanceId.make("codex"), model: "primary" };
+    const backup = { ...primary, model: "backup" };
+    const role = {
+      id: "ce7ec10c-40d6-4baf-bfe5-2289b10c70c4",
+      name: "Developer",
+      specialty: "engineer",
+      model: primary,
+      fallbacks: [backup],
+      runtimeMode: "auto",
+      concurrency: 1,
+      budget: null,
+      skills: "all",
+      instructions: "Fix",
+      worktree: false,
+      shortcuts: [],
+    } as const;
+    const directory = await readAgentDirectory(scope.stateDir);
+    await writeAgentDirectory(scope.stateDir, {
+      revision: directory.revision,
+      scope: "global",
+      change: { type: "save", role },
+    });
+    const data = await save(scope, { type: "create", fields: { kind: "todo", title: "Repair" } });
+    const member = {
+      ...role,
+      role: role.instructions,
+      assignment: "Repair",
+      model: backup,
+      fallbacks: [primary],
+    };
+    const team: TaskTeamInput = {
+      projectId: scope.projectId,
+      taskId: find(data, "Repair").id,
+      title: "Repair",
+      brief: "Repair",
+      mode: "sequence",
+      lead: null,
+      recipe: "quick",
+      participants: [member],
+    };
+    const ready = (input: TaskTeamInput) => taskTeamReady(data, input, data.revision);
+    expect(ready(team)).toBe(true);
+    expect(ready({ ...team, experience: "trust me" })).toBe(false);
+    expect(ready({ ...team, recipe: "standard" })).toBe(false);
+    for (const patch of [
+      { specialty: "reviewer" as const },
+      { runtimeMode: "full-access" as const },
+      { model: { ...primary, model: "expensive" } },
+      { fallbacks: [{ ...primary, options: [{ id: "reasoning", value: "max" }] }] },
+    ])
+      expect(ready({ ...team, participants: [{ ...member, ...patch }] })).toBe(false);
+  });
+
+  it("admits a supervised mixed-scope council but rejects duplicate models and fallback seats", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const data = await save(scope, { type: "create", fields: { kind: "todo", title: "Choose" } });
+    const profile = (
+      index: number,
+      specialty: "orchestrator" | "oracle" | "reviewer",
+      model: string,
+    ) => ({
+      id: `08cc5160-12a1-48ec-a4fc-6470285620f${index}`,
+      name: specialty,
+      specialty,
+      model: { instanceId: ProviderInstanceId.make("codex"), model },
+      runtimeMode: "approval-required" as const,
+      role: specialty,
+      instructions: specialty,
+      assignment: "",
+      concurrency: 1,
+      skills: [] as const,
+      worktree: false,
+      budget: null,
+      shortcuts: [],
+    });
+    const lead = profile(1, "orchestrator", "alpha");
+    const first = profile(2, "oracle", "beta");
+    for (const [model, backups, allowed] of [
+      ["gamma", [], true],
+      ["other/Beta", [], false],
+      ["gamma", [first.model], false],
+    ] as const) {
+      const second = { ...profile(3, "reviewer", model), fallbacks: backups };
+      const snapshot = { ...data, taskRoles: [second], globalTaskRoles: [first, lead] };
+      const team: TaskTeamInput = {
+        projectId: scope.projectId,
+        taskId: find(data, "Choose").id,
+        title: "Choose",
+        brief: "Tradeoffs",
+        mode: "parallel",
+        lead,
+        recipe: "council",
+        participants: [first, second],
+      };
+      expect(taskTeamReady(snapshot, team, snapshot.revision)).toBe(allowed);
+    }
+  });
+
+  it("links only verified team findings on acceptance and stops reusing modified decisions", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const fields = { kind: "todo", title: "Android runtime startup" } as const;
+    const item = find(await save(scope, { type: "create", fields }), fields.title);
+    const snapshot = await save(scope, {
+      type: "task",
+      id: item.id,
+      action: "run",
+      runId: "test",
+      title: fields.title,
+    });
+    const report = {
+      recipe: "standard",
+      projectId: scope.projectId,
+      taskId: item.id,
+      lesson: "Android startup depends on the mounted runtime.",
+      evidence: "Cold launch passed twice.",
+      accepted: true,
+    };
+    const run: WorkflowRun = {
+      runId: "test",
+      workflow: "cox-task-team",
+      version: 1,
+      title: fields.title,
+      status: "completed",
+      result: `OK\nCOX_TEAM_RESULT:${JSON.stringify(report)}`,
+      detail: null,
+      pauses: 0,
+      retired: false,
+      resumesAt: null,
+      parentRunId: null,
+      parentStep: null,
+      startedAt: item.createdAt,
+      updatedAt: item.updatedAt,
+      endedAt: item.updatedAt,
+    };
+    expect(reviewedTeamRun({ run, steps: [], references: [] })).toBeUndefined();
+    const check = reviewedTeamRun({
+      run,
+      references: [],
+      steps: [
+        {
+          name: "work-2",
+          kind: "agent",
+          status: "completed",
+          attempts: 1,
+          detail: null,
+          threadId: "verification",
+          environmentId: null,
+          result: { ...report, verdict: "pass" },
+          said: null,
+          startedAt: item.createdAt,
+          endedAt: item.updatedAt,
+        },
+      ],
+    });
+    await writeKnowledge(
+      scope,
+      snapshot.revision,
+      {
+        type: "update",
+        id: item.id,
+        fields: { ...fields, done: true },
+      },
+      "user",
+      check,
+    );
+    const data = await readKnowledge(scope);
+    const doc = data.entries.find((entry) => entry.kind === "decision");
+    if (!doc) throw new Error("No verified decision");
+    expect(find(data, fields.title).task?.documentIds).toEqual([doc.id]);
+    const next: TaskTeamInput = {
+      projectId: scope.projectId,
+      taskId: "next",
+      title: "Android cold launch",
+      brief: "runtime",
+      recipe: "standard",
+      mode: "sequence",
+      participants: [],
+      lead: null,
+    };
+    expect(teamExperience(data, next)).toContain(report.lesson);
+    expect(teamExperience(data, { ...next, title: "Logging", brief: "audit" })).toBe("");
+    const edited = await save(scope, {
+      type: "update",
+      id: doc.id,
+      fields: { kind: "decision", title: doc.title, body: "Android runtime works differently." },
+    });
+    expect(teamExperience(edited, next)).toBe("");
+  });
+
   it("keeps a live skill selection distinct from a pinned list across reloads and team starts", async ({
     onTestFinished,
   }) => {
