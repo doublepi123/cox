@@ -145,6 +145,7 @@ const KnowledgeReadTool = Tool.make("cox_project_knowledge_read", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+const [createEntry, updateEntry, ...otherEntryChanges] = KnowledgeEntryChanges;
 const KnowledgeWriteTool = Tool.make("cox_project_knowledge_write", {
   ...knowledge,
   description:
@@ -152,7 +153,9 @@ const KnowledgeWriteTool = Tool.make("cox_project_knowledge_write", {
   parameters: knowledgeStruct({
     revision,
     change: Schema.Union([
-      ...KnowledgeEntryChanges,
+      knowledgeStruct(Struct.pick(createEntry.fields, ["type", "fields"])),
+      knowledgeStruct(Struct.pick(updateEntry.fields, ["type", "id", "fields"])),
+      ...otherEntryChanges,
       knowledgeStruct({
         type: Schema.Literal("linkPlan"),
         id: entryId,

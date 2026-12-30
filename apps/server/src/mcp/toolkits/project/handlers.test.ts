@@ -324,6 +324,9 @@ it("does not accept a project override or privileged knowledge actions", () => {
     { type: "sharePlan", id, shared: true },
     { type: "pin", id, threadId: knowledgeCaller.id, pinned: true },
     { type: "create", fields: { kind: "note", title: "Forged", author: "user" } },
+    { type: "create", fields: { kind: "todo", title: "Assign" }, ownerId: id },
+    { type: "create", fields: { kind: "todo", title: "Attach" }, attachments: [] },
+    { type: "update", id, fields: { kind: "todo", title: "Replace" }, attachments: [] },
   ])
     expect(isKnowledgeWrite({ revision: "revision", change })).toBe(false);
 });
