@@ -119,7 +119,7 @@ it("previews without writing, then installs the missing global specialties once 
   expect(local).toEqual([]);
   expect(globals[0]).toEqual(existing);
   expect(globals.slice(1).map((r) => [r.specialty, r.model?.model, r.runtimeMode])).toEqual([
-    ["orchestrator", "gpt-6.3-astra", "approval-required"],
+    ["orchestrator", "gpt-6.3-astra", "full-access"],
     ["explorer", "xai/grok-4.7", "approval-required"],
     ["librarian", "gpt-6-luna", "approval-required"],
     ["oracle", "gpt-6.3-astra", "approval-required"],
@@ -138,6 +138,48 @@ it("previews without writing, then installs the missing global specialties once 
   await preview();
   await expect.element(install()).toBeDisabled();
   expect(team.writes).toHaveLength(8);
+});
+
+it("prefers a full-access Codex orchestrator over OMO and upgrades installed defaults only on request", async () => {
+  using team = directory();
+  await using _app = await openWorkflowApp({
+    route,
+    providers: [
+      { ...CODEX_PROVIDER, instanceId: "omo", driver: "omo", models: [model("cox/gpt-6.3-astra")] },
+      { ...CODEX_PROVIDER, instanceId: "office-codex" },
+    ],
+    settings: {
+      providerInstances: {
+        omo: { driver: "omo", enabled: true },
+        "office-codex": { driver: "codex", enabled: true },
+      },
+    },
+  });
+  await preview();
+  await install().click();
+  await expect.element(button("Edit QA")).toBeVisible();
+  const leader = team.snapshot.globals.find((r) => r.specialty === "orchestrator");
+  expect(leader).toMatchObject({
+    model: { instanceId: "office-codex" },
+    runtimeMode: "full-access",
+  });
+  if (!leader) throw new Error("Missing orchestrator");
+  await button("Edit Orchestrator").click();
+  await combo("Provider").selectOptions("omo");
+  await page.getByText(/^Run settings/).click();
+  await combo("Permissions").selectOptions("approval-required");
+  await button("Save").click();
+  await expect.element(button("Edit Orchestrator")).toBeVisible();
+  await preview();
+  await expect.element(install()).toBeDisabled();
+  await page.getByRole("checkbox", { name: "Upgrade original presets", exact: true }).click();
+  await install().click();
+  await expect
+    .poll(() => team.snapshot.globals.find((r) => r.id === leader.id))
+    .toMatchObject({
+      model: leader.model,
+      runtimeMode: "full-access",
+    });
 });
 
 it("requires opt-in for original profiles, preserves their IDs and manual settings and skips edited profiles", async () => {
@@ -183,7 +225,7 @@ it("requires opt-in for original profiles, preserves their IDs and manual settin
     specialty: "orchestrator",
     model: original.model,
     budget: 4321,
-    runtimeMode: "approval-required",
+    runtimeMode: "full-access",
   });
   expect(upgraded?.shortcuts.map((s) => s.id)).toEqual(original.shortcuts.map((s) => s.id));
   expect(team.snapshot.globals.find((r) => r.id === edited.id)).toEqual(edited);

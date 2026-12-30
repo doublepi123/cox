@@ -158,8 +158,8 @@ export const en = {
   "Add missing agents to all projects. Existing agents stay unchanged unless you select an upgrade.":
     "Add missing agents to all projects. Existing agents stay unchanged unless you select an upgrade.",
   "Upgrade original presets": "Upgrade original presets",
-  "Upgrades replace the original role, instructions and quick actions. Custom settings and assignments are kept.":
-    "Upgrades replace the original role, instructions and quick actions. Custom settings and assignments are kept.",
+  "Upgrades refresh original presets. A supervised OMO Orchestrator with the original instructions and actions switches to Codex with full access. Assignments are kept.":
+    "Upgrades refresh original presets. A supervised OMO Orchestrator with the original instructions and actions switches to Codex with full access. Assignments are kept.",
   "{count} new · {upgrades} upgrades": "{count} new · {upgrades} upgrades",
   "No changes to install.": "No changes to install.",
   "Not enough room for the default team. Remove a global agent or add roles individually.":

@@ -154,8 +154,8 @@ export const zh = {
   "Add missing agents to all projects. Existing agents stay unchanged unless you select an upgrade.":
     "将缺少的成员添加到所有项目。除非勾选升级，否则不会改动已有成员。",
   "Upgrade original presets": "升级未修改的旧版预设",
-  "Upgrades replace the original role, instructions and quick actions. Custom settings and assignments are kept.":
-    "升级会更新旧版分工、职责和快捷操作，保留自定义设置和已分配的任务。",
+  "Upgrades refresh original presets. A supervised OMO Orchestrator with the original instructions and actions switches to Codex with full access. Assignments are kept.":
+    "升级会更新旧版预设。若受监督的 OMO 统筹仍使用原版职责和快捷操作，将切换为 Codex 完全访问。已分配的任务不变。",
   "{count} new · {upgrades} upgrades": "新增 {count} 个 · 升级 {upgrades} 个",
   "No changes to install.": "没有需要安装的变更。",
   "Not enough room for the default team. Remove a global agent or add roles individually.":

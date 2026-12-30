@@ -55,6 +55,7 @@ export function agentModels(roster: Roster) {
       .filter((m) => !m.isLegacy)
       .map((m) => ({
         selection: createModelSelection(agent.instanceId, m.slug),
+        driver: agent.driverKind,
         name: `${agent.displayName} · ${m.name}`,
         identifiers: [m.slug, m.name, ...(m.aliases ?? [])].join(" ").replaceAll("_", "-"),
         modes,
@@ -87,12 +88,20 @@ export function specialistRoute(
       return [
         {
           ...candidate,
+          leaderRank:
+            specialty !== "orchestrator" || manual.model !== undefined
+              ? 0
+              : !candidate.modes.includes(mode)
+                ? 2
+                : candidate.driver === "codex"
+                  ? 0
+                  : 1,
           rank: rank === -1 ? familiesForRole.length : rank,
           order: preferred ? 0 : candidate.isDefault ? 1 : 2,
         },
       ];
     })
-    .sort((a, b) => a.rank - b.rank || a.order - b.order);
+    .sort((a, b) => a.leaderRank - b.leaderRank || a.rank - b.rank || a.order - b.order);
   const withEffort = (selection: ModelSelection) => {
     const descriptor = reasoningFor(roster, selection);
     if (!descriptor) return selection;

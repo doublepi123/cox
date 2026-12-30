@@ -94,7 +94,7 @@ export function AgentTeamPreview({
                 </span>
                 <span id={upgradeDescription} className="text-muted-foreground">
                   {t(
-                    "Upgrades replace the original role, instructions and quick actions. Custom settings and assignments are kept.",
+                    "Upgrades refresh original presets. A supervised OMO Orchestrator with the original instructions and actions switches to Codex with full access. Assignments are kept.",
                   )}
                 </span>
               </span>
@@ -124,7 +124,7 @@ export function AgentTeamPreview({
                       <span className="grid min-w-0 flex-1 gap-1 text-sm wrap-anywhere">
                         <span className="flex flex-wrap items-center gap-2">
                           <span className="font-medium">
-                            {action === "upgrade"
+                            {action === "upgrade" && row.previous.name !== role.name
                               ? `${row.previous.name} → ${role.name}`
                               : role.name}
                             {action === "keep" && role.name !== t(title) ? ` · ${t(title)}` : null}

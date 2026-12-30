@@ -28,7 +28,7 @@ export const specialists = {
   orchestrator: {
     title: "Orchestrator",
     icon: NetworkIcon,
-    mode: "approval-required",
+    mode: "full-access",
     concurrency: 1,
     en: {
       instructions:

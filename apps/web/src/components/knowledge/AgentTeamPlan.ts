@@ -5,7 +5,7 @@ import type { useTranslation } from "~/i18n";
 import { randomUUID } from "~/lib/utils";
 import type { useAgentOptions } from "./AgentDirectory";
 import { presetProfile } from "./AgentPresets";
-import { specialistRoute } from "./AgentRouting";
+import { sameModel, specialistRoute } from "./AgentRouting";
 import { specialists } from "./AgentSpecialists";
 
 const legacyProfiles = {
@@ -56,6 +56,47 @@ export function defaultTeamPlan(
 ): readonly TeamRow[] {
   return TaskSpecialty.literals.map((specialty): TeamRow => {
     const existing = roster.roles.find((role) => role.specialty === specialty);
+    if (
+      existing &&
+      specialty === "orchestrator" &&
+      existing.runtimeMode === "approval-required" &&
+      existing.model &&
+      roster.agents.some(
+        (a) => a.instanceId === existing.model?.instanceId && a.driverKind === "omo",
+      )
+    ) {
+      const preset = specialists.orchestrator;
+      const original = [preset.en, preset.zh].some(
+        ({ instructions, actions }) =>
+          existing.instructions === instructions &&
+          existing.shortcuts.length === actions.length &&
+          actions.every(
+            ([name, text], index) =>
+              existing.shortcuts[index]?.name === name && existing.shortcuts[index]?.text === text,
+          ),
+      );
+      const route = specialistRoute(roster, specialty, { runtimeMode: "full-access" });
+      if (
+        original &&
+        route.model &&
+        roster.agents.some(
+          (a) => a.instanceId === route.model?.instanceId && a.driverKind === "codex",
+        )
+      ) {
+        return {
+          action: "upgrade",
+          previous: existing,
+          specialty,
+          role: {
+            ...existing,
+            ...route,
+            fallbacks: (existing.fallbacks ?? route.fallbacks).filter(
+              (m) => !sameModel(m, route.model),
+            ),
+          },
+        };
+      }
+    }
     if (existing) return { action: "keep", specialty, role: existing };
     const [name, fingerprint] = legacyProfiles[specialty];
     const previous = roster.roles.find((role) => !role.specialty && role.name === name);
@@ -79,10 +120,6 @@ export function defaultTeamPlan(
         },
       };
     }
-    const runtimeMode =
-      specialty === "orchestrator" && previous.runtimeMode === "full-access"
-        ? "approval-required"
-        : previous.runtimeMode;
     return {
       action: "upgrade",
       previous,
@@ -92,7 +129,7 @@ export function defaultTeamPlan(
         ...profile,
         specialty,
         ...specialistRoute(roster, specialty, {
-          runtimeMode,
+          runtimeMode: previous.runtimeMode,
           ...(previous.model ? { model: previous.model } : {}),
           ...(previous.fallbacks ? { fallbacks: previous.fallbacks } : {}),
         }),
