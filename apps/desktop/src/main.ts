@@ -3408,6 +3408,9 @@ async function start() {
                   request.action.kind === "native"
                     ? request.action.command.op
                     : request.action.kind,
+                  request.action.kind === "press" && process.platform === "darwin"
+                    ? request.action.keys
+                    : undefined,
                 ) ||
                 (detail.message ?? ""),
               state: failedState,

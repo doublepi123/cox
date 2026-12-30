@@ -18,6 +18,7 @@ import {
   validProcessId,
   type ProcessStartReader,
 } from "./app-identity.ts";
+import { isGoToFolderShortcut } from "./folder-shortcut.ts";
 import { fillComputerForm } from "./form.ts";
 import {
   asComputerRecord,
@@ -1405,6 +1406,21 @@ export class ComputerExecutor {
       try {
         await this.waitPanelActive(active);
         checkLive();
+        // No Mac window can safely receive this background chord. Refuse
+        // before enumerating windows or waiting for idle. Do not redirect
+        // it to a menu, a guessed sheet or another input channel.
+        if (
+          (this.options.platform ?? process.platform) === "darwin" &&
+          request.action.kind === "press" &&
+          this.delivery(request.action.delivery) === "background" &&
+          isGoToFolderShortcut(request.action.keys)
+        )
+          throw {
+            code: "background-unavailable",
+            message: "The Go to Folder shortcut can change keyboard focus. No keys were sent.",
+            recovery:
+              "Do not retry the shortcut. Inspect the existing picker once. If the requested selection cannot be verified there, let the user navigate manually or ask once for explicit foreground on this picker. Never automatically activate it.",
+          };
         const safeMacWrite =
           backgroundInput.has(request.action.kind) &&
           (await this.safeMacActiveElementWrite(request, checkLive));
@@ -2287,13 +2303,7 @@ export class ComputerExecutor {
     if (delivery === "background" && (this.options.platform ?? process.platform) === "darwin")
       throw {
         code: "background-unavailable",
-        message:
-          action.kind === "press" &&
-          action.keys.some((key) => key.toLowerCase() === "g") &&
-          action.keys.some((key) => /^(cmd|command|meta)$/i.test(key)) &&
-          action.keys.some((key) => /^shift$/i.test(key))
-            ? "Go to Folder requires the focused file picker. No keys were sent. Stop and let the user select the folder or explicitly choose foreground for this picker."
-            : "This macOS input path can borrow keyboard focus, so Cox did not send it.",
+        message: "This macOS input path can borrow keyboard focus, so Cox did not send it.",
         recovery:
           "Use a safe background action or an already shared tab. Stop unless the user explicitly chose foreground for this required step.",
       };
