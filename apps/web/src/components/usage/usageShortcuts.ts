@@ -2,17 +2,25 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 import type { UsageChartMetric } from "./UsageProviderChart";
 import { resolveShortcutCommand, type ShortcutEventLike } from "../../keybindings";
 
-export type UsageMetric = UsageChartMetric | "channels" | "limits";
+export type UsageMetric = UsageChartMetric | "limits";
+export const USAGE_SHORTCUTS = {
+  cost: { value: "cost", label: "Cost", command: "usage.cost" },
+  tokens: { value: "tokens", label: "Tokens", command: "usage.tokens" },
+  limits: { value: "limits", label: "Limits", command: "usage.limits" },
+} as const satisfies Record<
+  UsageMetric,
+  {
+    value: UsageMetric;
+    label: string;
+    command: KeybindingCommand;
+  }
+>;
+
 export const METRIC_OPTIONS = [
-  { value: "cost", label: "Cost", command: "usage.cost" },
-  { value: "tokens", label: "Tokens", command: "usage.tokens" },
-  { value: "channels", label: "Channels", command: null },
-  { value: "limits", label: "Limits", command: "usage.limits" },
-] as const satisfies readonly {
-  value: UsageMetric;
-  label: string;
-  command: KeybindingCommand | null;
-}[];
+  USAGE_SHORTCUTS.cost,
+  USAGE_SHORTCUTS.tokens,
+  USAGE_SHORTCUTS.limits,
+] as const;
 
 export const WINDOW_OPTIONS = [
   { days: 1, label: "Past 24h", command: "usage.period.day" },

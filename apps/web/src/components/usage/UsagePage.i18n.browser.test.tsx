@@ -8,7 +8,7 @@ import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { UsagePage } from "./UsagePage";
 import "../../index.css";
 
-const state = vi.hoisted(() => ({ tokens: 0 }));
+const state = vi.hoisted(() => ({ tokens: 0, channels: true }));
 
 vi.mock("../../state/usage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/usage")>()),
@@ -69,28 +69,30 @@ vi.mock("../../state/usage", async (importOriginal) => ({
                 contractVersion: USAGE_CONTRACT_VERSION,
                 sources: [],
                 buckets: [],
-                modelChannels: [
-                  {
-                    instanceId: "agent",
-                    provider: "claude",
-                    serviceId: "backup",
-                    serviceName: "Backup",
-                    channelId: "beta-pool",
-                    channelName: "Beta pool",
-                    model: "same-id",
-                    attempts: 2,
-                    successes: 1,
-                    failovers: 1,
-                    successfulFailovers: 1,
-                    outputs: 1,
-                    firstOutputMs: 32,
-                    elapsedMs: 250,
-                    totalTokens: 42,
-                    reportedAttempts: 1,
-                    pricedAttempts: 1,
-                    costUsd: 0.25,
-                  },
-                ],
+                modelChannels: !state.channels
+                  ? []
+                  : [
+                      {
+                        instanceId: "agent",
+                        provider: "claude",
+                        serviceId: "backup",
+                        serviceName: "Backup",
+                        channelId: "beta-pool",
+                        channelName: "Beta pool",
+                        model: "same-id",
+                        attempts: 2,
+                        successes: 1,
+                        failovers: 1,
+                        successfulFailovers: 1,
+                        outputs: 1,
+                        firstOutputMs: 32,
+                        elapsedMs: 250,
+                        totalTokens: 42,
+                        reportedAttempts: 1,
+                        pricedAttempts: 1,
+                        costUsd: 0.25,
+                      },
+                    ],
               },
             },
           ];
@@ -119,15 +121,79 @@ async function mobileViewport() {
   return { [Symbol.asyncDispose]: () => page.viewport(414, 896) };
 }
 
+function usageSelection(saved: string | null) {
+  const key = "cox:usage-page-preferences:v1";
+  const previous = localStorage.getItem(key);
+  if (saved === null) localStorage.removeItem(key);
+  else localStorage.setItem(key, saved);
+  return {
+    [Symbol.dispose]() {
+      state.tokens = 0;
+      state.channels = true;
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    },
+  };
+}
+
+it("opens channels first and keeps the session chart separate when changed and reopened", async () => {
+  using _language = chineseLanguage();
+  using _selection = usageSelection(null);
+  state.tokens = 123;
+  await page.viewport(1280, 850);
+  try {
+    const usage = (
+      <AppAtomRegistryProvider>
+        <UsagePage />
+      </AppAtomRegistryProvider>
+    );
+    {
+      await using _screen = await render(usage);
+      const navigation = page.getByRole("group", { name: "用量视图" });
+      expect(navigation.element().querySelectorAll("button")).toHaveLength(3);
+      await expect.element(page.getByRole("heading", { name: "模型渠道" })).toBeVisible();
+      await expect.element(page.getByRole("button", { name: /令牌.*42/ })).toBeVisible();
+      await navigation.getByRole("button", { name: "总览" }).click();
+      const cards = page.getByRole("group", { name: "用量指标" });
+      await expect.element(cards.getByRole("button", { name: /令牌.*123/ })).toBeVisible();
+      await cards.getByRole("button", { name: /费用.*2\.00/ }).click();
+      await expect.element(page.getByRole("heading", { name: "每日费用" })).toBeVisible();
+    }
+    await using _reopened = await render(usage);
+    await expect.element(page.getByRole("heading", { name: "每日费用" })).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "模型渠道" })).not.toBeInTheDocument();
+  } finally {
+    await page.viewport(414, 896);
+  }
+});
+
+it("falls back to session usage without channels and allows inspecting the empty channel view", async () => {
+  using _language = chineseLanguage();
+  using _selection = usageSelection('{"metric":"channels","windowDays":1}');
+  state.tokens = 123;
+  state.channels = false;
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <UsagePage />
+    </AppAtomRegistryProvider>,
+  );
+  await expect.element(page.getByRole("heading", { name: "每小时处理的令牌" })).toBeVisible();
+  await page.getByRole("button", { name: "渠道", exact: true }).click();
+  await expect.element(page.getByText(/当前范围没有渠道请求/)).toBeVisible();
+});
+
 it("localizes the mobile limits header, filters and empty state", async () => {
   using _language = chineseLanguage();
+  using _selection = usageSelection('{"metric":"limits","windowDays":30}');
   await using _viewport = await mobileViewport();
   await using _screen = await render(
     <AppAtomRegistryProvider>
       <UsagePage />
     </AppAtomRegistryProvider>,
   );
-  await expect.element(page.getByRole("combobox", { name: "用量指标" })).toHaveTextContent("额度");
+  await expect
+    .element(page.getByRole("button", { name: "额度" }))
+    .toHaveAttribute("aria-pressed", "true");
   await expect.element(page.getByText("所有环境", { exact: true })).toBeVisible();
   await expect.element(page.getByText("所有提供商", { exact: true })).toBeVisible();
   await expect.element(page.getByText("连接环境后即可查看额度。", { exact: true })).toBeVisible();
@@ -135,8 +201,8 @@ it("localizes the mobile limits header, filters and empty state", async () => {
     setLanguagePreference("en");
   });
   await expect
-    .element(page.getByRole("combobox", { name: "Usage metric" }))
-    .toHaveTextContent("Limits");
+    .element(page.getByRole("button", { name: "Limits" }))
+    .toHaveAttribute("aria-pressed", "true");
   await expect.element(page.getByText("All environments", { exact: true })).toBeVisible();
 });
 
@@ -162,13 +228,14 @@ it("keeps historical model figures and filters on screen on mobile", async () =>
     const provider = page.getByText("所有提供商", { exact: true }).element();
     expect(provider.scrollWidth).toBeLessThanOrEqual(provider.clientWidth);
     expect(provider.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    await page.getByText("用量构成", { exact: true }).click();
     await expect.element(page.getByText("缓存读取", { exact: true })).toBeVisible();
     await expect.element(page.getByText("缓存写入", { exact: true })).toBeVisible();
     await expect.element(page.getByRole("heading", { name: "模型渠道" })).not.toBeInTheDocument();
-    await page.getByRole("button", { name: /查看渠道/ }).click();
+    await page.getByRole("button", { name: "渠道", exact: true }).click();
     await expect
-      .element(page.getByRole("combobox", { name: "用量指标" }))
-      .toHaveTextContent("渠道");
+      .element(page.getByRole("button", { name: "渠道", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
     expect(JSON.parse(localStorage.getItem(preferenceKey) ?? "{}")).toMatchObject({
       metric: "channels",
       windowDays: 1,
@@ -193,8 +260,7 @@ it("keeps historical model figures and filters on screen on mobile", async () =>
     await expect.element(page.getByRole("definition").filter({ hasText: "32 ms" })).toBeVisible();
     await expect.element(page.getByText("1 (100.0%)", { exact: true })).toBeVisible();
     await expect.element(page.getByText("1 (50.0%)", { exact: true })).toBeVisible();
-    await page.getByRole("combobox", { name: "用量指标" }).click();
-    await page.getByRole("option", { name: "令牌" }).click();
+    await page.getByRole("button", { name: "总览", exact: true }).click();
     await button.click();
     await expect
       .element(

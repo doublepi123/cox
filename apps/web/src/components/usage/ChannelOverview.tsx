@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { useFormattingLocale, useTranslation } from "../../i18n";
 import { cn } from "../../lib/utils";
+import { UsageMetricButton } from "./UsageMetricButton";
 import { channelTotals, groupedChannels, type ChannelRow } from "./usageChannelMetrics";
 import { metrics, trendLabel, trendValue, type TrendMetric } from "./channelSeries";
 import { ChannelTrend } from "./ChannelTrend";
@@ -11,14 +12,19 @@ export function ChannelOverview({
   rows,
   window,
   hour12,
+  trend,
+  onTrendChange,
 }: {
   readonly rows: readonly ChannelRow[];
   readonly window: UsageSummaryInput;
   readonly hour12: boolean;
+  readonly trend: TrendMetric | undefined;
+  readonly onTrendChange: ((metric: TrendMetric) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const locale = useFormattingLocale();
-  const [metric, setMetric] = useState<TrendMetric>("attempts");
+  const [localTrend, setLocalTrend] = useState<TrendMetric>("attempts");
+  const metric = trend ?? localTrend;
   const [expanded, setExpanded] = useState(true);
   const [chosen, setChosen] = useState<readonly string[]>([]);
   const [query, setQuery] = useState("");
@@ -63,30 +69,23 @@ export function ChannelOverview({
         className="grid grid-cols-2 gap-1 border-y py-2 @2xl/channels:grid-cols-5"
       >
         {metrics.map(([key, label]) => (
-          <button
-            type="button"
+          <UsageMetricButton
             key={key}
-            aria-pressed={available && metric === key}
+            label={t(label)}
+            value={trendLabel(trendValue(total, key), key, locale)}
+            selected={metric === key}
             disabled={!available}
             onClick={() => {
-              setMetric(key);
+              if (onTrendChange) onTrendChange(key);
+              else setLocalTrend(key);
               setExpanded(true);
             }}
-            className={cn(
-              "min-w-0 rounded-lg px-3 py-2 text-left enabled:hover:bg-muted/70 @max-2xl/channels:py-1.5 @max-2xl/channels:last:col-span-2 @max-2xl/channels:last:flex @max-2xl/channels:last:items-center @max-2xl/channels:last:justify-between",
-              available && metric === key && "bg-muted",
-            )}
-          >
-            <span className="block text-xs text-muted-foreground">{t(label)}</span>
-            <span className="block text-xl font-semibold tabular-nums wrap-anywhere">
-              {trendLabel(trendValue(total, key), key, locale)}
-            </span>
-            {key === "cost" && total.pricedAttempts < total.reportedAttempts && (
-              <span className="text-xs text-orange-800 dark:text-orange-300">
-                {t("{count} unpriced", { count: total.reportedAttempts - total.pricedAttempts })}
-              </span>
-            )}
-          </button>
+            note={
+              key === "cost" && total.pricedAttempts < total.reportedAttempts
+                ? t("{count} unpriced", { count: total.reportedAttempts - total.pricedAttempts })
+                : undefined
+            }
+          />
         ))}
       </div>
       {available ? (

@@ -11,7 +11,7 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import { CircleAlertIcon, ChevronDownIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -69,7 +69,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { UsageFrame, UsageModalClose } from "./UsageFrame";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -82,23 +81,20 @@ import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { UsageChannels } from "./UsageChannels";
-import { channelTotals, type ChannelRow } from "./usageChannelMetrics";
-import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
-import { UsageShareBar } from "./UsageShareBar";
+import { UsageMetricButton } from "./UsageMetricButton";
+import { UsageModelDialog } from "./UsageModelDialog";
+import { UsageComposition } from "./UsageComposition";
 import {
   breakdownHourLabel,
-  costTypeSegments,
   modelShare,
   sortModelsByTokens,
-  speedCostSegments,
-  tokenTypeSegments,
   usageWindowEndpoints,
 } from "./usageBreakdown";
 import {
   METRIC_OPTIONS,
+  USAGE_SHORTCUTS,
   WINDOW_OPTIONS,
   resolveUsageShortcut,
-  type UsageMetric,
 } from "./usageShortcuts";
 import {
   PROVIDER_ORDER,
@@ -112,9 +108,11 @@ import {
   type UsagePagePreferences,
 } from "./usagePagePreferences";
 
-function isUsageMetric(value: string | null | undefined): value is UsageMetric {
-  return METRIC_OPTIONS.some((option) => option.value === value);
-}
+const views = [
+  { value: "overview", label: "Overview" },
+  { value: "channels", label: "Channels" },
+  { value: "limits", label: "Limits" },
+] as const;
 
 function isUsageWindowDays(value: number): value is UsagePagePreferences["windowDays"] {
   return WINDOW_OPTIONS.some((option) => option.days === value);
@@ -186,16 +184,19 @@ export function UsagePage({
 }) {
   const { t } = useTranslation();
   const locale = useFormattingLocale() ?? new Intl.DateTimeFormat().resolvedOptions().locale;
-  const [preferences, setPreferences] = useState(() => {
+  const [preferences, setPreferences] = useState<
+    Omit<UsagePagePreferences, "view"> & { readonly view: UsagePagePreferences["view"] | null }
+  >(() => {
     const saved = readUsagePagePreferences();
-    return initialEnvironmentId ? { ...saved, metric: "tokens" as const } : saved;
+    if (initialEnvironmentId)
+      return { ...saved, view: "overview" as const, metric: "tokens" as const };
+    return { ...saved, view: saved.view === "channels" ? null : saved.view };
   });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
   const shortcutTitle = (
     option: (typeof METRIC_OPTIONS)[number] | (typeof WINDOW_OPTIONS)[number],
   ) => {
-    if (!option.command) return t(option.label);
     const shortcut = shortcutLabelForCommand(keybindings, option.command, {
       context: { usagePageOpen: true },
     });
@@ -210,8 +211,7 @@ export function UsagePage({
     ),
   }));
   const metric = preferences.metric;
-  const [channelMetric, setChannelMetric] = useState<"tokens" | "cost">("tokens");
-  const showingLimits = metric === "limits";
+  const showingLimits = preferences.view === "limits";
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
@@ -241,6 +241,8 @@ export function UsagePage({
         : [{ environment, channel }],
     ),
   );
+  const view =
+    preferences.view ?? (channels.length > 0 || shown === null ? "channels" : "overview");
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
@@ -266,7 +268,7 @@ export function UsagePage({
   );
 
   const updatePreferences = (patch: Partial<UsagePagePreferences>) => {
-    const nextPreferences = { ...preferences, ...patch };
+    const nextPreferences: UsagePagePreferences = { ...preferences, view, ...patch };
     setPreferences(nextPreferences);
     saveUsagePagePreferences(nextPreferences);
   };
@@ -278,12 +280,12 @@ export function UsagePage({
       window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
     });
   };
-  const selectMetric = (nextMetric: UsageMetric) => {
-    if (nextMetric === "channels" && (metric === "cost" || metric === "tokens"))
-      setChannelMetric(metric);
-    if (nextMetric === "limits") setLimitsNow(Date.now());
-    updatePreferences({ metric: nextMetric });
+  const selectView = (nextView: UsagePagePreferences["view"]) => {
+    if (nextView === "limits") setLimitsNow(Date.now());
+    updatePreferences({ view: nextView });
   };
+  const selectMetric = (nextMetric: UsagePagePreferences["metric"]) =>
+    updatePreferences({ view: "overview", metric: nextMetric });
   const refreshLimits = (automatic = false) =>
     // Settled so the timestamp still advances when a refresh throws.
     settlePromise(() =>
@@ -333,7 +335,8 @@ export function UsagePage({
 
     event.preventDefault();
     event.stopPropagation();
-    if (metricOption) selectMetric(metricOption.value);
+    if (metricOption?.value === "limits") selectView("limits");
+    else if (metricOption) selectMetric(metricOption.value);
     if (periodOption && !showingLimits) selectWindow(periodOption.days);
   });
 
@@ -404,7 +407,7 @@ export function UsagePage({
 
   const windowLabel = t("{start} to {end}", usageWindowEndpoints(shownWindow, locale, hour12));
   const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 py-2 @2xl/usage-header:grid-cols-[minmax(0,1fr)_auto] @4xl/usage-header:flex">
+    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2 @4xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel="Usage breadcrumb" className="min-w-0">
         <WorkspaceBreadcrumbItem>
           <h1>{t("Usage")}</h1>
@@ -440,92 +443,78 @@ export function UsagePage({
           {windowLabel}
         </span>
       ) : null}
-      <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
-        {/* Limits are always current, so they have no period. The period sits before the metric
-            tabs so dropping it never moves them. */}
-        {showingLimits ? null : (
+      <div className="col-span-2 row-start-2 flex min-w-0 items-center justify-between gap-2 @4xl/usage-header:ms-auto @4xl/usage-header:shrink-0">
+        {!showingLimits && (
+          <>
+            <div className="hidden @4xl/usage-header:block">
+              <ToggleGroup
+                aria-label={t("Usage period")}
+                value={[String(windowDays)]}
+                onValueChange={([value]) => {
+                  if (value) selectWindow(Number(value));
+                }}
+              >
+                {WINDOW_OPTIONS.map((option) => (
+                  <Toggle
+                    key={option.days}
+                    value={String(option.days)}
+                    title={shortcutTitle(option)}
+                  >
+                    {t(option.label)}
+                  </Toggle>
+                ))}
+              </ToggleGroup>
+            </div>
+            <div className="flex min-w-0 @4xl/usage-header:hidden">
+              <Select
+                value={String(windowDays)}
+                onValueChange={(value) => selectWindow(Number(value))}
+              >
+                <SelectTrigger fit aria-label={t("Usage period")} size="compact" variant="ghost">
+                  <SelectValue>
+                    {t(WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label ?? "")}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="start" alignItemWithTrigger={false}>
+                  {WINDOW_OPTIONS.map((option) => (
+                    <SelectItem
+                      key={option.days}
+                      value={String(option.days)}
+                      title={shortcutTitle(option)}
+                    >
+                      {t(option.label)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          </>
+        )}
+        <div className="ms-auto shrink-0">
           <ToggleGroup
-            aria-label={t("Usage period")}
-            variant="segmented"
-            value={[String(windowDays)]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value) selectWindow(Number(value));
+            aria-label={t("Usage view")}
+            value={[view]}
+            onValueChange={([value]) => {
+              const option = views.find((item) => item.value === value);
+              if (option) selectView(option.value);
             }}
           >
-            {WINDOW_OPTIONS.map((option) => (
-              <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
+            {views.map((option) => (
+              <Toggle
+                key={option.value}
+                value={option.value}
+                wide
+                title={
+                  option.value === "limits" ? shortcutTitle(USAGE_SHORTCUTS.limits) : undefined
+                }
+              >
                 {t(option.label)}
               </Toggle>
             ))}
           </ToggleGroup>
-        )}
-        <ToggleGroup
-          aria-label={t("Usage metric")}
-          variant="segmented"
-          value={[metric]}
-          onValueChange={(next) => {
-            const value = next[0];
-            if (isUsageMetric(value)) selectMetric(value);
-          }}
-        >
-          {METRIC_OPTIONS.map((option) => (
-            <Toggle key={option.value} value={option.value} title={shortcutTitle(option)}>
-              {t(option.label)}
-            </Toggle>
-          ))}
-        </ToggleGroup>
-        <Button
-          onClick={refreshWindow}
-          aria-label={t(showingLimits ? "Refresh limits" : "Refresh usage")}
-          aria-busy={isRefreshing}
-          disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
-          size="icon-sm"
-          variant="ghost"
-        >
-          <RefreshIcon size="sm" refreshing={isRefreshing} />
-        </Button>
+        </div>
       </div>
-      <div className="flex shrink-0 items-center justify-between gap-1 @2xl/usage-header:justify-end @4xl/usage-header:hidden">
-        {showingLimits ? null : (
-          <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
-            <SelectTrigger fit aria-label={t("Usage period")} size="compact" variant="ghost">
-              <SelectValue>
-                {t(WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label ?? "")}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {WINDOW_OPTIONS.map((option) => (
-                <SelectItem
-                  key={option.days}
-                  value={String(option.days)}
-                  title={shortcutTitle(option)}
-                >
-                  {t(option.label)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        )}
-        <Select
-          value={metric}
-          onValueChange={(value) => {
-            if (isUsageMetric(value)) selectMetric(value);
-          }}
-        >
-          <SelectTrigger fit aria-label={t("Usage metric")} size="compact" variant="ghost">
-            <SelectValue>
-              {t(METRIC_OPTIONS.find((option) => option.value === metric)?.label ?? "")}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {METRIC_OPTIONS.map((option) => (
-              <SelectItem key={option.value} value={option.value} title={shortcutTitle(option)}>
-                {t(option.label)}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+      <div className="col-start-2 row-start-1">
         <Button
           onClick={refreshWindow}
           aria-label={t(showingLimits ? "Refresh limits" : "Refresh usage")}
@@ -551,18 +540,14 @@ export function UsagePage({
             "@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b",
             globalThis.window.coxDesktop?.windowKind === "usage"
               ? "min-h-[var(--workspace-topbar-height)] ps-[var(--workspace-controls-left)] pe-[var(--workspace-controls-right)]"
-              : "ps-5 pe-2",
+              : "ps-3 pe-2 sm:ps-5",
           )}
         >
           {topbarContent}
           <UsageModalClose />
         </header>
 
-        <ScrollArea
-          key={metric === "channels" ? "channels" : "overview"}
-          sizing="flex"
-          observeContent
-        >
+        <ScrollArea key={view} sizing="flex" observeContent>
           <WorkspacePageContainer width="wide">
             {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
@@ -596,10 +581,12 @@ export function UsagePage({
                   </p>
                 ))}
               </div>
-            ) : metric === "channels" ? (
+            ) : view === "channels" ? (
               <UsageChannels
                 rows={channels}
-                metric={channelMetric}
+                metric={(preferences.channelTrend ?? metric) === "cost" ? "cost" : "tokens"}
+                trend={preferences.channelTrend ?? metric}
+                onTrendChange={(channelTrend) => updatePreferences({ channelTrend })}
                 multipleEnvironments={shown.environments.length > 1}
                 window={shownWindow}
                 hour12={hour12}
@@ -609,14 +596,15 @@ export function UsagePage({
             ) : (
               <UsageOverview
                 merged={merged}
-                channels={channels}
-                onViewChannels={() => selectMetric("channels")}
+                onSelectMetric={selectMetric}
+                costTitle={shortcutTitle(USAGE_SHORTCUTS.cost)}
+                tokenTitle={shortcutTitle(USAGE_SHORTCUTS.tokens)}
                 shownWindow={shownWindow}
                 hour12={hour12}
                 days={days}
                 hours={hours}
                 showingKept={showingKept}
-                metric={metric === "tokens" ? "tokens" : "cost"}
+                metric={metric}
                 selectedEnvironments={selectedEnvironments}
                 hiddenProviders={hiddenProviders}
                 refreshingUsage={refreshingUsage}
@@ -627,11 +615,11 @@ export function UsagePage({
           </WorkspacePageContainer>
         </ScrollArea>
       </div>
-      {showingLimits || metric === "channels" ? null : (
+      {view === "overview" && (
         <UsageModelDialogHost
           models={merged.models}
           environments={shown?.environments ?? selectedEnvironments}
-          metric={metric === "tokens" ? "tokens" : "cost"}
+          metric={metric}
           chartWindow={{
             days,
             hours,
@@ -658,8 +646,9 @@ export function UsagePage({
 }
 
 function UsageOverview({
-  channels,
-  onViewChannels,
+  onSelectMetric,
+  costTitle,
+  tokenTitle,
   merged,
   shownWindow,
   hour12,
@@ -674,8 +663,9 @@ function UsageOverview({
   onSelectModel,
 }: {
   readonly merged: MergedUsage;
-  readonly channels: readonly ChannelRow[];
-  readonly onViewChannels: () => void;
+  readonly onSelectMetric: (metric: "tokens" | "cost") => void;
+  readonly costTitle: string;
+  readonly tokenTitle: string;
   readonly shownWindow: UsageSummaryInput;
   readonly hour12: boolean;
   readonly days: readonly string[];
@@ -736,7 +726,6 @@ function UsageOverview({
     0,
   );
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
-  const routed = channelTotals(channels);
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
@@ -745,52 +734,58 @@ function UsageOverview({
           {message}
         </p>
       ))}
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-col gap-5">
-          <div className="flex flex-col gap-1">
-            <p
-              className={cn(
-                "text-4xl font-semibold text-foreground tabular-nums",
-                figureClass(loadingPartial),
-              )}
-            >
-              {metric === "cost" ? formatUsd(merged.costUsd) : formatTokens(merged.totalTokens)}
-            </p>
-            <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <span>
-                <span className={figureClass(loadingPartial)}>
-                  {t(merged.sessions === 1 ? "{count} session" : "{count} sessions", {
-                    count: formatCount(merged.sessions),
-                  })}
-                </span>
-                {metric === "cost" && ` · ${t("API estimate")}`}
-              </span>
-              {metric === "cost" && merged.costQuality.unpricedShare > 0 && (
-                <Popover>
-                  <PopoverTrigger
-                    openOnHover
-                    render={<InlineButton tone="muted" />}
-                    aria-label={t("Unpriced usage details")}
-                  >
-                    <InfoIcon className="size-3" aria-hidden />
-                  </PopoverTrigger>
-                  <PopoverPopup side="top" tooltipStyle>
-                    {t("API estimate excludes {share} unpriced records.", {
-                      share: unpricedShare,
-                    })}
-                  </PopoverPopup>
-                </Popover>
-              )}
-            </p>
-          </div>
-
-          {showChatGptSharing ? (
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>{t("ChatGPT shared usage")}</span>
+      <section className="flex min-w-0 flex-col gap-3">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 className="text-base font-semibold">{t("Session usage")}</h2>
+          <span
+            className={cn(
+              "text-xs text-muted-foreground tabular-nums",
+              figureClass(loadingPartial),
+            )}
+          >
+            {t(merged.sessions === 1 ? "{count} session" : "{count} sessions", {
+              count: formatCount(merged.sessions, locale),
+            })}
+          </span>
+          {showChatGptSharing && (
+            <div className="ms-auto flex items-center gap-1 text-xs text-muted-foreground">
+              {t("ChatGPT shared usage")}
               <ChatGptUsageButton size="xs" />
             </div>
-          ) : null}
-
+          )}
+        </div>
+        <div
+          role="group"
+          aria-label={t("Usage metric")}
+          className={cn("grid grid-cols-2 gap-1 border-y py-2", figureClass(loadingPartial))}
+        >
+          <UsageMetricButton
+            label={t("Tokens")}
+            title={tokenTitle}
+            selected={metric === "tokens"}
+            value={formatTokens(merged.totalTokens, locale)}
+            onClick={() => onSelectMetric("tokens")}
+          />
+          <UsageMetricButton
+            label={t("API estimate")}
+            title={costTitle}
+            selected={metric === "cost"}
+            value={
+              merged.costQuality.unpricedShare === 1
+                ? t("Unpriced")
+                : formatUsd(merged.costUsd, locale)
+            }
+            onClick={() => onSelectMetric("cost")}
+          />
+        </div>
+        {merged.costQuality.unpricedShare > 0 && (
+          <p className="text-xs text-amber-800 dark:text-amber-300">
+            {t("API estimate excludes {share} unpriced records.", { share: unpricedShare })}
+          </p>
+        )}
+      </section>
+      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-5">
           {rankedProviders.map((provider) => {
             const totals = merged.providers.find((entry) => entry.provider === provider);
             const share = metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
@@ -890,96 +885,7 @@ function UsageOverview({
         </div>
       </section>
 
-      {channels.length > 0 && (
-        <button
-          type="button"
-          onClick={onViewChannels}
-          className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-y py-2 text-sm hover:bg-muted/50"
-        >
-          <span className="font-medium">{t("Model channels")}</span>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {t("{count} attempts · {rate} success", {
-              count: formatCount(routed.attempts, locale),
-              rate: routed.attempts
-                ? formatPercent(routed.successes / routed.attempts, 1, locale)
-                : "—",
-            })}
-          </span>
-          <span className="ms-auto inline-flex items-center gap-1 text-xs">
-            {t("View channels")}
-            <ChevronDownIcon className="size-4 -rotate-90" />
-          </span>
-        </button>
-      )}
-
-      <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-foreground">{t("Totals")}</h2>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
-          <Metric
-            loading={loadingPartial}
-            label={t("Processed tokens")}
-            value={formatTokens(merged.totalTokens)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={t("Cached input")}
-            value={formatTokens(merged.cachedInputTokens)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={t("Uncached input")}
-            value={formatTokens(merged.uncachedInputTokens)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={t("Output")}
-            value={formatTokens(merged.outputTokens)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={t("Cache savings")}
-            value={
-              merged.costQuality.cacheSavingsStatus === "unavailable"
-                ? t("Unavailable")
-                : merged.costQuality.cacheSavingsStatus === "partial"
-                  ? t("{amount} (partial)", {
-                      amount: formatUsd(merged.costQuality.cacheSavingsUsd),
-                    })
-                  : formatUsd(merged.costQuality.cacheSavingsUsd)
-            }
-          />
-        </dl>
-      </section>
-
-      {merged.totalTokens > 0 ? (
-        <section
-          className={cn("grid gap-x-12 gap-y-8 lg:grid-cols-2", figureClass(loadingPartial))}
-        >
-          {metric === "tokens" ? (
-            <UsageShareBar
-              label={t("Tokens by type")}
-              segments={tokenTypeSegments(merged)}
-              format={(value) => formatTokens(value, locale)}
-            />
-          ) : (
-            <>
-              <UsageShareBar
-                label={t("Cost by type")}
-                segments={costTypeSegments(merged.categoryCost)}
-                format={formatUsd}
-              />
-              {merged.speedCost.fast + merged.speedCost.ultrafast > 0 ? (
-                <UsageShareBar
-                  label={t("Cost by speed")}
-                  segments={speedCostSegments(merged.speedCost)}
-                  format={formatUsd}
-                  aside={<SpeedPremium premiumUsd={merged.speedCost.premium} />}
-                />
-              ) : null}
-            </>
-          )}
-        </section>
-      ) : null}
+      {merged.totalTokens > 0 && <UsageComposition usage={merged} />}
 
       <section className="@container/breakdown flex flex-col gap-3">
         <div className="flex items-center justify-between gap-3">
@@ -1213,27 +1119,6 @@ function ProviderMark({
 
 function figureClass(loading: boolean) {
   return cn("transition-opacity", loading && "opacity-40 delay-150");
-}
-
-function Metric({
-  label,
-  value,
-  loading,
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly loading: boolean;
-}) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd
-        className={cn("text-base font-medium text-foreground tabular-nums", figureClass(loading))}
-      >
-        {value}
-      </dd>
-    </div>
-  );
 }
 
 function UsageCoverageNotice({
@@ -1482,82 +1367,16 @@ function UsageProviderFilter({
 }
 
 function UsageSkeleton() {
-  const { t } = useTranslation();
   return (
-    <>
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-5">
-          <div className="flex flex-col gap-1">
-            <Skeleton width="9rem" height="2.5rem" />
-            <Skeleton width="8rem" height="1rem" />
-          </div>
-          {PROVIDER_ORDER.map((provider) => (
-            <div key={provider} className="flex flex-col gap-1">
-              <div className="flex min-h-5 items-center justify-between gap-4">
-                <span className="flex items-center gap-2">
-                  <Skeleton shape="pill" width="0.5rem" height="0.5rem" />
-                  <Skeleton shape="pill" width="1rem" height="1rem" />
-                  <Skeleton width="5rem" height="0.875rem" />
-                </span>
-                <Skeleton width="3.5rem" height="0.875rem" />
-              </div>
-              <Skeleton width="9rem" height="1rem" />
-            </div>
-          ))}
-        </div>
-
-        <div className="flex flex-col gap-3">
-          <Skeleton width="6rem" height="1.25rem" />
-          <div className="flex flex-col gap-1">
-            <div className="min-w-0 ml-16 h-56">
-              <Skeleton width="100%" height="100%" />
-            </div>
-            <div className="min-w-0 ml-16 h-4">
-              <Skeleton width="100%" height="100%" />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-foreground">{t("Totals")}</h2>
-        <MetricSkeletons
-          labels={["Processed tokens", "Cached input", "Uncached input", "Output", "Cache savings"]}
-        />
-      </section>
-
-      <section className="grid gap-x-12 gap-y-8 lg:grid-cols-2">
-        <div className="flex flex-col gap-2.5">
-          <Skeleton width="7rem" height="1.25rem" />
-          <div className="min-w-0 h-2">
-            <Skeleton width="100%" height="100%" />
-          </div>
-          <Skeleton width="18rem" height="1rem" />
-        </div>
-      </section>
-
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-medium text-foreground">{t("Breakdown")}</h2>
-          <Skeleton shape="card" width="7rem" height="1.75rem" />
-        </div>
-        <div className="min-w-0 h-44">
-          <Skeleton width="100%" height="100%" />
-        </div>
-      </section>
-    </>
-  );
-}
-
-function MetricSkeletons({ labels }: { readonly labels: readonly string[] }) {
-  return (
-    <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
-      {labels.map((label) => (
-        <div key={label} className="flex flex-col gap-0.5">
-          <span className="text-xs text-muted-foreground">{label}</span>
-          <Skeleton width="4rem" height="1.5rem" />
-        </div>
-      ))}
+    <div className="flex flex-col gap-5" aria-busy="true">
+      <Skeleton width="9rem" height="1.5rem" />
+      <div className="grid grid-cols-2 gap-2">
+        <Skeleton shape="card" width="100%" height="4rem" />
+        <Skeleton shape="card" width="100%" height="4rem" />
+      </div>
+      <Skeleton width="100%" height="14rem" />
+      <Skeleton width="100%" height="2.75rem" />
+      <Skeleton width="100%" height="10rem" />
     </div>
   );
 }

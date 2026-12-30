@@ -20,6 +20,7 @@ import {
 import { UsageChannelRow } from "./UsageChannelRow";
 import type { UsageSummaryInput } from "@t3tools/contracts";
 import { ChannelOverview } from "./ChannelOverview";
+import type { TrendMetric } from "./channelSeries";
 
 const pageSize = 12;
 const columns: readonly ChannelColumn[] = ["name", "tokens", "cost", "success", "latency"];
@@ -27,6 +28,8 @@ const columns: readonly ChannelColumn[] = ["name", "tokens", "cost", "success", 
 export function UsageChannels({
   rows,
   metric,
+  trend,
+  onTrendChange,
   multipleEnvironments,
   window,
   hour12 = false,
@@ -35,6 +38,8 @@ export function UsageChannels({
 }: {
   readonly rows: readonly ChannelRow[];
   readonly metric: "tokens" | "cost";
+  readonly trend?: TrendMetric;
+  readonly onTrendChange?: (metric: TrendMetric) => void;
   readonly multipleEnvironments: boolean;
   readonly window?: UsageSummaryInput;
   readonly hour12?: boolean;
@@ -269,7 +274,13 @@ export function UsageChannels({
         )}
       </p>
       {window && view.length > 0 && (
-        <ChannelOverview rows={matches} window={window} hour12={hour12} />
+        <ChannelOverview
+          rows={matches}
+          window={window}
+          hour12={hour12}
+          trend={trend}
+          onTrendChange={onTrendChange}
+        />
       )}
       <div ref={top} className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <ToggleGroup
