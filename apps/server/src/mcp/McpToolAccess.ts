@@ -28,6 +28,7 @@ import {
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import { assertDispatchAllowed, withDispatchPolicy } from "./McpHandoff.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {
   assertFullAccess,
@@ -149,6 +150,7 @@ const liveCaller = <E, R>(
       Effect.flatMap(Option.match({ onNone: () => load, onSome: Effect.succeed })),
     );
     yield* assertLiveCaller(current);
+    yield* assertDispatchAllowed(current);
     return current;
   });
 
@@ -480,6 +482,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
     handlers[name] = (params: unknown) =>
       handle(params).pipe(
+        withDispatchPolicy(name, params),
         Effect.tapError((error) =>
           Effect.gen(function* () {
             const observed = yield* ToolCallFailure;

@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   GitCommandError,
   GuestShareId,
+  TASK_TEAM_WORKFLOW,
   type KnowledgeChange,
   ProjectId,
   ProviderInstanceId,
@@ -596,6 +597,40 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
 
     const offered = yield* launchPi("approval-required");
     expect(offered.launched[0]?.runtimeMode).toBe("approval-required");
+  }),
+);
+
+it.effect.each([
+  [TASK_TEAM_WORKFLOW, 0],
+  ["other", 1],
+] as const)("limits thread launches by the caller's workflow: %s", ([workflow, count]) =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      callerThread: {
+        ...liveThreadShell(ThreadId.make("thread:worker")),
+        workflowRun: {
+          environmentId: EnvironmentId.make("environment"),
+          workflow,
+          runId: "run",
+          step: "work",
+        },
+      },
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const parts = yield* toolkit
+      .handle("cox_thread_launch", { projectId, title: "Worker", modelSelection })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    expect(parts.at(-1)?.result).toMatchObject(
+      count === 0 ? { code: "capability_denied" } : { projectId },
+    );
+    expect(launched).toHaveLength(count);
   }),
 );
 

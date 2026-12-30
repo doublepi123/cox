@@ -14,6 +14,7 @@ import {
   ProviderInstanceId,
   RunId,
   ScheduledTaskError,
+  TASK_TEAM_WORKFLOW,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -926,6 +927,66 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
   ),
 );
 
+const dispatchServer = Layer.merge(layerOrchestratorToolkit, layerThreadToolkit).pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(NodeCrypto.layer),
+  Layer.provide(
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: (id) =>
+        Effect.succeed({
+          ...McpToolAccessTestkit.liveThreadShell(id),
+          workflowRun: {
+            environmentId: scope.environmentId,
+            workflow: id === threadId ? TASK_TEAM_WORKFLOW : "other",
+            runId: "run",
+            step: "work",
+          },
+        }),
+      submitRunOutput: () => Effect.succeed({ runId: RunId.make("result") }),
+    }),
+  ),
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+  Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
+  Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+  Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+  Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+);
+
+it.effect.each([
+  ["delegate_task", { task: "Recursive child" }],
+  ["create_threads", { threads: [{ prompt: "Spawn" }] }],
+  ["schedule_task", { prompt: "Spawn", schedule: { type: "interval", everyMs: 60_000 } }],
+  ["schedule_task", { scheduledTaskId: "existing", enabled: true }],
+  ["cox_thread_send", { threadId: "other", message: "Continue", mode: "restart" }],
+  ["cox_thread_transfer", { action: "fork" }],
+  ["cox_thread_move", { projectId: "other", continuationPrompt: "Restart" }],
+  ["cox_queue", { action: "edit", queuedRunId: "queued", text: "Continue" }],
+  ["run_scheduled_task_now", { taskId: "scheduled" }],
+] as const)("refuses %s from a full-access task team worker", ([name, args]) =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server.callTool({ name, arguments: args });
+    expect(declaredFailure(result)).toMatchObject({ code: "capability_denied" });
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+    Effect.provideService(McpSchema.McpServerClient, client),
+    Effect.provide(dispatchServer),
+  ),
+);
+
+it.effect("lets a task team worker submit its result", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server.callTool({ name: "cox_submit_output", arguments: { json: "{}" } });
+    expect(result.structuredContent).toEqual({ runId: "result" });
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+    Effect.provideService(McpSchema.McpServerClient, client),
+    Effect.provide(dispatchServer),
+  ),
+);
+
 it.effect("refuses act-as-caller tools to a client caller", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -942,21 +1003,7 @@ it.effect("refuses act-as-caller tools to a client caller", () =>
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(declaredFailure(result)).toMatchObject({ code: "thread_credential_required" });
-  }).pipe(
-    Effect.provide(
-      layerOrchestratorToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-        Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provide(dispatchServer)),
 );
 
 const upserts: Array<unknown> = [];
