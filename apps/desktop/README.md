@@ -14,7 +14,7 @@ macOS 开发模式只使用当前检出的修订引擎。首次启用前，在�
 ```sh
 arch="$(node -p 'process.arch')"
 node scripts/build-mac-computer-engine.mjs --arch "$arch" \
-  --output ".cox/desktop-dev/computer-engine/v5.1.81-cox.9/darwin-$arch/senpi-desktop-engine"
+  --output ".cox/desktop-dev/computer-engine/v5.1.81-cox.10/darwin-$arch/senpi-desktop-engine"
 ```
 
 电脑控制需要授权时，直接在当前本地 Cox 窗口确认即可，包括设置和用量窗口。无需先停用鼠标、键盘或切换应用。首次操作同时需要应用访问和前台控制时，Cox 合并为一次确认；同一任务内仍有效的前台授权仅适用于已批准的目标窗口。

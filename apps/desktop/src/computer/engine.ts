@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 
 export const COMPUTER_ENGINE_RELEASE = "v5.1.81";
-export const MAC_COMPUTER_ENGINE_BUILD = `${COMPUTER_ENGINE_RELEASE}-cox.9`;
+export const MAC_COMPUTER_ENGINE_BUILD = `${COMPUTER_ENGINE_RELEASE}-cox.10`;
 const repository = "https://github.com/code-yeongyu/oh-my-openagent/releases/download";
 const engineName = "senpi-desktop-engine";
 
