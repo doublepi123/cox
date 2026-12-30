@@ -224,19 +224,32 @@ it("anchors a plan review to a one-based source line and excludes unrelated chec
   await using screen = await render(<KnowledgeDocumentsView {...props} mutate={mutate} />);
   using _timers = fakeTimers();
   const body = "## Steps\n- [x] Review\n- [ ] Migrate\n## Details\n- [ ] Extra";
-  const editor = screen.getByRole("textbox", { name: "Markdown" });
-  await userEvent.fill(editor, body);
+  const fill = (name: string, value: string) =>
+    act(() => {
+      const input = screen.getByRole("textbox", { name }).element();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        input,
+        value,
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const click = (name: string) =>
+    act(() => (screen.getByRole("button", { name }).element() as HTMLButtonElement).click());
+  await fill("Markdown", body);
   expect(screen.getByRole("progressbar").element()).toHaveAttribute("max", "2");
   expect(screen.getByRole("progressbar").element()).toHaveAttribute("value", "1");
   const offset = body.indexOf("Migrate");
-  const source = editor.element() as HTMLTextAreaElement;
+  const source = screen.getByRole("textbox", { name: "Markdown" }).element() as HTMLTextAreaElement;
   source.setSelectionRange(offset, offset);
-  await screen.getByRole("button", { name: "Comment on line" }).click();
-  await userEvent.fill(screen.getByRole("textbox", { name: "Comment" }), "Document rollback");
-  await screen.getByRole("button", { name: "Add comment" }).click();
-  await expect.element(screen.getByText("Document rollback", { exact: true })).toBeVisible();
+  await click("Comment on line");
+  await fill("Comment", "Document rollback");
+  await act(() => vi.advanceTimersByTime(500));
+  await click("Add comment");
+  expect(screen.getByText("Document rollback", { exact: true }).element()).toBeVisible();
+  await act(() => vi.advanceTimersByTime(500));
   expect(mutate).not.toHaveBeenCalled();
   await act(() => vi.advanceTimersByTime(1_000));
+  expect(mutate).toHaveBeenCalledTimes(1);
   expect(mutate).toHaveBeenCalledWith(
     {
       type: "update",
