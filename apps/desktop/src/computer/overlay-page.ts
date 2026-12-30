@@ -1,5 +1,34 @@
-import type { ComputerPanelSnapshot, DesktopComputerOperationState } from "@t3tools/contracts";
+import type {
+  DesktopComputerErrorCode,
+  ComputerPanelSnapshot,
+  DesktopComputerOperationState,
+} from "@t3tools/contracts";
 import { escapeHtml } from "../startup-page.ts";
+
+export function computerFailureStep(
+  code: DesktopComputerErrorCode | undefined,
+  operation: string,
+): string {
+  switch (code) {
+    case "background-unavailable":
+      if (operation === "file_dialog") return "picker-choice";
+      if (operation === "scroll") return "scroll-blocked";
+      return "manual-control";
+    case "user-intervened":
+      return "user-active";
+    case "permission":
+      return "check-permissions";
+    case "stale-ref":
+    case "stale-frame":
+      return "target-changed";
+    case "input-failed":
+    case "ax-action-failed":
+    case "timeout":
+      return "verify-first";
+    default:
+      return "";
+  }
+}
 
 export type ComputerOverlayState = {
   readonly threadId: string;
@@ -268,6 +297,13 @@ export function createComputerOverlayPage(
       };
   const steps: Record<string, string> = zh
     ? {
+        "picker-choice": "请手动选择或授权前台",
+        "scroll-blocked": "无法安全滚动",
+        "manual-control": "请手动操作",
+        "user-active": "已让出控制",
+        "check-permissions": "请检查系统权限",
+        "target-changed": "请重新查看目标",
+        "verify-first": "请先核对结果",
         status: "读取状态",
         windows: "查看窗口",
         screenshot: "截取窗口",
@@ -284,6 +320,13 @@ export function createComputerOverlayPage(
         "workflow-blocked": "电脑流程中断",
       }
     : {
+        "picker-choice": "Choose manually or allow foreground",
+        "scroll-blocked": "Unsafe to scroll",
+        "manual-control": "Finish manually",
+        "user-active": "Control returned",
+        "check-permissions": "Check permissions",
+        "target-changed": "Inspect target again",
+        "verify-first": "Verify before retrying",
         status: "Reading status",
         windows: "Listing windows",
         screenshot: "Capturing window",

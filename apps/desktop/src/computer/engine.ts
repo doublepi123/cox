@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 
 export const COMPUTER_ENGINE_RELEASE = "v5.1.81";
-export const MAC_COMPUTER_ENGINE_BUILD = `${COMPUTER_ENGINE_RELEASE}-cox.8`;
+export const MAC_COMPUTER_ENGINE_BUILD = `${COMPUTER_ENGINE_RELEASE}-cox.9`;
 const repository = "https://github.com/code-yeongyu/oh-my-openagent/releases/download";
 const engineName = "senpi-desktop-engine";
 
@@ -153,6 +153,7 @@ export type EngineClientOptions = {
 
 export class EngineClient {
   semanticScroll = false;
+  filePanelPress = false;
   cursorOverlay = false;
   private readonly child: ChildProcess;
   private nextId = 0;
@@ -243,9 +244,11 @@ export class EngineClient {
           if (method === "session.open") {
             const session = value as {
               semanticScroll?: boolean;
+              filePanelPress?: boolean;
               capabilities?: { cursorOverlay?: boolean };
             } | null;
             this.semanticScroll = session?.semanticScroll === true;
+            this.filePanelPress = session?.filePanelPress === true;
             this.cursorOverlay = session?.capabilities?.cursorOverlay === true;
           }
           resolve(value as T);

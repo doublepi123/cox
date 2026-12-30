@@ -852,6 +852,58 @@ describe("desktop computer host", () => {
       await client.close();
     }
   });
+  it("keeps file sheet actions on the checked route through refusal, uncertainty and stop", async () => {
+    const client = await fakeEngine(`
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      const actions = [];
+      const fields = [{ ref: "e1", role: "AXButton" }, {ref:"e2",role:"AXTextField"}, {ref:"e3",role:"AXSecureTextField"}];
+      rl.on("line", line => {
+        const m=JSON.parse(line);
+        if(m.id===undefined)return;
+        let result=null,error;
+        if(m.method==="session.open")result={filePanelPress:m.params.supported};
+        if(m.method==="windows")result=[{id:"2",app:"Fixture",title:"Picker",pid:10,focused:false,identity:{windowNumber:"2",pid:10,processStart:12}}];
+        if(m.method==="ax.query")result=fields;
+        if(m.method==="test.change")fields[1].value="another file";
+        if(m.method==="ax.node")result=fields.find(f=>f.ref===m.params.ref);
+        if(m.method==="ax.perform"){
+          actions.push(m.params);
+          error={code:m.params.ref==="e1"?-32003:-32025,message:"verify sheet"};
+        }
+        if(["control.grant","raiseWindow","click","keyChord"].includes(m.method))actions.push(m.method);
+        if(m.method==="test.actions")result=actions;
+        process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:m.id,...(error?{error}:{result})})+"\\n");
+      });
+    `);
+    const executor = new ComputerExecutor(client, "resume", {
+      platform: "darwin",
+      state: () => state(),
+      showOperation: () => {},
+      refreshState: async () => state(),
+    });
+    const run = (action: Parameters<ComputerExecutor["execute"]>[0]["action"]) =>
+      executor.execute({ threadId: "t", threadTitle: "Picker", agent: "Agent", action });
+    const press = (ref: string) => run({ kind: "element", ref, action: "press" });
+    try {
+      await client.request("session.open", { supported: true });
+      await run({ kind: "uiTree", windowId: "2" });
+      await expect(press("e1")).rejects.toMatchObject({ code: "background-unavailable" });
+      await expect(press("e2")).rejects.toMatchObject({ code: "ax-action-failed" });
+      await expect(press("e3")).rejects.toMatchObject({ code: "protected" });
+      await client.request("test.change");
+      await expect(press("e2")).rejects.toMatchObject({ code: "stale-ref" });
+      await client.request("session.open", {});
+      await expect(press("e1")).rejects.toMatchObject({ code: "background-unavailable" });
+      await executor.stop();
+      await expect(press("e1")).rejects.toMatchObject({ code: "stopped" });
+      expect(await client.request("test.actions")).toEqual([
+        { ref: "e1", action: "cox.filePanelPress" },
+        { ref: "e2", action: "cox.filePanelPress" },
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
   it("opens the engine session without the virtual cursor overlay", async () => {
     const directory = await mkdtemp(join(tmpdir(), "cox-computer-engine-"));
     directories.push(directory);
