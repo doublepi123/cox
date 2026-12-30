@@ -595,6 +595,10 @@ describe("desktop computer host", () => {
         action: { kind: "click", windowId: "w", x: 1, y: 1 },
       }),
     ).rejects.toMatchObject({ code: "stopped" });
+    const pendingResume = executor.resume();
+    executor.latchFromEngine();
+    await pendingResume;
+    expect(executor.isStopped).toBe(true);
     await executor.resume();
     await expect(
       executor.execute({

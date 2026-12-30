@@ -87,6 +87,7 @@ import {
   openEngine,
   resolveComputerEngine,
 } from "./computer/engine.ts";
+import { startComputerStopHeartbeat } from "./computer/stop-heartbeat.ts";
 import {
   ComputerExecutor,
   initialComputerState,
@@ -1302,6 +1303,12 @@ async function start() {
   });
   let computerEngine: Awaited<ReturnType<typeof openEngine>> | undefined;
   let computerExecutor: ComputerExecutor | undefined;
+  let computerStopHeartbeat: ReturnType<typeof startComputerStopHeartbeat> | undefined;
+  const closeComputerStopHeartbeat = () => {
+    computerStopHeartbeat?.dispose();
+    computerStopHeartbeat = undefined;
+  };
+  app.on("will-quit", closeComputerStopHeartbeat);
   let computerLaunchRefused = false;
   const launchScreen =
     process.platform === "darwin"
@@ -1778,6 +1785,11 @@ async function start() {
       ]);
       if (activeEngine !== computerEngine || revision !== computerStateRevision)
         return computerState;
+      if (
+        stopPath.suspended === true &&
+        (!computerState.stopped || computerExecutor?.isStopped === false)
+      )
+        stopComputerControlNow();
       const stop = stopPath.globalLive === true;
       const refreshedPermissions = permissionState(capabilities);
       launchInputDenied ||= inputPermissionDenied(capabilities);
@@ -1788,7 +1800,8 @@ async function start() {
         refreshedPermissions,
         computerState.appPath,
         computerState.macosVersion,
-        computerExecutor ? computerExecutor.isStopped : false,
+        stopPath.suspended === true ||
+          (computerExecutor ? computerExecutor.isStopped : computerState.stopped),
         stop,
       );
       computerState = {
@@ -1856,6 +1869,7 @@ async function start() {
       revokeBrowserLinks();
       await computerEngineStart;
       const engine = computerEngine;
+      closeComputerStopHeartbeat();
       computerEngine = undefined;
       computerExecutor = undefined;
       await engine?.client.close();
@@ -1876,7 +1890,8 @@ async function start() {
   let computerEngineRestartedAt = Number.NEGATIVE_INFINITY;
   const computerAppIdentity = process.platform === "darwin" ? macAppIdentityResolver() : undefined;
   const startComputerEngine = () => {
-    if (computerEngine || !computerUseEnabled) return Promise.resolve(computerState);
+    if (computerEngine || !computerUseEnabled || approvedQuit)
+      return Promise.resolve(computerState);
     computerEngineStart ??= openComputerEngine()
       .catch((error: unknown) => {
         computerState = {
@@ -1914,13 +1929,14 @@ async function start() {
         onStderr: (line) => log.write(`computer engine: ${line}\n`),
       });
       computerLaunchRefused = false;
-      if (!computerUseEnabled) {
+      if (!computerUseEnabled || approvedQuit) {
         await engine.client.close();
         return computerState;
       }
       computerEngine = engine;
       engine.client.onClose((error) => {
         if (computerEngine !== engine) return;
+        closeComputerStopHeartbeat();
         computerEngine = undefined;
         computerExecutor = undefined;
         computerState = {
@@ -1940,6 +1956,7 @@ async function start() {
         .catch((error: unknown) => {
           process.stderr.write(`Computer control stop shortcut is unavailable: ${String(error)}\n`);
         });
+      if (computerEngine !== engine || !computerUseEnabled || approvedQuit) return computerState;
       engine.client.onNotification((method, params) => {
         if (computerEngine !== engine) return;
         if (
@@ -2012,6 +2029,16 @@ async function start() {
           }
         },
       });
+      if (computerEngine === engine) {
+        closeComputerStopHeartbeat();
+        computerStopHeartbeat = startComputerStopHeartbeat(engine.client, (error) => {
+          if (computerEngine !== engine) return;
+          // Lost heartbeat means the host can no longer observe stop-path changes.
+          // Fail closed locally; a recovered heartbeat never resumes control.
+          void stopComputerControl();
+          log.write("Computer stop heartbeat failed: " + String(error) + "\n");
+        });
+      }
       if (computerState.stopped) {
         computerGate.stop();
         await engine.client.request("stopPath.stop", { source: "host-relay" });
@@ -2048,14 +2075,17 @@ async function start() {
     )
       return computerState;
     const prior = computerOverlayState;
-    if (computerExecutor) {
-      await computerExecutor.resume();
-      computerGate.resume();
-    } else {
-      computerGate.resume();
-      computerState = { ...computerState, stopped: false };
-      publishComputerState();
-    }
+    const executor = computerExecutor;
+    if (!executor || !computerStopHeartbeat?.canResume()) return computerState;
+    await executor.resume();
+    if (
+      computerExecutor !== executor ||
+      executor.isStopped ||
+      computerState.stopped ||
+      !computerStopHeartbeat?.canResume()
+    )
+      return computerState;
+    computerGate.resume();
     if (prior && prior === computerOverlayState && !computerState.stopped) {
       publishComputerOverlay({ ...prior, state: "waiting-model", mode: "active" });
       void refreshComputerOverlay(prior.threadId).catch(() => {});

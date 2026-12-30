@@ -229,6 +229,7 @@ const fixture = {
   logWrite: vi.fn(),
   quit: vi.fn(),
   relaunch: vi.fn(),
+  macRelaunch: vi.fn(async () => {}),
   errors: vi.fn(),
   menu: [] as MenuItemConstructorOptions[],
   popup: vi.fn(),
@@ -241,6 +242,7 @@ const fixture = {
   appendSwitch: vi.fn(),
 };
 
+vi.mock("./mac-relaunch.ts", () => ({ relaunchMacApplication: fixture.macRelaunch }));
 vi.mock("node:os", () => ({
   homedir: () => userHome,
   networkInterfaces: () => ({
@@ -530,6 +532,88 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("latches native stop changes, requires an explicit resume and retires heartbeats on disable", async () => {
+  fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  const engine = await import("./computer/engine.ts");
+  const resolveEngine = vi
+    .spyOn(engine, "resolveComputerEngine")
+    .mockResolvedValue("/fixture/engine");
+  let suspended = false;
+  let announce = false;
+  let disconnected = false;
+  let notify: (method: string, params: unknown) => void = () => {};
+  const request = vi.fn(async (method: string) => {
+    if (method === "capabilities")
+      return { capturePermission: "granted", axPermission: "granted", inputPermission: "granted" };
+    if (method === "stopPath.status") return { suspended, globalLive: true };
+    if (method === "stopPath.stop") suspended = true;
+    if (method === "stopPath.resume") suspended = false;
+    if (method === "stopPath.heartbeat") {
+      if (disconnected) throw new Error("heartbeat timeout");
+      if (announce) {
+        announce = false;
+        notify("stopPath.changed", { suspended, globalLive: true });
+      }
+    }
+    return null;
+  });
+  const client = {
+    request,
+    onClose: vi.fn(),
+    onNotification: (listener: typeof notify) => {
+      notify = listener;
+    },
+    close: vi.fn(async () => {}),
+  };
+  const open = vi.spyOn(engine, "openEngine").mockResolvedValue({
+    client: client as unknown as import("./computer/engine.ts").EngineClient,
+    resumeToken: "fixture",
+    capabilities: {},
+  });
+  try {
+    await start();
+    const target = primary();
+    vi.useFakeTimers();
+    const status = () => invoke("cox:computer-use-state", target);
+    const resume = () => invoke("cox:computer-use-resume", target);
+    await expect(invoke("cox:computer-use-enabled", target, true)).resolves.toMatchObject({
+      ready: true,
+      stopped: false,
+    });
+    suspended = announce = true;
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(status()).resolves.toMatchObject({ stopped: true, ready: false });
+    expect(target.webContents.send).toHaveBeenCalledWith(
+      "cox:computer-use",
+      expect.objectContaining({ stopped: true, ready: false }),
+    );
+    await expect(resume()).resolves.toMatchObject({ ready: true, stopped: false });
+    suspended = true;
+    await expect(invoke("cox:computer-use-recheck", target)).resolves.toMatchObject({
+      stopped: true,
+      ready: false,
+    });
+    await expect(resume()).resolves.toMatchObject({ ready: true });
+    disconnected = true;
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(resume()).resolves.toMatchObject({ stopped: true, ready: false });
+    disconnected = false;
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(status()).resolves.toMatchObject({ stopped: true, ready: false });
+    await expect(resume()).resolves.toMatchObject({ ready: true });
+    await invoke("cox:computer-use-enabled", target, false);
+    request.mockClear();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(request).not.toHaveBeenCalled();
+    expect(client.close).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    open.mockRestore();
+    resolveEngine.mockRestore();
+  }
+});
+
 it("keeps running when the GPU process crashes in the last fallback mode", async () => {
   await start();
   fixture.gpuInfo.mockRejectedValueOnce(new Error("GPU access is blocked"));
@@ -601,8 +685,9 @@ describe("desktop connection manager windows", () => {
     await expect(
       invoke("cox:network-save", manager(), { host: "127.0.0.1", port: 45001, password: null }),
     ).resolves.toEqual({ restarting: true });
-    expect(fixture.backendStop).toHaveBeenCalledBefore(fixture.relaunch);
-    expect(fixture.relaunch).toHaveBeenCalledBefore(fixture.quit);
+    const relaunch = process.platform === "darwin" ? fixture.macRelaunch : fixture.relaunch;
+    expect(fixture.backendStop).toHaveBeenCalledBefore(relaunch);
+    expect(relaunch).toHaveBeenCalledBefore(fixture.quit);
   });
 
   it("sets the Windows Chromium spellchecker to the OS languages", async () => {

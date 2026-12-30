@@ -462,7 +462,10 @@ export class ComputerExecutor {
     });
   }
   async resume() {
+    const epoch = this.panelEpoch;
     await this.client.request("stopPath.resume", { token: this.resumeToken });
+    // A newer stop or user takeover wins over a pending resume acknowledgement.
+    if (epoch !== this.panelEpoch) return this.options.refreshState();
     this.stopped = false;
     this.panelMode = "active";
     this.panelEpoch += 1;
