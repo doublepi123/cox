@@ -170,6 +170,7 @@ it.skipIf(!nativeOmpLauncher)(
           assert(
             inventory?.installed &&
               inventory.models.some((model) => model.slug === "fixture/fixture"),
+            inventory?.message ?? "OMP did not expose the offline fixture model.",
           );
           assert(typeof inventory.version === "string" && isSupportedOmpVersion(inventory.version));
           assertExpectedOmpVersion(inventory.version);
