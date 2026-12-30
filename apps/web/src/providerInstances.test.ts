@@ -76,6 +76,30 @@ describe("isProviderInstancePickerReady", () => {
 });
 
 describe("applyProviderInstanceSettings", () => {
+  it("honors an explicit driver label without losing the identity of unnamed siblings", () => {
+    const driver = ProviderDriverKind.make("codex");
+    const snapshots = ["codex_2", "codex_3"].map((instanceId) =>
+      provider({ provider: driver, instanceId, displayName: "Codex" }),
+    );
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [ProviderInstanceId.make("codex_2")]: { driver, enabled: true, displayName: "Codex" },
+      },
+    };
+    const entries = providerInstanceEntriesFor(snapshots, settings, null);
+    expect(entries.map((entry) => [entry.instanceId, entry.displayName])).toEqual([
+      ["codex_2", "Codex"],
+      ["codex_3", "Codex 3"],
+    ]);
+    const environments = deriveProviderEntriesByEnvironment([
+      ["local", snapshots, settings],
+      ["remote", snapshots, DEFAULT_SERVER_SETTINGS],
+    ]);
+    expect(environments.get("local")?.get("codex_2")?.displayName).toBe("Codex");
+    expect(environments.get("remote")?.get("codex_2")?.displayName).toBe("Codex 2");
+  });
+
   it("uses settings when a streamed snapshot still reports a disabled default as enabled", () => {
     const entries = deriveProviderInstanceEntries([
       provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),

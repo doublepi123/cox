@@ -104,6 +104,11 @@ export function useAgentOptions(
   };
   const resolve = (role: TaskRole) => (issueFor(role) ? null : (role.model ?? preferred));
   const defaultLabel = projectId === null ? t("Default") : t("Project default");
+  const providerLabel = (id: ModelSelection["instanceId"]) =>
+    entries.find((entry) => entry.instanceId === id)?.displayName ??
+    (Object.hasOwn(settings.providerInstances, id)
+      ? settings.providerInstances[id]?.displayName?.trim() || id
+      : id);
   const modelLabel = (role: TaskRole) => {
     const model = role.model ?? preferred;
     if (!model) return defaultLabel;
@@ -114,7 +119,7 @@ export function useAgentOptions(
       provider?.models.find((m) => m.slug === model.model)?.capabilities?.optionDescriptors,
     );
     return [
-      provider?.displayName ?? model.instanceId,
+      providerLabel(model.instanceId),
       choice?.name ?? model.model,
       ...(effort ? [effort] : []),
       ...(!role.model ? [defaultLabel] : []),
@@ -132,6 +137,7 @@ export function useAgentOptions(
     newAgentModel,
     git,
     defaultLabel,
+    providerLabel,
     modelLabel,
     issueFor,
   };

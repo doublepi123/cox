@@ -115,7 +115,7 @@ export function AgentModels({
               <option value="">{defaultLabel}</option>
               {role.model && !agent && (
                 <option disabled value={role.model.instanceId}>
-                  {role.model.instanceId}
+                  {roster.providerLabel(role.model.instanceId)}
                 </option>
               )}
               {agents.map((a) => (
