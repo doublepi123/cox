@@ -2,6 +2,7 @@ import {
   AuthOrchestrationReadScope,
   AuthTerminalReadScope,
   MessageId,
+  WS_METHODS,
   type OrchestrationV2ConversationMessage,
   type WorkflowInspection,
   type WorkflowRun,
@@ -9,12 +10,14 @@ import {
   type WorkflowStudioInput,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import {
   ENVIRONMENT_ID,
+  answerRpc,
   openWorkflowApp,
   threadWithHistory,
   type FakeThread,
@@ -118,6 +121,47 @@ async function openRerun(title: string) {
 }
 
 describe("WorkflowLauncher", () => {
+  it("loads only the owning project's saved teams and submits the chosen ID", async () => {
+    const calls: WorkflowStudioInput[] = [];
+    const entry = releaseEntry({
+      projectId: "project-1",
+      schema: {
+        type: "object",
+        properties: { teamId: { type: "string", title: "Saved team", pattern: "\\S" } },
+        required: ["teamId"],
+      },
+    });
+    await using app = await openWorkflowApp({
+      studio: (input) => {
+        calls.push(input);
+        if (input.action === "catalog") return { entries: [entry] };
+        if (input.action === "start") return { runId: "team-run" };
+        return {};
+      },
+    });
+    using _directory = answerRpc(
+      WS_METHODS.projectsAgentDirectory,
+      (input: { projectId?: string }) =>
+        Effect.succeed({
+          revision: "1",
+          local: [],
+          globals: [],
+          teams: input.projectId === entry.projectId ? [{ id: "release", name: "Ship" }] : [],
+          globalTeams: [{ id: "common", name: "Shared" }],
+        }),
+    );
+    const dialog = await openLauncherFromLibrary("Run release");
+    const run = dialog.getByRole("button", { name: "Run", exact: true });
+    await expect.element(run).toBeDisabled();
+    await expect.element(dialog.getByText("Choose a saved team.")).toBeVisible();
+    await userEvent.click(dialog.getByRole("combobox", { name: /Saved team/ }));
+    await expect.element(page.getByRole("option", { name: "Shared · Global" })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: "Ship · Project" }));
+    await userEvent.click(run);
+    await expect.poll(() => app.router.state.location.search).toMatchObject({ run: "team-run" });
+    expect(startCalls(calls)[0]?.input).toEqual({ teamId: "release" });
+  });
+
   it("changes the start key when a retry changes the selected phase boundary", async () => {
     const calls: WorkflowStudioInput[] = [];
     const entry = releaseEntry({
