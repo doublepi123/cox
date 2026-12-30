@@ -66,6 +66,7 @@ export function useAgentOptions(
     ) {
       return t("This provider does not support the selected permission mode.");
     }
+    if (role.skills === "all" || !role.skills.length) return null;
     const skills = skillsFor(model.instanceId);
     const missing = role.skills.filter((name) => !skills.some((s) => s.name === name));
     return missing.length

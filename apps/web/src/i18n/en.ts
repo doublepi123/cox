@@ -106,6 +106,16 @@ export const en = {
   "'{name}' exceeds the 50 MB task file limit.": "'{name}' exceeds the 50 MB task file limit.",
   "Edit Agent": "Edit Agent",
   "Add Agent": "Add Agent",
+  "All skills": "All skills",
+  "Pick skills": "Pick skills",
+  "Search skills": "Search skills",
+  "No matching skills": "No matching skills",
+  "No skills available": "No skills available",
+  "{count} available": "{count} available",
+  "Use skills as needed, including newly added skills.":
+    "Use skills as needed, including newly added skills.",
+  "Include these skills in every request. {count}/{limit}":
+    "Include these skills in every request. {count}/{limit}",
   Scope: "Scope",
   "An Agent with this name already exists in this scope.":
     "An Agent with this name already exists in this scope.",

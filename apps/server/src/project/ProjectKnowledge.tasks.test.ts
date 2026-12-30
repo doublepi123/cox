@@ -384,6 +384,8 @@ describe("project todo task authorization and dependencies", () => {
     expect(taskTeamReady(owned, team, owned.revision)).toBe(true);
     expect(taskTeamReady(owned, team, "outdated")).toBe(false);
     expect(taskTeamReady(owned, { ...team, lead: member }, owned.revision)).toBe(false);
+    const automatic = { ...team, participants: [{ ...member, skills: "all" }] } as const;
+    expect(taskTeamReady(owned, automatic, owned.revision)).toBe(false);
     expect(
       taskTeamReady(
         owned,
@@ -404,6 +406,56 @@ describe("project todo task authorization and dependencies", () => {
     await expect(writeKnowledge(scope, owned.revision, configure, "user")).rejects.toThrow(
       "changed",
     );
+  });
+  it("keeps a live skill selection distinct from a pinned list across reloads and team starts", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const role = {
+      id: "9c7dc24c-190a-45dc-bb54-02e41b6b3c80",
+      name: "Developer",
+      instructions: "Implement changes",
+      model: null,
+      skills: "all",
+      runtimeMode: "approval-required",
+      worktree: false,
+      concurrency: 1,
+      budget: null,
+      shortcuts: [],
+    } as const;
+    const directory = await readAgentDirectory(scope.stateDir);
+    await writeAgentDirectory(scope.stateDir, {
+      revision: directory.revision,
+      scope: "global",
+      change: { type: "save", role },
+    });
+    const task = find(
+      await save(scope, { type: "create", fields: { kind: "todo", title: "Fix" } }),
+      "Fix",
+    );
+    const data = await readKnowledge(scope);
+    expect(data.globalTaskRoles).toEqual([role]);
+    const member = {
+      ...role,
+      role: role.instructions,
+      assignment: "",
+      model: { instanceId: ProviderInstanceId.make("codex"), model: "alpha" },
+    };
+    const team = {
+      projectId: scope.projectId,
+      taskId: task.id,
+      title: task.title,
+      brief: task.title,
+      mode: "parallel",
+      participants: [member],
+      lead: null,
+    } as const;
+    expect(taskTeamReady(data, team, data.revision)).toBe(true);
+    for (const skills of [[], ["all"], ["a", "l", "l"]]) {
+      expect(
+        taskTeamReady(data, { ...team, participants: [{ ...member, skills }] }, data.revision),
+      ).toBe(false);
+    }
   });
   it("keeps private notes and one-off requests separate from ownership and completion", async ({
     onTestFinished,

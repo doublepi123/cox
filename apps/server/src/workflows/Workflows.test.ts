@@ -2914,14 +2914,24 @@ it.effect(
       yield* boot(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
-          const { runId } = yield* workflows.start(taskTeamWorkflow.name, teamInput, studioTeam);
+          const input = {
+            ...teamInput,
+            participants: [
+              { ...participant(1), skills: "all" },
+              { ...participant(2), skills: ["review"] },
+            ],
+          };
+          const { runId } = yield* workflows.start(taskTeamWorkflow.name, input, studioTeam);
           const first = yield* agents.started(runId, "work-1/0");
           assert.isUndefined(first.taskFiles);
+          assert.notInclude(first.prompt, "$review");
+          assert.notInclude(first.prompt, "$all");
           assert.equal(first.model?.model, "pinned");
           assert.equal(first.launch?.runtimeMode, "approval-required");
           assert.include(first.prompt, "Inspect part 1");
           yield* agents.end(runId, "work-1/0", { reply: "first evidence" });
           const next = yield* agents.started(runId, "work-2/0");
+          assert.include(next.prompt, "$review");
           assert.include(next.prompt, "first evidence");
           assert.include(next.prompt, "Inspect part 2");
           yield* agents.end(runId, "work-2/0", {
@@ -2937,7 +2947,7 @@ it.effect(
             ),
           );
           assert.equal(
-            (yield* workflows.start(taskTeamWorkflow.name, teamInput, studioTeam)).runId,
+            (yield* workflows.start(taskTeamWorkflow.name, input, studioTeam)).runId,
             runId,
           );
         }),

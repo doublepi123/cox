@@ -5,7 +5,7 @@ import { useTranslation } from "~/i18n";
 import { randomUUID } from "~/lib/utils";
 import { resolveCompatibleRuntimeMode, runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
+import { AgentSkills } from "./AgentSkills";
 import {
   Dialog,
   DialogFooter,
@@ -52,7 +52,7 @@ export function AgentEditor({
         name: "",
         model: null,
         instructions: "",
-        skills: [],
+        skills: "all",
         worktree: false,
         runtimeMode: "approval-required",
         concurrency: 1,
@@ -72,8 +72,7 @@ export function AgentEditor({
     agent?.snapshot.supportedRuntimeModes,
   ).modes;
   const models = agent ? modelsFor(agent.instanceId) : [];
-  const skills = model ? skillsFor(model.instanceId).map((s) => s.name) : [];
-  const skillNames = [...new Set([...role.skills, ...skills])];
+  const skills = model ? skillsFor(model.instanceId) : [];
   const issue = roster.issueFor(role);
   const name = role.name.trim();
   const duplicate = group?.roles.some(
@@ -170,7 +169,6 @@ export function AgentEditor({
                     patch({
                       model:
                         next && first ? createModelSelection(next.instanceId, first.slug) : null,
-                      skills: [],
                     });
                   }}
                 >
@@ -274,41 +272,12 @@ export function AgentEditor({
               </label>
             </div>
 
-            {skillNames.length > 0 && (
-              <details className="min-w-0 text-sm">
-                <summary className="cursor-pointer">
-                  {t("Skills")} · {role.skills.length}/12
-                </summary>
-                <div className="max-h-36 overflow-auto">
-                  {skillNames.map((name) => {
-                    const selected = role.skills.includes(name);
-                    return (
-                      <label key={name} className="flex min-h-9 items-center gap-2 wrap-anywhere">
-                        <Checkbox
-                          checked={selected}
-                          disabled={
-                            saving || (!selected && (role.skills.length >= 12 || name.length > 512))
-                          }
-                          onCheckedChange={(checked) =>
-                            patch({
-                              skills: checked
-                                ? [...role.skills, name]
-                                : role.skills.filter((n) => n !== name),
-                            })
-                          }
-                        />
-                        {name}
-                        {!skills.includes(name) && (
-                          <span className="text-xs text-warning-foreground">
-                            {t("Unavailable")}
-                          </span>
-                        )}
-                      </label>
-                    );
-                  })}
-                </div>
-              </details>
-            )}
+            <AgentSkills
+              available={skills}
+              value={role.skills}
+              disabled={saving}
+              change={(skills) => patch({ skills })}
+            />
             {role.shortcuts.map((a) => {
               const update = (next: typeof a) =>
                 patch({ shortcuts: role.shortcuts.map((v) => (v === a ? next : v)) });

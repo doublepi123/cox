@@ -13,6 +13,7 @@ import {
   type WorkflowDefinitionProblem,
   type WorkflowProjectFile,
 } from "@t3tools/contracts";
+import { taskSkillPrompt } from "@t3tools/shared/inlineSkills";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
@@ -685,9 +686,7 @@ function WorkflowAuthorDialog({
     const role = selectedAgent?.role;
     const context = role
       ? sanitizeLinkedPrompt(
-          [role.skills.map((skill) => `$${skill}`).join(" "), role.instructions]
-            .filter(Boolean)
-            .join("\n"),
+          [taskSkillPrompt(role.skills), role.instructions].filter(Boolean).join("\n"),
         ).text
       : "";
     const prompt = buildWorkflowDraftingPrompt({

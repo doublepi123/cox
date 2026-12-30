@@ -1,4 +1,5 @@
 import { TASK_TEAM_WORKFLOW, TaskTeamInput, type TaskParticipant } from "@t3tools/contracts";
+import { taskSkillPrompt } from "@t3tools/shared/inlineSkills";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { RunContext, title, within, workflow, WorkflowStop } from "./workflow.ts";
@@ -68,7 +69,7 @@ export const taskTeamWorkflow = {
               workspace: member.worktree ? { type: "worktree", baseRef: "HEAD" } : { type: "root" },
               title: `${member.name} · ${team.title}`.slice(0, 100),
               brief: [
-                member.skills.map((s) => `$${s}`).join(" "),
+                taskSkillPrompt(member.skills),
                 member.role,
                 `Task: ${team.title}`,
                 team.brief,

@@ -15,6 +15,7 @@ import {
   type ThreadId,
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
+import { taskSkillPrompt } from "@t3tools/shared/inlineSkills";
 import { createModelSelection } from "@t3tools/shared/model";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import { useRef, useState } from "react";
@@ -300,7 +301,7 @@ export function TaskActivity({
   const context = canRead ? [...handoff.values()].join("\n\n") : "";
   const brief = sanitizeLinkedPrompt(
     [
-      role?.skills.map((s) => `$${s}`).join(" "),
+      role ? taskSkillPrompt(role.skills) : null,
       role?.instructions,
       t("Handle only this request. Do not close or reassign the task."),
       message,

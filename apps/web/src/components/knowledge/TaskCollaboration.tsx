@@ -7,6 +7,7 @@ import {
   type WorkflowStudioEntry,
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
+import { taskSkillPrompt } from "@t3tools/shared/inlineSkills";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "~/i18n";
@@ -331,7 +332,11 @@ export function TaskCollaboration({
                         {r.worktree ? t("New worktree") : t("Current checkout")}
                       </p>
                       <p className="whitespace-pre-wrap text-muted-foreground">
-                        {[r.skills.map((s) => `$${s}`).join(" "), r.role, r.assignment]
+                        {[
+                          r.skills === "all" ? t("All skills") : taskSkillPrompt(r.skills),
+                          r.role,
+                          r.assignment,
+                        ]
                           .filter(Boolean)
                           .join("\n")}
                       </p>

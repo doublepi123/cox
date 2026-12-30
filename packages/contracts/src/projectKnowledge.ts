@@ -108,12 +108,16 @@ export const PrepareTaskAttachmentsInput = knowledgeStruct({
   taskId: EntryId,
   attachmentIds: taskFileIds,
 });
+export const TASK_PINNED_SKILL_LIMIT = 12;
 export const TaskRole = knowledgeStruct({
   id: EntryId,
   name: Schema.String.check(Schema.isMaxLength(60), isNonBlank),
   model: Schema.NullOr(ModelSelection),
   instructions: Schema.String.check(Schema.isMaxLength(4000)),
-  skills: Schema.Array(TaskMessage).check(Schema.isMaxLength(12)),
+  skills: Schema.Union([
+    Schema.Literal("all"),
+    Schema.Array(TaskMessage).check(Schema.isMaxLength(TASK_PINNED_SKILL_LIMIT)),
+  ]),
   runtimeMode: RuntimeMode,
   worktree: Schema.Boolean,
   concurrency: PositiveInt.check(Schema.isLessThanOrEqualTo(8)),

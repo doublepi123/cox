@@ -12,6 +12,7 @@ import {
   type KnowledgeEntry,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
+import { taskSkillPrompt } from "@t3tools/shared/inlineSkills";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { ChevronDownIcon, SlidersHorizontalIcon, TypeIcon } from "lucide-react";
@@ -261,7 +262,7 @@ export function TaskDispatchDialog({
         : null;
       const request = role
         ? sanitizeLinkedPrompt(
-            [role.skills.map((s) => `$${s}`).join(" "), role.instructions, prompt.text]
+            [taskSkillPrompt(role.skills), role.instructions, prompt.text]
               .filter(Boolean)
               .join("\n\n"),
           ).text

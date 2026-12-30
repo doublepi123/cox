@@ -85,8 +85,10 @@ export function taskTeamReady(data: KnowledgeSnapshot, team: TaskTeamInput, revi
         role.runtimeMode === member.runtimeMode &&
         role.worktree === member.worktree &&
         role.concurrency === member.concurrency &&
-        role.skills.length === member.skills.length &&
-        role.skills.every((s, i) => s === member.skills[i]) &&
+        (role.skills === "all" || member.skills === "all"
+          ? role.skills === member.skills
+          : role.skills.length === member.skills.length &&
+            role.skills.every((s, i) => s === member.skills[i])) &&
         (!role.model ||
           (role.model.instanceId === member.model.instanceId &&
             role.model.model === member.model.model))
