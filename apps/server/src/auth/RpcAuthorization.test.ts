@@ -277,6 +277,36 @@ it.effect("denies project knowledge to thread operators and prevents read-only e
   }).pipe(Effect.scoped),
 );
 
+it.effect("requires settings access to change agents shared with other projects", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.projectsAgentDirectoryWrite;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (key): key is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => key !== method,
+      ),
+    );
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          group.toLayerHandler(method, () =>
+            Effect.succeed({ revision: "ok", local: [], globals: [] }),
+          ),
+          RpcAuthorization.layer([AuthFilesystemReadScope, AuthFilesystemWriteScope]),
+        ),
+      ),
+    );
+    const input = {
+      projectId: ProjectId.make("project"),
+      revision: "a",
+      change: { type: "remove", roleId: "025d4351-d4ba-45ef-aa9a-a8e35f909ffe" },
+    } as const;
+    expect(yield* client[method]({ ...input, scope: "project" })).toMatchObject({ revision: "ok" });
+    expect(yield* client[method]({ ...input, scope: "global" }).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthSettingsWriteScope,
+    });
+  }).pipe(Effect.scoped),
+);
+
 it.effect("requires provider access before project memory can be sent for maintenance", () =>
   Effect.gen(function* () {
     const method = WS_METHODS.projectsMemoryMaintenance;

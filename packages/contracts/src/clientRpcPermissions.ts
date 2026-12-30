@@ -53,6 +53,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsKnowledgeWrite]: AuthFilesystemWriteScope,
+  [WS_METHODS.projectsAgentDirectoryWrite]: AuthFilesystemWriteScope,
   [WS_METHODS.projectsPrepareTaskAttachments]: AuthFilesystemReadScope,
   [WS_METHODS.projectsMemoryMaintenance]: AuthFilesystemWriteScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
@@ -127,6 +128,15 @@ export function clientRpcRequiredScopes(
   }
   if (method === WS_METHODS.projectsPrepareTaskAttachments)
     return [AuthFilesystemReadScope, AuthOrchestrationOperateScope];
+  if (method === WS_METHODS.projectsAgentDirectoryWrite) {
+    const global =
+      typeof input === "object" && input !== null && "scope" in input && input.scope === "global";
+    return [
+      AuthFilesystemReadScope,
+      AuthFilesystemWriteScope,
+      ...(global ? [AuthSettingsWriteScope] : []),
+    ];
+  }
   if (method === WS_METHODS.projectsMemoryMaintenance)
     return [
       AuthFilesystemReadScope,

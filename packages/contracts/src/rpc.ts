@@ -450,6 +450,9 @@ import {
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 import {
+  AgentDirectory,
+  AgentDirectoryInput,
+  AgentDirectoryWrite,
   KnowledgeError,
   KnowledgeReadInput,
   KnowledgeSnapshot,
@@ -469,6 +472,8 @@ export const WS_METHODS = {
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
   projectsKnowledgeRead: "projects.knowledgeRead",
+  projectsAgentDirectory: "projects.agentDirectory",
+  projectsAgentDirectoryWrite: "projects.agentDirectoryWrite",
   projectsTaskList: "projects.taskList",
   projectsPrepareTaskAttachments: "projects.prepareTaskAttachments",
   projectsPendingReviews: "projects.pendingReviews",
@@ -1433,6 +1438,17 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
 });
 
 const KnowledgeRpcError = Schema.Union([KnowledgeError, EnvironmentAuthorizationError]);
+
+const WsAgentDirectoryRpc = Rpc.make(WS_METHODS.projectsAgentDirectory, {
+  payload: AgentDirectoryInput,
+  success: AgentDirectory,
+  error: KnowledgeRpcError,
+});
+const WsAgentDirectoryWriteRpc = Rpc.make(WS_METHODS.projectsAgentDirectoryWrite, {
+  payload: AgentDirectoryWrite,
+  success: AgentDirectory,
+  error: KnowledgeRpcError,
+});
 
 const WsProjectsMemoryMaintenanceRpc = Rpc.make(WS_METHODS.projectsMemoryMaintenance, {
   payload: MemoryMaintenanceInput,
@@ -2519,6 +2535,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsKnowledgeReadRpc,
+  WsAgentDirectoryRpc,
+  WsAgentDirectoryWriteRpc,
   WsProjectsTaskListRpc,
   WsProjectsPrepareTaskAttachmentsRpc,
   WsProjectsPendingReviewsRpc,

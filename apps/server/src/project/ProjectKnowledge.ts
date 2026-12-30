@@ -15,6 +15,8 @@ import {
   type CaptureDirection,
 } from "./capturePolicy.ts";
 import {
+  AgentDirectory,
+  AgentDirectoryWrite,
   KnowledgeChange,
   KnowledgeEntry,
   KnowledgeSnapshot,
@@ -343,6 +345,104 @@ async function saveFile(file: string, data: unknown) {
   }
 }
 
+const decodeGlobals = Schema.decodeUnknownSync(
+  Schema.fromJsonString(AgentDirectory.fields.globals),
+);
+const decodeAgentWrite = Schema.decodeUnknownSync(AgentDirectoryWrite);
+const globalFile = (stateDir: string) => Path.join(stateDir, "knowledge", "agents.json");
+
+async function globalRoles(stateDir: string) {
+  const text = await readKnowledgeState(globalFile(stateDir));
+  return text ? decodeGlobals(text) : [];
+}
+
+function directory(stateDir: string, scope?: KnowledgeScope) {
+  return Promise.all([
+    globalRoles(stateDir),
+    scope ? loadLocal(locations(scope).local) : empty,
+  ]).then(([globals, stored]) => {
+    const local = stored.snapshot.taskRoles ?? [];
+    return { globals, local, revision: digest([scope?.projectId, globals, local]) };
+  });
+}
+
+export function readAgentDirectory(stateDir: string, scope?: KnowledgeScope) {
+  return serialize(() => directory(stateDir, scope));
+}
+
+function checkAgentUsage(stored: Local, id: string) {
+  const cutoff = DateTime.toEpochMillis(DateTime.nowUnsafe()) - 120000;
+  for (const { task } of [...stored.snapshot.entries, ...stored.links]) {
+    if (
+      task?.ownerId === id ||
+      task?.reservations?.some((r) => r.roleId === id && Date.parse(r.at) > cutoff)
+    )
+      throw new KnowledgeFailure(
+        "Unassign this agent and wait for pending requests before removing it.",
+      );
+  }
+}
+
+export function writeAgentDirectory(
+  stateDir: string,
+  input: AgentDirectoryWrite,
+  scope?: KnowledgeScope,
+) {
+  return serialize(async () => {
+    const { revision, change, projectId, scope: placement } = decodeAgentWrite(input);
+    const global = placement === "global";
+    if (
+      scope?.projectId !== projectId ||
+      (!scope && !global) ||
+      (scope && scope.stateDir !== stateDir)
+    )
+      throw new KnowledgeFailure("Invalid agent scope.");
+    const current = await directory(stateDir, scope);
+    if (current.revision !== revision)
+      throw new KnowledgeFailure("The team changed. Refresh before saving.");
+    const roles = global ? current.globals : current.local;
+    const id = change.type === "save" ? change.role.id : change.roleId;
+    const exists = roles.some((role) => role.id === id);
+    const next = roles.filter((role) => role.id !== id);
+    if (change.type === "save") {
+      const name = change.role.name.trim();
+      if (next.some((role) => role.name.trim().toLowerCase() === name.toLowerCase()))
+        throw new KnowledgeFailure("An agent with this name already exists in this scope.");
+      if (next.length >= 32) throw new KnowledgeFailure("Agent limit reached.");
+      next.splice(exists ? roles.findIndex((role) => role.id === id) : next.length, 0, {
+        ...change.role,
+        name,
+      });
+    } else if (!exists) throw new KnowledgeFailure("Agent not found.");
+    if (global) {
+      const file = globalFile(stateDir);
+      if (!exists || change.type === "remove") {
+        await Fs.mkdir(Path.dirname(file), { recursive: true, mode: 0o700 });
+        for (const dir of await Fs.readdir(Path.dirname(file), { withFileTypes: true })) {
+          if (!dir.isDirectory() || !/^[a-f0-9]{64}$/.test(dir.name)) continue;
+          const stored = await loadLocal(Path.join(Path.dirname(file), dir.name, "knowledge.json"));
+          if (stored.snapshot.taskRoles?.some((r) => r.id === id))
+            throw new KnowledgeFailure("Conflicting agent ID.");
+          if (change.type === "remove") checkAgentUsage(stored, id);
+        }
+      }
+      if (localBytes(next) > 1024 * 1024)
+        throw new KnowledgeFailure("Agent directory is too large.");
+      await saveFile(file, next);
+    } else if (scope) {
+      if (current.globals.some((r) => r.id === id))
+        throw new KnowledgeFailure("Conflicting agent ID.");
+      const path = locations(scope).local;
+      const stored = await loadLocal(path);
+      if (change.type === "remove") checkAgentUsage(stored, id);
+      const snapshot = { ...stored.snapshot, taskRoles: next, revision: NodeCrypto.randomUUID() };
+      checkSnapshotSize(snapshot);
+      await saveFile(path, fitStoredLocal({ ...stored, snapshot }, false));
+    }
+    return directory(stateDir, scope);
+  });
+}
+
 function portable(entry: KnowledgeEntry) {
   return entry.kind === "note" || entry.kind === "todo";
 }
@@ -454,10 +554,11 @@ function detachMissingPlans(entries: readonly KnowledgeEntry[]) {
 async function load(scope: KnowledgeScope) {
   const paths = locations(scope);
   const remaining = { bytes: maxKnowledgeBytes, entries: 2_000 };
-  const [local, privatePlans, sharedPlans] = await Promise.all([
+  const [local, privatePlans, sharedPlans, globals] = await Promise.all([
     loadLocal(paths.local),
     listKnowledgePlans(paths.privatePlans, remaining),
     listKnowledgePlans(paths.sharedPlans, remaining),
+    globalRoles(scope.stateDir),
   ]);
   const settings = local.snapshot;
   const [personal, repository] = await Promise.all([
@@ -495,6 +596,7 @@ async function load(scope: KnowledgeScope) {
   const ids = new Set(entries.map((entry) => entry.id));
   const snapshot: KnowledgeSnapshot = {
     ...settings,
+    ...(globals.length ? { globalTaskRoles: globals } : {}),
     entries: detachMissingPlans(entries),
     pins: settings.pins.filter((pin) => ids.has(pin.entryId)),
   };
@@ -507,6 +609,7 @@ async function load(scope: KnowledgeScope) {
     privatePlans,
     sharedPlans,
     personal,
+    globals,
   ]);
   return { local, snapshot: { ...snapshot, revision }, repository };
 }
@@ -523,6 +626,7 @@ function updateTask(
   if (target.kind !== "todo") throw new KnowledgeFailure("Expected a project todo.");
   const task = target.task ?? {};
   const roles = snapshot.taskRoles ?? [];
+  const allRoles = [...roles, ...(snapshot.globalTaskRoles ?? [])];
   const { submittedAt, rejectReason: _reason, ...rest } = task;
   const { entries } = snapshot;
   const replace = (next: KnowledgeTodoTask, done = target.done): KnowledgeSnapshot => ({
@@ -549,6 +653,8 @@ function updateTask(
     }
     case "role": {
       const role = change.role;
+      if (snapshot.globalTaskRoles?.some((r) => r.id === role.id))
+        throw new KnowledgeFailure("Conflicting agent ID.");
       if (
         roles.some(
           (r) => r.id !== role.id && r.name.trim().toLowerCase() === role.name.trim().toLowerCase(),
@@ -569,7 +675,7 @@ function updateTask(
     case "owner": {
       const { ownerId: _owner, ...others } = task;
       if (change.roleId === null) return replace(others);
-      const role = roles.find((r) => r.id === change.roleId);
+      const role = allRoles.find((r) => r.id === change.roleId);
       if (!role) throw new KnowledgeFailure("Unknown task role.");
       return replace({
         ...others,
@@ -578,7 +684,7 @@ function updateTask(
       });
     }
     case "reserve": {
-      const role = roles.find((r) => r.id === change.roleId);
+      const role = allRoles.find((r) => r.id === change.roleId);
       if (
         !role ||
         target.done ||
@@ -828,18 +934,26 @@ function applyChange(
     if (kind === "memory" && !snapshot.memoryEnabled)
       throw new KnowledgeFailure("Memory is disabled.");
     const entry = newEntry(kind, title, author, NodeCrypto.randomUUID(), time);
-    return {
-      ...snapshot,
-      entries: [
-        ...entries,
-        {
-          ...entry,
-          ...change.fields,
-          title: title.trim(),
-          ...(change.attachments?.length ? { task: { attachments: change.attachments } } : {}),
-        },
-      ],
+    const item = {
+      ...entry,
+      ...change.fields,
+      title: title.trim(),
+      ...(change.attachments?.length ? { task: { attachments: change.attachments } } : {}),
     };
+    const created = { ...snapshot, entries: [...entries, item] };
+    if (!change.ownerId) return created;
+    if (author !== "user") throw new KnowledgeFailure("Agent project knowledge access denied.");
+    return updateTask(
+      created,
+      item,
+      {
+        type: "task",
+        id: entry.id,
+        action: "owner",
+        roleId: change.ownerId,
+      },
+      time,
+    );
   }
   const target = entries.find((entry) => entry.id === change.id);
   if (!target) throw new KnowledgeFailure("Project knowledge entry not found.");
@@ -974,15 +1088,21 @@ export function readKnowledge(scope: KnowledgeScope): Promise<KnowledgeSnapshot>
 }
 
 export async function readTaskList(scope: KnowledgeScope): Promise<readonly ProjectTaskSummary[]> {
-  const { entries } = await readKnowledge(scope);
+  const { entries, taskRoles, globalTaskRoles } = await readKnowledge(scope);
+  const roles = new Map(
+    [...(taskRoles ?? []), ...(globalTaskRoles ?? [])].map((r) => [r.id, r.name]),
+  );
   const byId = indexEntries(entries);
   return entries.flatMap((entry) => {
     if (entry.kind !== "todo") return [];
-    const { submittedAt, executions, runs } = entry.task ?? {};
+    const { submittedAt, executions, runs, ownerId, attachments } = entry.task ?? {};
+    const owner = ownerId && roles.get(ownerId);
     return [
       {
         id: entry.id,
         title: entry.title,
+        ...(owner ? { owner } : {}),
+        ...(attachments?.length ? { attachmentCount: attachments.length } : {}),
         priority: entry.priority,
         done: entry.done,
         blocked: !entry.done && entry.dependsOn.some((id) => !byId.get(id)?.done),
@@ -1788,7 +1908,7 @@ export function writeKnowledge(
       .filter((entry) => !entry.personal && !(next.repositoryEnabled && portable(entry)))
       .map((entry) => (entry.kind === "plan" ? { ...entry, body: "" } : entry));
     privateEntries.push(...hidden);
-    const { memoryEnabled, pins, ...settings } = next;
+    const { memoryEnabled, pins, globalTaskRoles: _global, ...settings } = next;
     const baseStored: Local = {
       snapshot: {
         memoryEnabled,

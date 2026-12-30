@@ -75,7 +75,9 @@ export function taskTeamReady(data: KnowledgeSnapshot, team: TaskTeamInput, revi
   return (
     new Set(members.map((r) => r.id)).size === members.length &&
     members.every((member) => {
-      const role = data.taskRoles?.find((r) => r.id === member.id);
+      const role = (data.taskRoles ?? [])
+        .concat(data.globalTaskRoles ?? [])
+        .find((r) => r.id === member.id);
       return (
         role &&
         role.name === member.name &&
@@ -196,7 +198,9 @@ export const checkRoleCapacity = Effect.fn("KnowledgeAccess.checkRoleCapacity")(
   snapshot: KnowledgeSnapshot,
   roleId: string,
 ) {
-  const role = snapshot.taskRoles?.find((r) => r.id === roleId);
+  const role = (snapshot.taskRoles ?? [])
+    .concat(snapshot.globalTaskRoles ?? [])
+    .find((r) => r.id === roleId);
   if (!role) return yield* new KnowledgeError({ message: "Unknown task role." });
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   let count = 0;

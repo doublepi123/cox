@@ -123,6 +123,26 @@ export const TaskRole = knowledgeStruct({
   ).check(Schema.isMaxLength(12)),
 });
 export type TaskRole = typeof TaskRole.Type;
+const TeamRoles = Schema.Array(TaskRole).check(Schema.isMaxLength(32));
+export const AgentDirectoryInput = knowledgeStruct({
+  projectId: Schema.optionalKey(KnowledgeProjectId),
+});
+export const AgentDirectory = knowledgeStruct({
+  revision: Revision,
+  local: TeamRoles,
+  globals: TeamRoles,
+});
+export type AgentDirectory = typeof AgentDirectory.Type;
+export const AgentDirectoryWrite = knowledgeStruct({
+  ...AgentDirectoryInput.fields,
+  revision: Revision,
+  scope: Schema.Literals(["global", "project"]),
+  change: Schema.Union([
+    knowledgeStruct({ type: Schema.Literal("save"), role: TaskRole }),
+    knowledgeStruct({ type: Schema.Literal("remove"), roleId: EntryId }),
+  ]),
+});
+export type AgentDirectoryWrite = typeof AgentDirectoryWrite.Type;
 export const TASK_TEAM_WORKFLOW = "cox-task-team";
 export const TaskParticipant = knowledgeStruct({
   id: EntryId,
@@ -232,6 +252,8 @@ export type KnowledgeEntry = typeof KnowledgeEntry.Type;
 
 export const ProjectTaskSummary = knowledgeStruct({
   id: EntryId,
+  owner: Schema.optionalKey(TaskRole.fields.name),
+  attachmentCount: Schema.optionalKey(PositiveInt),
   title: KnowledgeEntry.fields.title,
   priority: KnowledgeEntry.fields.priority,
   done: Schema.Boolean,
@@ -262,7 +284,12 @@ export const KnowledgeFields = knowledgeStruct({
 export type KnowledgeFields = typeof KnowledgeFields.Type;
 
 export const KnowledgeEntryChanges = [
-  knowledgeStruct({ type: Schema.Literal("create"), fields: KnowledgeFields, attachments }),
+  knowledgeStruct({
+    type: Schema.Literal("create"),
+    fields: KnowledgeFields,
+    attachments,
+    ownerId: Schema.optionalKey(EntryId),
+  }),
   knowledgeStruct({
     type: Schema.Literal("update"),
     id: EntryId,
@@ -360,7 +387,8 @@ export const KnowledgeChange = Schema.Union([
 export type KnowledgeChange = typeof KnowledgeChange.Type;
 
 export const KnowledgeSnapshot = knowledgeStruct({
-  taskRoles: Schema.optionalKey(Schema.Array(TaskRole).check(Schema.isMaxLength(32))),
+  taskRoles: Schema.optionalKey(TeamRoles),
+  globalTaskRoles: Schema.optionalKey(TeamRoles),
   revision: Revision,
   entries: Schema.Array(KnowledgeEntry).check(Schema.isMaxLength(maxEntries)),
   pins: Schema.Array(knowledgeStruct({ threadId: KnowledgeThreadId, entryId: EntryId })).check(

@@ -14,9 +14,11 @@ import {
 import { createPendingAttachmentId } from "../attachmentStore.ts";
 import {
   prepareTaskAttachments,
+  readAgentDirectory,
   readKnowledge,
   readTaskList,
   resolveTaskAttachment,
+  writeAgentDirectory,
   writeKnowledge,
   type KnowledgeScope,
 } from "./ProjectKnowledge.ts";
@@ -81,6 +83,7 @@ describe("private task files", () => {
     await Fs.unlink(pending);
     const path = await resolveTaskAttachment(scope, entry.id, original.id);
     expect(await Fs.readFile(path, "utf8")).toBe("draft");
+    expect(await readTaskList(scope)).toMatchObject([{ attachmentCount: 1 }]);
     const shared = await Fs.readFile(
       Path.join(scope.workspaceRoot, ".cox/notes-todos.json"),
       "utf8",
@@ -176,6 +179,73 @@ describe("private task files", () => {
 });
 
 describe("project todo task authorization and dependencies", () => {
+  it("manages agents before a first task and keeps global ownership and project boundaries on reload", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const { stateDir } = scope;
+    const other = { ...scope, projectId: ProjectId.make("project:second") };
+    const agent = {
+      id: "025d4351-d4ba-45ef-aa9a-a8e35f909ffe",
+      name: "Auditor",
+      instructions: "Inspect",
+      runtimeMode: "approval-required",
+      model: null,
+      worktree: false,
+      budget: 1000,
+      skills: [],
+      shortcuts: [],
+      concurrency: 1,
+    } as const;
+    const first = await readAgentDirectory(stateDir);
+    const request = {
+      scope: "global",
+      revision: first.revision,
+      change: { type: "save", role: agent },
+    } as const;
+    const directory = await writeAgentDirectory(stateDir, request);
+    await expect(writeAgentDirectory(stateDir, request)).rejects.toThrow("changed");
+    const developer = { ...agent, id: "36f63f59-1131-4c1a-a178-b0b8f368218e", name: "Developer" };
+    const project = await readAgentDirectory(stateDir, scope);
+    const local = await writeAgentDirectory(
+      stateDir,
+      {
+        projectId: scope.projectId,
+        scope: "project",
+        revision: project.revision,
+        change: { type: "save", role: developer },
+      },
+      scope,
+    );
+    expect(local.local).toEqual([developer]);
+    expect((await readKnowledge(scope)).entries).toEqual([]);
+    expect(await readAgentDirectory(stateDir, other)).toMatchObject({
+      globals: [agent],
+      local: [],
+    });
+    const fields = { kind: "todo", title: "Review" } as const;
+    await expect(save(other, { type: "create", fields, ownerId: developer.id })).rejects.toThrow(
+      "Unknown",
+    );
+    const item = find(await save(other, { type: "create", fields, ownerId: agent.id }), "Review");
+    expect(await readTaskList(other)).toMatchObject([{ owner: agent.name }]);
+    expect(item.task).toMatchObject({ ownerId: agent.id, budget: { softTokenLimit: 1000 } });
+    const remove = {
+      scope: "global",
+      revision: directory.revision,
+      change: { type: "remove", roleId: agent.id },
+    } as const;
+    await expect(writeAgentDirectory(stateDir, remove)).rejects.toThrow("Unassign");
+    const key = { type: "task", id: item.id } as const;
+    await expect(save(other, { ...key, action: "role", role: agent })).rejects.toThrow(
+      "Conflicting",
+    );
+    await save(other, { ...key, action: "owner", roleId: null });
+    await writeAgentDirectory(stateDir, remove);
+    expect((await readKnowledge(other)).globalTaskRoles).toBeUndefined();
+    expect((await readKnowledge(scope)).taskRoles).toEqual([developer]);
+  });
+
   it("links only project documents without changing task history or copying private links into the repository", async ({
     onTestFinished,
   }) => {
@@ -282,6 +352,20 @@ describe("project todo task authorization and dependencies", () => {
     await save(scope, configure);
     expect((await readKnowledge(scope)).taskRoles).toEqual([role]);
     const owned = await save(scope, { ...key, action: "owner", roleId: role.id });
+    const original = await readAgentDirectory(scope.stateDir, scope);
+    expect(original.local).toEqual([role]);
+    await expect(
+      writeAgentDirectory(
+        scope.stateDir,
+        {
+          projectId: scope.projectId,
+          scope: "project",
+          revision: original.revision,
+          change: { type: "remove", roleId: role.id },
+        },
+        scope,
+      ),
+    ).rejects.toThrow("Unassign");
     const member = {
       ...role,
       role: role.instructions,

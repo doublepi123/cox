@@ -295,10 +295,12 @@ import {
 } from "./project/KnowledgeAccess.ts";
 import {
   prepareTaskAttachments,
+  readAgentDirectory,
   readKnowledge,
   readPendingReviews,
   readTaskList,
   resolveTaskAttachment,
+  writeAgentDirectory,
   writeKnowledge,
 } from "./project/ProjectKnowledge.ts";
 import { maintainProject, memoryRuntimeFor } from "./project/MemoryMaintenance.ts";
@@ -3940,6 +3942,26 @@ export const layerWsRpc = (
               ),
             { concurrency: 4 },
           ).pipe(Effect.provide(knowledgeContext)),
+        [WS_METHODS.projectsAgentDirectory]: ({ projectId }) =>
+          Effect.gen(function* () {
+            const scope = projectId ? yield* resolveKnowledgeScope(projectId) : undefined;
+            const { stateDir } = yield* ServerConfig.ServerConfig;
+            return yield* Effect.tryPromise({
+              try: () => readAgentDirectory(stateDir, scope),
+              catch: knowledgeStoreError,
+            });
+          }).pipe(Effect.provide(knowledgeContext)),
+        [WS_METHODS.projectsAgentDirectoryWrite]: (input) =>
+          Effect.gen(function* () {
+            const scope = input.projectId
+              ? yield* resolveKnowledgeScope(input.projectId)
+              : undefined;
+            const { stateDir } = yield* ServerConfig.ServerConfig;
+            return yield* Effect.tryPromise({
+              try: () => writeAgentDirectory(stateDir, input, scope),
+              catch: knowledgeStoreError,
+            });
+          }).pipe(Effect.provide(knowledgeContext)),
         [WS_METHODS.projectsTaskList]: ({ projectId }) =>
           resolveKnowledgeScope(projectId).pipe(
             Effect.flatMap((scope) =>

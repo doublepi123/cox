@@ -69,6 +69,17 @@ export function createProjectKnowledgeAtoms<R, E>(
     label: "environment-command:projects:prepare-task-attachments",
     tag: WS_METHODS.projectsPrepareTaskAttachments,
   });
+  const agentDirectory = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:projects:agent-directory",
+    tag: WS_METHODS.projectsAgentDirectory,
+    staleTimeMs: 0,
+    idleTtlMs: 10_000,
+    refreshIntervalMs: 30_000,
+  });
+  const editAgent = createEnvironmentRpcCommand(runtime, {
+    label: "environment-command:projects:edit-agent",
+    tag: WS_METHODS.projectsAgentDirectoryWrite,
+  });
   const maintenance = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:projects:memory-maintenance",
     tag: WS_METHODS.projectsMemoryMaintenance,
@@ -76,6 +87,8 @@ export function createProjectKnowledgeAtoms<R, E>(
   return {
     maintenance,
     prepareAttachments,
+    agentDirectory,
+    editAgent,
     query,
     taskList,
     mutation,
