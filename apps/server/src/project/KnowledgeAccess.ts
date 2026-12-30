@@ -1,5 +1,6 @@
 import {
   type KnowledgeChange,
+  type KnowledgeSnapshot,
   type KnowledgeTodoTask,
   KnowledgeError,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
@@ -11,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { isAbsolutePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
 import * as ServerConfig from "../config.ts";
@@ -80,18 +82,16 @@ export const validateTaskSettlement = Effect.fn("KnowledgeAccess.validateTaskSet
   },
 );
 
-export const checkTaskSettlement = (projectId: ProjectId, task: KnowledgeTodoTask) =>
-  validateTaskSettlement(task.executions ?? [], (threadId) =>
-    Effect.gen(function* () {
-      const threads = yield* ThreadManagementService.ThreadManagementService;
-      const shell = yield* threads.getThreadShell(threadId);
-      if (!shell || shell.deletedAt !== null || shell.projectId !== projectId) return [];
-      const records = yield* threads.getThreadRecords(threadId, ["runs"]);
-      return records.runs;
-    }).pipe(
-      Effect.tapError((cause) => Effect.logError("Could not check active task runs.", cause)),
-      Effect.mapError(() => new KnowledgeError({ message: "Could not read the thread." })),
-    ),
+const taskRuns = (projectId: ProjectId) => (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const shell = yield* threads.getThreadShell(threadId);
+    if (!shell || shell.deletedAt !== null || shell.projectId !== projectId) return [];
+    const records = yield* threads.getThreadRecords(threadId, ["runs"]);
+    return records.runs;
+  }).pipe(
+    Effect.tapError((cause) => Effect.logError("Could not check active task runs.", cause)),
+    Effect.mapError(() => new KnowledgeError({ message: "Could not read the thread." })),
   );
 
 export function makeValidateKnowledgeChange<R>(
@@ -142,3 +142,40 @@ export const validateKnowledgeChange = makeValidateKnowledgeChange((threadId) =>
     );
   }),
 );
+
+export const checkTaskSettlement = (projectId: ProjectId, task: KnowledgeTodoTask) =>
+  validateTaskSettlement(task.executions ?? [], taskRuns(projectId));
+
+export const checkRoleCapacity = Effect.fn("KnowledgeAccess.checkRoleCapacity")(function* (
+  projectId: ProjectId,
+  snapshot: KnowledgeSnapshot,
+  roleId: string,
+) {
+  const role = snapshot.taskRoles?.find((r) => r.id === roleId);
+  if (!role) return yield* new KnowledgeError({ message: "Unknown task role." });
+  const now = DateTime.toEpochMillis(yield* DateTime.now);
+  let count = 0;
+  const byThread = new Map<ThreadId, Set<string>>();
+  for (const entry of snapshot.entries) {
+    count +=
+      entry.task?.reservations?.filter(
+        (r) => r.roleId === roleId && Date.parse(r.at) > now - 120000,
+      ).length ?? 0;
+    for (const turn of entry.task?.executions ?? []) {
+      if (turn.request?.roleId !== roleId) continue;
+      const ids = byThread.get(turn.threadId) ?? new Set<string>();
+      ids.add(turn.messageId);
+      byThread.set(turn.threadId, ids);
+    }
+  }
+  for (const [threadId, ids] of byThread) {
+    const runs = yield* taskRuns(projectId)(threadId);
+    count += runs.filter(
+      (r) =>
+        ids.has(r.userMessageId) &&
+        ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === r.status),
+    ).length;
+    if (count >= role.concurrency)
+      return yield* new KnowledgeError({ message: "Task role is busy." });
+  }
+});

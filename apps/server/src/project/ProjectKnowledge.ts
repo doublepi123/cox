@@ -508,6 +508,7 @@ function updateTask(
 ): KnowledgeSnapshot {
   if (target.kind !== "todo") throw new KnowledgeFailure("Expected a project todo.");
   const task = target.task ?? {};
+  const roles = snapshot.taskRoles ?? [];
   const { submittedAt, rejectReason: _reason, ...rest } = task;
   const { entries } = snapshot;
   const replace = (next: KnowledgeTodoTask, done = target.done): KnowledgeSnapshot => ({
@@ -519,6 +520,67 @@ function updateTask(
     history: [...(state.history ?? []), event].slice(-200),
   });
   switch (change.action) {
+    case "role": {
+      const role = change.role;
+      if (
+        roles.some(
+          (r) => r.id !== role.id && r.name.trim().toLowerCase() === role.name.trim().toLowerCase(),
+        )
+      )
+        throw new KnowledgeFailure("Duplicate task role.");
+      return {
+        ...snapshot,
+        taskRoles: roles.some((r) => r.id === role.id)
+          ? roles.map((r) => (r.id === role.id ? role : r))
+          : [...roles, role],
+      };
+    }
+    case "removeRole":
+      if (entries.some((e) => e.task?.ownerId === change.roleId))
+        throw new KnowledgeFailure("Unassign this role before removing it.");
+      return { ...snapshot, taskRoles: roles.filter((r) => r.id !== change.roleId) };
+    case "owner": {
+      const { ownerId: _owner, ...others } = task;
+      if (change.roleId === null) return replace(others);
+      const role = roles.find((r) => r.id === change.roleId);
+      if (!role) throw new KnowledgeFailure("Unknown task role.");
+      return replace({
+        ...others,
+        ownerId: role.id,
+        ...(!task.budget && role.budget ? { budget: { softTokenLimit: role.budget } } : {}),
+      });
+    }
+    case "reserve": {
+      const role = roles.find((r) => r.id === change.roleId);
+      if (
+        !role ||
+        target.done ||
+        task.submittedAt ||
+        target.dependsOn.some((id) => !entries.some((e) => e.id === id && e.done))
+      )
+        throw new KnowledgeFailure("Task or role unavailable.");
+      const cutoff = Date.parse(time) - 120000;
+      const held = entries
+        .flatMap((e) => e.task?.reservations ?? [])
+        .filter((r) => Date.parse(r.at) > cutoff);
+      if (
+        held.some((r) => r.messageId === change.messageId) ||
+        held.filter((r) => r.roleId === role.id).length >= role.concurrency
+      )
+        throw new KnowledgeFailure("Task role is busy.");
+      return replace({
+        ...task,
+        reservations: [
+          ...(task.reservations ?? []).filter((r) => Date.parse(r.at) > cutoff),
+          { roleId: role.id, messageId: change.messageId, at: time },
+        ],
+      });
+    }
+    case "release":
+      return replace({
+        ...task,
+        reservations: (task.reservations ?? []).filter((r) => r.messageId !== change.messageId),
+      });
     case "note":
       return replace({ ...task, notes: [...(task.notes ?? []), { at: time, text: change.text }] });
     case "references": {
@@ -612,6 +674,13 @@ function updateTask(
               task: record(
                 {
                   ...previous,
+                  ...(previous.reservations
+                    ? {
+                        reservations: previous.reservations.filter(
+                          (r) => r.messageId !== messageId,
+                        ),
+                      }
+                    : {}),
                   executions: [
                     ...(previous.executions ?? []),
                     ...(change.request

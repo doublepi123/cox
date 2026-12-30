@@ -46,6 +46,8 @@ import {
 import { knowledgePrompt, knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { linkKnowledgeExecution } from "./useProjectKnowledge";
+import { useTaskRoster } from "./TaskRoles";
+import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 
 const field = "grid min-w-0 gap-1.5 text-sm";
 const select =
@@ -83,7 +85,13 @@ export function TaskDispatchDialog({
   const lock = useRef(false);
   const [agent, setAgent] = useState<ProviderInstanceId | null>(null);
   const [model, setModel] = useState("");
-  const [mode, setMode] = useState(entry?.threadId ? "continue" : "local");
+  const roster = useTaskRoster(section);
+  const owner = roster.roles.find((r) => r.id === saved?.task?.ownerId);
+  const [mode, setMode] = useState(
+    entry?.threadId ? "continue" : entry?.task?.ownerId ? "owner" : "local",
+  );
+  const role = mode === "owner" ? owner : null;
+  const worktree = mode === "worktree" || Boolean(role?.worktree);
   const agents = providerInstanceEntriesFor(providers, settings, projectId).filter(
     isProviderInstancePickerReady,
   );
@@ -114,7 +122,12 @@ export function TaskDispatchDialog({
     ? readThreadShell(scopeThreadRef(environmentId, saved.threadId))
     : null;
   const continuing = mode === "continue";
-  const providerId = continuing ? existing?.modelSelection.instanceId : selected;
+  const assignedModel = role ? roster.resolve(role) : null;
+  const providerId = continuing
+    ? existing?.modelSelection.instanceId
+    : role
+      ? assignedModel?.instanceId
+      : selected;
   const provider = agents.find((a) => a.instanceId === providerId);
   const limits = useProviderRuntimeModeLimits(
     runtimeModeLimitsTarget(
@@ -127,8 +140,9 @@ export function TaskDispatchDialog({
   );
   const defaultMode = resolveProjectSettings(settings, projectId, project).settings
     .defaultRuntimeMode;
-  const runtimeMode =
-    continuing && existing
+  const runtimeMode = role
+    ? role.runtimeMode
+    : continuing && existing
       ? existing.runtimeMode
       : resolveCompatibleRuntimeMode(defaultMode, provider?.snapshot.supportedRuntimeModes).mode;
   const [permission] = resolveRuntimeModeOptions([runtimeMode], limits);
@@ -156,8 +170,8 @@ export function TaskDispatchDialog({
     uncertain ||
     !provider ||
     Boolean(permission?.disabledReason) ||
-    (continuing ? Boolean(unavailable) : !selection) ||
-    (mode === "worktree" && !canWorktree);
+    (continuing ? Boolean(unavailable) : mode === "owner" ? !assignedModel : !selection) ||
+    (worktree && !canWorktree);
   async function submit(run: boolean) {
     if (lock.current || disabled || (run && cannotRun) || !project) return;
     lock.current = true;
@@ -200,7 +214,7 @@ export function TaskDispatchDialog({
         return;
       }
       const thread = continuing ? existing : null;
-      const modelSelection = thread?.modelSelection ?? selection;
+      const modelSelection = thread?.modelSelection ?? assignedModel ?? selection;
       if (!modelSelection) throw new Error(t("Choose an agent and model first."));
       const interactionMode = thread?.interactionMode ?? (mode === "plan" ? "plan" : "default");
       const prompt = knowledgePrompt(
@@ -213,6 +227,19 @@ export function TaskDispatchDialog({
       const messageId = newMessageId();
       const createdAt = new Date().toISOString();
       const name = task.title.slice(0, 60);
+      const held = role
+        ? await mutate(
+            { type: "task", id: task.id, action: "reserve", roleId: role.id, messageId },
+            data.revision,
+          )
+        : null;
+      const request = role
+        ? sanitizeLinkedPrompt(
+            [role.skills.map((s) => `$${s}`).join(" "), role.instructions, prompt.text]
+              .filter(Boolean)
+              .join("\n\n"),
+          ).text
+        : prompt.text;
       const result = await start({
         environmentId,
         input: {
@@ -223,7 +250,7 @@ export function TaskDispatchDialog({
           createdAt,
           dispatchMode: "start",
           resendAfterSocketLoss: false,
-          message: { messageId, role: "user", text: prompt.text, attachments: [] },
+          message: { messageId, role: "user", text: request, attachments: [] },
           ...(!thread
             ? {
                 titleSeed: name,
@@ -238,7 +265,7 @@ export function TaskDispatchDialog({
                     worktreePath: null,
                     createdAt,
                   },
-                  ...(mode === "worktree"
+                  ...(worktree
                     ? {
                         prepareWorktree: {
                           projectCwd: project.workspaceRoot,
@@ -258,6 +285,8 @@ export function TaskDispatchDialog({
           setError(t("Check the thread before trying again."));
           return;
         }
+        if (held)
+          await mutate({ type: "task", id: task.id, action: "release", messageId }, held.revision);
         setError(atomCommandFailureMessage(result) || t("Could not start this turn."));
         return;
       }
@@ -271,6 +300,7 @@ export function TaskDispatchDialog({
           entries: [{ id: task.id, kind: "todo", threadId: task.threadId }],
         },
         messageId,
+        role ? { agent: role.name, text: task.title, roleId: role.id } : undefined,
       );
       await navigate({
         to: "/$environmentId/$threadId",
@@ -410,13 +440,24 @@ export function TaskDispatchDialog({
                   <option value="local">
                     {t("New thread")} · {t("Local checkout")}
                   </option>
+                  {owner && (
+                    <option value="owner">
+                      {t("Task owner")} · {owner.name}
+                    </option>
+                  )}
                   <option value="plan">
                     {t("New thread")} · {t("Plan mode")}
                   </option>
                   {canWorktree && <option value="worktree">{t("New worktree")}</option>}
                 </select>
               </label>
-              {continuing ? (
+              {role ? (
+                <p className="text-sm wrap-anywhere">
+                  {assignedModel
+                    ? `${role.name} · ${assignedModel.model} · ${worktree ? t("New worktree") : t("Current checkout")}`
+                    : t("This role can be saved but cannot run with the current settings.")}
+                </p>
+              ) : continuing ? (
                 <p className="text-sm wrap-anywhere">
                   {unavailable
                     ? t("Continue in the original conversation.")

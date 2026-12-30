@@ -3,6 +3,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { IsoDateTime, PositiveInt, ProjectId, ThreadId, isNonBlank } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
 import { ModelServiceId } from "./modelServiceBinding.ts";
 
 export function knowledgeStruct<const Fields extends Schema.Struct.Fields>(fields: Fields) {
@@ -65,7 +66,26 @@ const TokenLimit = PositiveInt.check(Schema.isLessThanOrEqualTo(1_000_000_000));
 const TaskReason = Schema.String.check(Schema.isMaxLength(4000), isNonBlank);
 const TurnRef = { threadId: KnowledgeThreadId, messageId: TaskMessage };
 const TaskKey = { type: Schema.Literal("task"), id: EntryId };
-const TaskRequest = knowledgeStruct({ agent: TaskMessage, text: TaskReason });
+export const TaskRole = knowledgeStruct({
+  id: EntryId,
+  name: Schema.String.check(Schema.isMaxLength(60), isNonBlank),
+  model: Schema.NullOr(ModelSelection),
+  instructions: Schema.String.check(Schema.isMaxLength(4000)),
+  skills: Schema.Array(TaskMessage).check(Schema.isMaxLength(12)),
+  runtimeMode: RuntimeMode,
+  worktree: Schema.Boolean,
+  concurrency: PositiveInt.check(Schema.isLessThanOrEqualTo(8)),
+  budget: Schema.NullOr(TokenLimit),
+  shortcuts: Schema.Array(
+    knowledgeStruct({ id: EntryId, name: TaskMessage, text: TaskReason }),
+  ).check(Schema.isMaxLength(12)),
+});
+export type TaskRole = typeof TaskRole.Type;
+const TaskRequest = knowledgeStruct({
+  agent: TaskMessage,
+  text: TaskReason,
+  roleId: Schema.optionalKey(EntryId),
+});
 export const TaskExecution = knowledgeStruct({
   ...TurnRef,
   at: Schema.optionalKey(Timestamp),
@@ -73,6 +93,12 @@ export const TaskExecution = knowledgeStruct({
 });
 export type TaskExecution = typeof TaskExecution.Type;
 export const KnowledgeTodoTask = knowledgeStruct({
+  ownerId: Schema.optionalKey(EntryId),
+  reservations: Schema.optionalKey(
+    Schema.Array(knowledgeStruct({ roleId: EntryId, messageId: TaskMessage, at: Timestamp })).check(
+      Schema.isMaxLength(256),
+    ),
+  ),
   notes: Schema.optionalKey(
     Schema.Array(knowledgeStruct({ at: Timestamp, text: TaskReason })).check(
       Schema.isMaxLength(500),
@@ -146,6 +172,16 @@ export const KnowledgeEntryChanges = [
 
 export const KnowledgeChange = Schema.Union([
   ...KnowledgeEntryChanges,
+  knowledgeStruct({ ...TaskKey, action: Schema.Literal("role"), role: TaskRole }),
+  knowledgeStruct({ ...TaskKey, action: Schema.Literal("removeRole"), roleId: EntryId }),
+  knowledgeStruct({ ...TaskKey, action: Schema.Literal("owner"), roleId: Schema.NullOr(EntryId) }),
+  knowledgeStruct({
+    ...TaskKey,
+    action: Schema.Literal("reserve"),
+    roleId: EntryId,
+    messageId: TaskMessage,
+  }),
+  knowledgeStruct({ ...TaskKey, action: Schema.Literal("release"), messageId: TaskMessage }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("note"), text: TaskReason }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literals(["submit", "approve", "reopen"]) }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("reject"), reason: TaskReason }),
@@ -189,6 +225,7 @@ export const KnowledgeChange = Schema.Union([
 export type KnowledgeChange = typeof KnowledgeChange.Type;
 
 export const KnowledgeSnapshot = knowledgeStruct({
+  taskRoles: Schema.optionalKey(Schema.Array(TaskRole).check(Schema.isMaxLength(32))),
   revision: Revision,
   entries: Schema.Array(KnowledgeEntry).check(Schema.isMaxLength(maxEntries)),
   pins: Schema.Array(knowledgeStruct({ threadId: KnowledgeThreadId, entryId: EntryId })).check(

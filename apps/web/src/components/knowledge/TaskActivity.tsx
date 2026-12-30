@@ -1,5 +1,4 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadCanSteer } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   atomCommandFailureMessage,
@@ -16,16 +15,14 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import { useRef, useState } from "react";
-import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useTranslation } from "~/i18n";
 import { newMessageId, newThreadId } from "~/lib/utils";
-import { getCustomModelOptionsByInstance } from "~/modelSelection";
-import { providerInstanceEntriesFor, isProviderInstancePickerReady } from "~/providerInstances";
-import { useProject, useThreadShell, useThreadProjection } from "~/state/entities";
-import {
-  useConnectedEnvironmentIds,
-  useEnvironmentProvidersIgnoringCheckedAt,
-} from "~/state/environments";
+import { useThreadShell, useThreadProjection } from "~/state/entities";
+import { useConnectedEnvironmentIds } from "~/state/environments";
+import { runtimeModeConfig } from "../chat/runtimeModeConfig";
+import { TaskRoles, useTaskRoster } from "./TaskRoles";
+import { useTaskBill } from "./TaskUsage";
+import { taskUsageBudgetState } from "./taskUsage.logic";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
@@ -60,7 +57,14 @@ function Turn({
   turn,
   open,
   reply,
-}: Pick<Props, "section" | "open"> & { turn: TaskExecution; reply: () => void }) {
+  attach,
+  attached,
+}: Pick<Props, "section" | "open"> & {
+  turn: TaskExecution;
+  reply: () => void;
+  attach: (text: string) => void;
+  attached: boolean;
+}) {
   const { t } = useTranslation();
   const { environmentId, projectId } = section;
   const ref = scopeThreadRef(environmentId, turn.threadId);
@@ -126,6 +130,16 @@ function Turn({
               {t("Reply")}
             </Button>
           )}
+          {answer && !answer.streaming && section.canWrite && (
+            <label className="flex min-h-10 items-center gap-1 text-xs">
+              <input
+                type="checkbox"
+                checked={attached}
+                onChange={() => attach(answer.text.slice(0, 8000))}
+              />
+              {t("Include in handoff")}
+            </label>
+          )}
         </div>
       )}
     </article>
@@ -135,13 +149,14 @@ function Turn({
 export function TaskActivity({ section, todo, open }: Props) {
   const { environmentId, projectId, canWrite, data, mutate } = section;
   const { t } = useTranslation();
-  const project = useProject(scopeProjectRef(environmentId, projectId));
-  const settings = useEnvironmentSettings(environmentId);
-  const providers = useEnvironmentProvidersIgnoringCheckedAt().get(environmentId) ?? [];
-  const agents = providerInstanceEntriesFor(providers, settings, projectId).filter(
-    isProviderInstancePickerReady,
-  );
-  const preferred = scheduledTaskDefaultModel({ settings, providers }, project);
+  const roster = useTaskRoster(section);
+  const { project, agents, preferred, roles } = roster;
+  const { breakdown } = useTaskBill({
+    environmentId,
+    projectId,
+    executions: todo.task?.executions ?? [],
+  });
+  const [handoff, setHandoff] = useState(new Map<string, string>());
   const online = useConnectedEnvironmentIds().includes(environmentId);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
@@ -158,13 +173,10 @@ export function TaskActivity({ section, todo, open }: Props) {
   const editor = useRef<HTMLTextAreaElement>(null);
   const thread = useThreadShell(reply && canRead ? scopeThreadRef(environmentId, reply) : null);
   const agent = agents.find((a) => a.instanceId === target);
-  const models = agent
-    ? (
-        getCustomModelOptionsByInstance(settings, providers, agent.instanceId, null).get(
-          agent.instanceId,
-        ) ?? []
-      ).filter((m) => !m.isUnavailable)
-    : [];
+  const role = roles.find((r) => `role:${r.id}` === target);
+  const models = agent ? roster.modelsFor(agent.instanceId) : [];
+  const budget = todo.task?.budget?.softTokenLimit ?? role?.budget ?? null;
+  const used = breakdown.total.tokens;
   const slug =
     model ||
     models.find(
@@ -172,12 +184,14 @@ export function TaskActivity({ section, todo, open }: Props) {
     )?.slug ||
     models.find((m) => m.isDefault)?.slug ||
     models[0]?.slug;
-  const selection = reply
-    ? thread?.modelSelection
-    : agent && slug && models.some((m) => m.slug === slug)
-      ? createModelSelection(agent.instanceId, slug)
-      : null;
-  const label = reply ? thread?.title : agent?.displayName;
+  const selection = role
+    ? roster.resolve(role)
+    : reply
+      ? thread?.modelSelection
+      : agent && slug && models.some((m) => m.slug === slug)
+        ? createModelSelection(agent.instanceId, slug)
+        : null;
+  const label = reply ? thread?.title : (role?.name ?? agent?.displayName);
   const note = !target && !reply;
   const queued = Boolean(reply && thread?.runtime?.activeRunId);
   const live = useThreadProjection(queued && reply ? scopeThreadRef(environmentId, reply) : null);
@@ -208,12 +222,16 @@ export function TaskActivity({ section, todo, open }: Props) {
         blocked ||
         uncertain ||
         (queued && delivery === "steer" && !steer)));
+  const context = canRead ? [...handoff.values()].join("\n\n") : "";
   const brief = sanitizeLinkedPrompt(
     [
+      role?.skills.map((s) => `$${s}`).join(" "),
+      role?.instructions,
       t("Handle only this request. Do not close or reassign the task."),
       text.trim(),
       `${t("Task details")}: ${todo.title}`,
       todo.body,
+      context ? `${t("Selected history (reference only)")}\n${context}` : null,
     ]
       .filter(Boolean)
       .join("\n\n"),
@@ -255,9 +273,15 @@ export function TaskActivity({ section, todo, open }: Props) {
         const threadId = reply ?? newThreadId(),
           messageId = newMessageId(),
           createdAt = new Date().toISOString();
-        const runtimeMode = thread?.runtimeMode ?? "approval-required";
+        const runtimeMode = thread?.runtimeMode ?? role?.runtimeMode ?? "approval-required";
         const interactionMode = thread?.interactionMode ?? "default";
         const title = `${label} · ${todo.title}`.slice(0, 80);
+        const held = role
+          ? await mutate(
+              { type: "task", id: todo.id, action: "reserve", roleId: role.id, messageId },
+              data.revision,
+            )
+          : null;
         const result = await start({
           environmentId,
           input: {
@@ -282,6 +306,15 @@ export function TaskActivity({ section, todo, open }: Props) {
                       worktreePath: null,
                       createdAt,
                     },
+                    ...(role?.worktree && project
+                      ? {
+                          prepareWorktree: {
+                            projectCwd: project.workspaceRoot,
+                            requireWorktree: true,
+                          },
+                          runSetupScript: true,
+                        }
+                      : {}),
                   },
                 }
               : {}),
@@ -291,16 +324,24 @@ export function TaskActivity({ section, todo, open }: Props) {
           if (isAtomCommandOutcomeUnknown(result)) {
             setUncertain(true);
             setError(t("Check the thread before trying again."));
-          } else setError(atomCommandFailureMessage(result));
+          } else {
+            setError(atomCommandFailureMessage(result));
+            if (held)
+              await mutate(
+                { type: "task", id: todo.id, action: "release", messageId },
+                held.revision,
+              );
+          }
           return;
         }
         await linkKnowledgeExecution(
           { environmentId, projectId, threadId, entries: [], taskId: todo.id },
           messageId,
-          { agent: label.slice(0, 512), text: text.trim() },
+          { agent: label.slice(0, 512), text: text.trim(), ...(role ? { roleId: role.id } : {}) },
         );
       } else return;
       setText("");
+      setHandoff(new Map());
       choose("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("Could not update todo."));
@@ -315,6 +356,16 @@ export function TaskActivity({ section, todo, open }: Props) {
   ].sort((a, b) => b.at.localeCompare(a.at));
   return (
     <div className="mx-auto grid w-full max-w-3xl min-w-0 gap-3">
+      <TaskRoles
+        roster={roster}
+        section={section}
+        todo={todo}
+        request={(r, prompt) => {
+          choose(`role:${r.id}`);
+          if (prompt) setText((current) => (current.trim() ? `${current}\n${prompt}` : prompt));
+          editor.current?.focus();
+        }}
+      />
       {canWrite && (
         <div className="grid min-w-0 gap-2 rounded-xl border p-3">
           <Textarea
@@ -339,6 +390,11 @@ export function TaskActivity({ section, todo, open }: Props) {
               onChange={(e) => choose(e.target.value)}
             >
               <option value="">{t("Note only")}</option>
+              {roles.map((r) => (
+                <option key={r.id} value={`role:${r.id}`}>
+                  @{r.name}
+                </option>
+              ))}
               {reply && (
                 <option value="reply">
                   {t("Reply")} · {label}
@@ -388,8 +444,14 @@ export function TaskActivity({ section, todo, open }: Props) {
               </Button>
             </div>
           </div>
-          {!agents.length && (
-            <p className="text-xs text-muted-foreground">{t("No providers available")}</p>
+          {role && !selection ? (
+            <p className="text-xs text-muted-foreground">
+              {t("This role can be saved but cannot run with the current settings.")}
+            </p>
+          ) : (
+            !agents.length && (
+              <p className="text-xs text-muted-foreground">{t("No providers available")}</p>
+            )
           )}
           {!note && (
             <p className="text-xs text-muted-foreground">
@@ -415,7 +477,12 @@ export function TaskActivity({ section, todo, open }: Props) {
                   : reply
                     ? t("Reply")
                     : t("New thread")}{" "}
-                · {thread?.runtimeMode ?? t("Supervised")}
+                ·{" "}
+                {t(
+                  runtimeModeConfig[thread?.runtimeMode ?? role?.runtimeMode ?? "approval-required"]
+                    .label,
+                )}
+                {role?.worktree ? ` · ${t("New worktree")}` : ""}
               </p>
               <p className="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere text-muted-foreground">
                 {brief}
@@ -432,6 +499,21 @@ export function TaskActivity({ section, todo, open }: Props) {
           )}
         </div>
       )}
+      {context && (
+        <Button size="sm-touch" variant="ghost" onClick={() => setHandoff(new Map())}>
+          {t("Clear selected history")} ({handoff.size})
+        </Button>
+      )}
+      {budget !== null && (
+        <p className="text-xs text-muted-foreground">
+          {used === null
+            ? t("Budget: {budget} tokens. No usage recorded yet.", { budget })
+            : t("Budget: {used} of {budget} tokens.", { used: String(used), budget })}
+          {taskUsageBudgetState(budget, used).level === "over" && (
+            <strong> {t("Over soft budget.")}</strong>
+          )}
+        </p>
+      )}
       <div className="divide-y">
         {items.map((item) =>
           "turn" in item ? (
@@ -439,6 +521,15 @@ export function TaskActivity({ section, todo, open }: Props) {
               key={JSON.stringify([item.turn.threadId, item.turn.messageId])}
               section={section}
               turn={item.turn}
+              attached={handoff.has(item.turn.messageId)}
+              attach={(answer) =>
+                setHandoff((current) => {
+                  const next = new Map(current);
+                  if (next.has(item.turn.messageId)) next.delete(item.turn.messageId);
+                  else next.set(item.turn.messageId, answer);
+                  return next;
+                })
+              }
               open={open}
               reply={() => {
                 choose("", item.turn.threadId);

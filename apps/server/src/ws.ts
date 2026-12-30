@@ -287,6 +287,7 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import {
   checkTaskSettlement,
+  checkRoleCapacity,
   resolveKnowledgeScope,
   validateKnowledgeChange,
 } from "./project/KnowledgeAccess.ts";
@@ -3925,14 +3926,18 @@ export const layerWsRpc = (
             if (
               (change.type === "update" && change.fields.done) ||
               (change.type === "task" &&
-                (change.action === "submit" || change.action === "approve"))
+                (change.action === "submit" ||
+                  change.action === "approve" ||
+                  change.action === "reserve"))
             ) {
               const snapshot = yield* Effect.tryPromise({
                 try: () => readKnowledge(scope),
                 catch: knowledgeStoreError,
               });
               const task = snapshot.entries.find((entry) => entry.id === change.id)?.task;
-              if (task) yield* checkTaskSettlement(projectId, task);
+              if (change.type === "task" && change.action === "reserve")
+                yield* checkRoleCapacity(projectId, snapshot, change.roleId);
+              else if (task) yield* checkTaskSettlement(projectId, task);
             }
             return yield* Effect.tryPromise({
               try: () => writeKnowledge(scope, revision, change, "user"),

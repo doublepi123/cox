@@ -28,6 +28,20 @@ it("keeps notes inert and sends one previewed request without taking ownership o
   const launches: unknown[] = [];
   const data: KnowledgeSnapshot = {
     revision: "a",
+    taskRoles: [
+      {
+        id,
+        name: "Reviewer",
+        instructions: "Only inspect",
+        model: null,
+        runtimeMode: "approval-required",
+        worktree: false,
+        concurrency: 1,
+        budget: 20000,
+        skills: [],
+        shortcuts: [{ id, name: "Check UI", text: "Check touch targets" }],
+      },
+    ],
     pins: [],
     memoryEnabled: false,
     repositoryEnabled: false,
@@ -109,6 +123,21 @@ it("keeps notes inert and sends one previewed request without taking ownership o
       text: expect.stringContaining("What about the footer?"),
     },
   ]);
+  await button("Check UI · Reviewer").click();
+  await page.getByRole("checkbox", { name: "Include in handoff" }).click();
+  await button("Preview").click();
+  expect(launches).toHaveLength(1);
+  await button("Send request").click();
+  await expect.poll(() => changes.length).toBe(5);
+  expect(changes[3]).toMatchObject({ action: "reserve", roleId: id });
+  expect(changes[4]).toMatchObject({
+    action: "assign",
+    request: { roleId: id, text: "Check touch targets" },
+  });
+  expect(launches[1]).toMatchObject({
+    initialMessage: { text: expect.stringContaining("Answer 0 for context.") },
+  });
+  expect(JSON.stringify(launches[1])).not.toContain("Answer 1 for context.");
 });
 
 it.each(["save", "retry"])(

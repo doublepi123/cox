@@ -103,15 +103,11 @@ function RunRow({
   );
 }
 
-export function TaskUsage({
+export function useTaskBill({
   environmentId,
   projectId,
   executions,
-  budget,
-  onCorrect,
-  onOpen,
-}: TaskUsageProps) {
-  const { t } = useTranslation();
+}: Pick<TaskUsageProps, "environmentId" | "projectId" | "executions">) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const priceSettings: ThreadUsagePrices | null = settings ?? null;
@@ -128,6 +124,19 @@ export function TaskUsage({
     () => buildTaskUsageBreakdown(threads, executions, priceSettings),
     [threads, executions, priceSettings],
   );
+  return { canRead, breakdown, threads };
+}
+
+export function TaskUsage({
+  environmentId,
+  projectId,
+  executions,
+  budget,
+  onCorrect,
+  onOpen,
+}: TaskUsageProps) {
+  const { t } = useTranslation();
+  const { canRead, breakdown, threads } = useTaskBill({ environmentId, projectId, executions });
   const coverage = taskUsageCoverage(breakdown);
   const budgetState = taskUsageBudgetState(budget, breakdown.total.tokens);
 

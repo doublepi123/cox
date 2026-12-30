@@ -41,6 +41,46 @@ function find(snapshot: KnowledgeSnapshot, title: string) {
 }
 
 describe("project todo task authorization and dependencies", () => {
+  it("shares roles across tasks but protects ownership, defaults and concurrent reservations", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const create = (title: string) =>
+      save(scope, { type: "create", fields: { kind: "todo", title } });
+    const a = find(await create("First"), "First");
+    const b = find(await create("Second"), "Second");
+    const role = {
+      id: "7ae88eca-fb84-438c-9f56-50739a06fea8",
+      name: "Reviewer",
+      model: null,
+      instructions: "Review",
+      skills: [],
+      runtimeMode: "approval-required",
+      worktree: false,
+      concurrency: 1,
+      budget: 5000,
+      shortcuts: [],
+    } as const;
+    const key = { type: "task", id: a.id } as const;
+    const configure = { ...key, action: "role", role } as const;
+    await expect(save(scope, configure, "agent")).rejects.toThrow();
+    await save(scope, configure);
+    expect((await readKnowledge(scope)).taskRoles).toEqual([role]);
+    const owned = await save(scope, { ...key, action: "owner", roleId: role.id });
+    expect(find(owned, "First").task).toMatchObject({
+      ownerId: role.id,
+      budget: { softTokenLimit: 5000 },
+    });
+    await expect(save(scope, { ...key, action: "removeRole", roleId: role.id })).rejects.toThrow();
+    const reserve = { ...key, action: "reserve", roleId: role.id, messageId: "m" } as const;
+    await save(scope, reserve);
+    await expect(save(scope, { ...reserve, id: b.id, messageId: "other" })).rejects.toThrow("busy");
+    await save(scope, { ...key, action: "release", messageId: "m" });
+    await save(scope, { ...reserve, id: b.id, messageId: "other" });
+    await expect(writeKnowledge(scope, owned.revision, configure, "user")).rejects.toThrow(
+      "changed",
+    );
+  });
   it("keeps private notes and one-off requests separate from ownership and completion", async ({
     onTestFinished,
   }) => {
