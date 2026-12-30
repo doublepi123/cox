@@ -168,14 +168,14 @@ it("requires opt-in for original profiles, preserves their IDs and manual settin
     name: "开发修复 · Fixer",
   };
   using team = directory([original, edited]);
-  await using _app = await openWorkflowApp(app);
+  await using _app = await openWorkflowApp({ ...app, width: 390 });
   await preview();
   await install().click();
   await expect.element(button("Edit QA")).toBeInTheDocument();
   expect(team.snapshot.globals.slice(0, 2)).toEqual([original, edited]);
   await preview();
   await expect.element(install()).toBeDisabled();
-  await page.getByRole("checkbox", { name: /Upgrade original presets/ }).click();
+  await page.getByRole("checkbox", { name: "Upgrade original presets", exact: true }).click();
   await install().click();
   await expect.element(button("Edit Orchestrator")).toBeVisible();
   const upgraded = team.snapshot.globals.find((r) => r.id === original.id);

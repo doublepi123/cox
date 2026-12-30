@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ChevronDownIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "~/i18n";
 import { useHistoryBackDismiss } from "~/lib/historyBackDismiss";
 import { runtimeModeConfig } from "../chat/runtimeModeConfig";
@@ -39,6 +39,8 @@ export function AgentTeamPreview({
     revision: directory.revision,
   }));
   const [upgrade, setUpgrade] = useState(false);
+  const upgradeLabel = useId();
+  const upgradeDescription = useId();
   const [error, setError] = useState("");
   useHistoryBackDismiss(true, () => {
     if (!saving) close();
@@ -80,13 +82,17 @@ export function AgentTeamPreview({
           {upgrades > 0 && (
             <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2 text-sm">
               <Checkbox
+                aria-labelledby={upgradeLabel}
+                aria-describedby={upgradeDescription}
                 checked={upgrade}
                 disabled={saving || stale || Boolean(error)}
                 onCheckedChange={setUpgrade}
               />
               <span className="grid gap-1">
-                <span className="font-medium">{t("Upgrade original presets")}</span>
-                <span className="text-muted-foreground">
+                <span id={upgradeLabel} className="font-medium">
+                  {t("Upgrade original presets")}
+                </span>
+                <span id={upgradeDescription} className="text-muted-foreground">
                   {t(
                     "Upgrades replace the original role, instructions and quick actions. Custom settings and assignments are kept.",
                   )}
