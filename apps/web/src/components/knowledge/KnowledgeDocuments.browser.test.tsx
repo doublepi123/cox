@@ -234,6 +234,8 @@ it("anchors a plan review to a one-based source line and excludes unrelated chec
   await screen.getByRole("button", { name: "Comment on line" }).click();
   await userEvent.fill(screen.getByRole("textbox", { name: "Comment" }), "Document rollback");
   await screen.getByRole("button", { name: "Add comment" }).click();
+  await expect.element(screen.getByText("Document rollback", { exact: true })).toBeVisible();
+  expect(mutate).not.toHaveBeenCalled();
   await act(() => vi.advanceTimersByTime(1_000));
   expect(mutate).toHaveBeenCalledWith(
     {

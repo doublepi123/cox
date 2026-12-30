@@ -18,7 +18,7 @@ import { ChevronDownIcon, SlidersHorizontalIcon, TypeIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useTranslation } from "~/i18n";
-import { newMessageId, newThreadId } from "~/lib/utils";
+import { cn, newMessageId, newThreadId } from "~/lib/utils";
 import { useIsCompactPhoneViewport } from "~/mobile/mobileShellBridge";
 import { getCustomModelOptionsByInstance } from "~/modelSelection";
 import { providerInstanceEntriesFor, isProviderInstancePickerReady } from "~/providerInstances";
@@ -46,7 +46,11 @@ import {
 import { knowledgePrompt, knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { linkKnowledgeExecution } from "./useProjectKnowledge";
+import { useTaskFiles, useTaskFileLoader } from "./useTaskFiles";
+import { TaskAttachmentList } from "./TaskAttachmentControls";
+import { releaseTaskUploads, taskExecutionFiles } from "./taskFileTransfer";
 import { useTaskRoster } from "./TaskRoles";
+import { AgentManager } from "./AgentManager";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 
 const field = "grid min-w-0 gap-1.5 text-sm";
@@ -80,13 +84,18 @@ export function TaskDispatchDialog({
   const [saved, setSaved] = useState(entry);
   const [pending, setPending] = useState<"save" | "run" | null>(null);
   const busy = pending !== null;
+  const files = useTaskFiles(section, busy);
+  const load = useTaskFileLoader(section, saved?.id ?? "");
   const [error, setError] = useState("");
   const [uncertain, setUncertain] = useState(false);
   const lock = useRef(false);
   const [agent, setAgent] = useState<ProviderInstanceId | null>(null);
   const [model, setModel] = useState("");
   const roster = useTaskRoster(section);
-  const owner = roster.roles.find((r) => r.id === saved?.task?.ownerId);
+  const [managing, setManaging] = useState(false);
+  const [assigned, setAssigned] = useState("");
+  const ownerId = saved ? saved.task?.ownerId : assigned;
+  const owner = roster.roles.find((r) => r.id === ownerId);
   const [mode, setMode] = useState(
     entry?.threadId ? "continue" : entry?.task?.ownerId ? "owner" : "local",
   );
@@ -163,7 +172,8 @@ export function TaskDispatchDialog({
     !online ||
     !project ||
     Boolean(project.archivedAt) ||
-    (!saved && !title?.trim() && !body.trim());
+    (!saved && Boolean(assigned) && !owner) ||
+    (!saved && !title?.trim() && !body.trim() && !files.items.length);
   const cannotRun =
     disabled ||
     !canOperate ||
@@ -180,30 +190,37 @@ export function TaskDispatchDialog({
     let launched = false;
     const perform = async () => {
       let task = saved;
+      let revision = data.revision;
       if (!task) {
         const description = body.trim();
-        const taskTitle =
-          title?.trim() ||
-          deriveThreadTitleSeed({
-            text: description.split("\n", 1)[0] ?? description,
-            attachments: [],
-          });
-        const next = await mutate(
-          {
-            type: "create",
-            fields: {
-              kind: "todo",
-              title: taskTitle,
-              body: description,
-              ...(section.planId ? { planId: section.planId } : {}),
+        const next = await files.withUploads((attachments) =>
+          mutate(
+            {
+              type: "create",
+              fields: {
+                kind: "todo",
+                title:
+                  title?.trim() ||
+                  (!description && attachments[0]?.name.slice(0, 240)) ||
+                  deriveThreadTitleSeed({
+                    text: description.split("\n", 1)[0] ?? description,
+                    attachments,
+                  }),
+                body: description,
+                ...(section.planId ? { planId: section.planId } : {}),
+              },
+              ...(attachments.length ? { attachments } : {}),
+              ...(owner ? { ownerId: owner.id } : {}),
             },
-          },
-          data.revision,
+            data.revision,
+          ),
         );
         const before = new Set(data.entries.map((e) => e.id));
         task = next.entries.find((e) => e.kind === "todo" && !before.has(e.id)) ?? null;
         if (!task) throw new Error(t("Could not update task."));
         setSaved(task);
+        revision = next.revision;
+        files.clear();
       } else {
         const id = task.id;
         const live = data.entries.find((e) => e.id === id);
@@ -235,10 +252,11 @@ export function TaskDispatchDialog({
       const messageId = newMessageId();
       const createdAt = new Date().toISOString();
       const name = task.title.slice(0, 60);
+      const attachments = await taskExecutionFiles(section, task);
       const held = role
         ? await mutate(
             { type: "task", id: task.id, action: "reserve", roleId: role.id, messageId },
-            data.revision,
+            revision,
           )
         : null;
       const request = role
@@ -258,7 +276,7 @@ export function TaskDispatchDialog({
           createdAt,
           dispatchMode: "start",
           resendAfterSocketLoss: false,
-          message: { messageId, role: "user", text: request, attachments: [] },
+          message: { messageId, role: "user", text: request, attachments },
           ...(!thread
             ? {
                 titleSeed: name,
@@ -287,6 +305,7 @@ export function TaskDispatchDialog({
             : {}),
         },
       });
+      if (!isAtomCommandOutcomeUnknown(result)) releaseTaskUploads(environmentId, attachments);
       if (result._tag === "Failure") {
         if (isAtomCommandOutcomeUnknown(result)) {
           setUncertain(true);
@@ -358,6 +377,7 @@ export function TaskDispatchDialog({
               {saved.body && (
                 <p className="max-h-36 overflow-auto whitespace-pre-wrap text-sm">{saved.body}</p>
               )}
+              <TaskAttachmentList items={saved.task?.attachments ?? []} load={load} />
               {saved.task?.rejectReason && (
                 <p className="text-sm">
                   {t("Returned for changes")}: {saved.task.rejectReason}
@@ -371,7 +391,13 @@ export function TaskDispatchDialog({
             </div>
           ) : (
             <ComposerSurface.Shell>
-              <ComposerSurface.Host className="p-2 has-[:is(input,textarea):focus]:after:border-ring/70">
+              <ComposerSurface.Host
+                {...files.dropProps}
+                className={cn(
+                  "p-2 has-[:is(input,textarea):focus]:after:border-ring/70",
+                  files.dragging && "ring-2 ring-primary",
+                )}
+              >
                 {title !== null && (
                   <input
                     autoFocus
@@ -397,7 +423,9 @@ export function TaskDispatchDialog({
                   maxLength={128_000}
                   onChange={(e) => setBody(e.target.value)}
                 />
-                <div className="flex items-center justify-end gap-2">
+                {files.list}
+                <div className="flex min-w-0 items-center justify-end gap-1">
+                  {files.picker}
                   {title === null && (
                     <Button
                       variant="ghost-muted"
@@ -426,7 +454,9 @@ export function TaskDispatchDialog({
                         : mode === "worktree"
                           ? t("New worktree")
                           : t("Run settings")}
-                      {provider &&
+                      {!role &&
+                        !compactPhone &&
+                        provider &&
                         selectedModel &&
                         ` · ${provider.displayName} / ${selectedModel.name}`}
                     </span>
@@ -438,6 +468,70 @@ export function TaskDispatchDialog({
                 </div>
               </ComposerSurface.Host>
             </ComposerSurface.Shell>
+          )}
+          {!saved && (
+            <div className="grid min-w-0 gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <label className="flex min-w-0 flex-1 items-center gap-2 max-sm:basis-full">
+                  <span className="shrink-0 text-sm">{t("Task owner")}</span>
+                  <select
+                    className={`${select} min-w-0 flex-1 truncate`}
+                    value={assigned}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setAssigned(e.target.value);
+                      setMode(e.target.value ? "owner" : "local");
+                    }}
+                  >
+                    <option value="">{t("Unassigned")}</option>
+                    {assigned && !owner && (
+                      <option value={assigned} disabled>
+                        {t("Unavailable")}
+                      </option>
+                    )}
+                    {roster.roles.map((r) => (
+                      <option value={r.id} key={r.id}>
+                        {r.name} ·{" "}
+                        {data.globalTaskRoles?.some((g) => g.id === r.id)
+                          ? t("Global")
+                          : t("Project")}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Button
+                  size="sm-touch"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => setManaging(true)}
+                >
+                  {t("Manage agents")}
+                </Button>
+              </div>
+              {role && (
+                <p className="text-xs text-muted-foreground wrap-anywhere">
+                  {roster.modelLabel(role)} ·{" "}
+                  {roster.issueFor(role) ?? (worktree ? t("New worktree") : t("Current checkout"))}
+                </p>
+              )}
+              {owner && !role && (
+                <p className="text-xs text-muted-foreground">
+                  {t("This run uses custom settings. The task owner stays assigned.")}
+                </p>
+              )}
+            </div>
+          )}
+          {managing && (
+            <Dialog open onOpenChange={setManaging}>
+              <DialogPopup width="lg" clipped>
+                <DialogHeader>
+                  <DialogTitle>{t("Manage agents")}</DialogTitle>
+                </DialogHeader>
+                <DialogPanel>
+                  <AgentManager environmentId={environmentId} projectId={projectId} />
+                </DialogPanel>
+              </DialogPopup>
+            </Dialog>
           )}
           {(saved || showSettings) && (
             <>
@@ -484,7 +578,7 @@ export function TaskDispatchDialog({
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className={field}>
-                    {t("Agent")}
+                    {t("Provider")}
                     <select
                       className={select}
                       disabled={!agents.length || busy}
@@ -536,6 +630,7 @@ export function TaskDispatchDialog({
             <p>{t("You cannot start work in this project.")}</p>
           ) : (
             !continuing &&
+            !role &&
             !selection && (
               <p className="text-sm text-muted-foreground">
                 {agents.length

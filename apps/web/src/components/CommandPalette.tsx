@@ -1646,6 +1646,19 @@ function OpenCommandPaletteDialog(props: {
     });
     actionItems.push({
       kind: "action",
+      value: "action:manage-agents",
+      searchTerms: ["agent", "team", t("Project roles")],
+      title: t("Manage agents"),
+      icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/agents",
+          search: { env: target.environmentId, project: target.projectId },
+        });
+      },
+    });
+    actionItems.push({
+      kind: "action",
       value: "action:project-knowledge",
       searchTerms: ["knowledge", t("Notes"), t("Plans"), t("Decisions"), t("Memories")],
       title: t("Project knowledge"),

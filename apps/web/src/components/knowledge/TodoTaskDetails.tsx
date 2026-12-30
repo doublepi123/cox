@@ -12,6 +12,7 @@ import {
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useState, useMemo, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
+import { PaperclipIcon } from "lucide-react";
 import { useQuietThreadProjection, useQuietThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
@@ -25,6 +26,7 @@ import { TaskUsage } from "./TaskUsage";
 import { TaskActivity } from "./TaskActivity";
 import { TaskPlan } from "./TaskPlan";
 import { TaskDocuments } from "./TaskDocuments";
+import { TaskFilesSection } from "./useTaskFiles";
 import { useTaskScroll } from "./taskViewState";
 import { taskWorkflowTurns } from "./taskUsage.logic";
 import type { KnowledgeActions } from "./useKnowledgeActions";
@@ -36,6 +38,7 @@ type Props = {
   actions: KnowledgeActions;
   onBack: () => void;
   editor: ReactNode;
+  editorError: string | null;
   tab: number;
   setTab: (index: number) => void;
 };
@@ -44,7 +47,16 @@ const field =
   "min-h-9 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm max-sm:min-h-11";
 const row = "flex flex-wrap items-center gap-2";
 
-export function TodoTaskDetails({ section, todo, actions, onBack, editor, tab, setTab }: Props) {
+export function TodoTaskDetails({
+  section,
+  todo,
+  actions,
+  onBack,
+  editor,
+  editorError,
+  tab,
+  setTab,
+}: Props) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { environmentId, projectId, canWrite, data, mutate } = section;
@@ -185,6 +197,11 @@ export function TodoTaskDetails({ section, todo, actions, onBack, editor, tab, s
         )}
       </div>
       {editor && <div className="mt-3">{editor}</div>}
+      {editor && editorError && (
+        <p role="alert" className="mt-2 text-sm wrap-anywhere text-destructive-foreground">
+          {editorError}
+        </p>
+      )}
       <div className="my-3 flex flex-wrap border-b pb-2 sm:gap-1">
         {[t("Task details"), t("Linked conversations"), t("Usage"), t("Activity")].map(
           (label, index) => (
@@ -196,6 +213,12 @@ export function TodoTaskDetails({ section, todo, actions, onBack, editor, tab, s
               onClick={() => setTab(index)}
             >
               {label}
+              {index === 0 && task?.attachments?.length ? (
+                <span aria-hidden className="inline-flex items-center gap-0.5 text-xs tabular-nums">
+                  <PaperclipIcon className="size-3" />
+                  {task.attachments.length}
+                </span>
+              ) : null}
             </Button>
           ),
         )}
@@ -217,6 +240,7 @@ export function TodoTaskDetails({ section, todo, actions, onBack, editor, tab, s
       {tab === 0 && (
         <div className="grid gap-4">
           {todo.body && <p className="whitespace-pre-wrap wrap-anywhere">{todo.body}</p>}
+          {!editor && <TaskFilesSection section={section} todo={todo} disabled={busy} />}
           <TaskPlan
             task={todo}
             section={section}

@@ -10,6 +10,7 @@ import {
   WorkflowRequestError,
   type OrchestrationV2ThreadLaunchInput,
   type ServerProvider,
+  type TaskRole,
   type WorkflowDefinitionFiles,
   type WorkflowProjectFile,
   type WorkflowStudioEntry,
@@ -194,6 +195,85 @@ async function cancelDialog() {
 }
 
 describe("WorkflowAuthor", () => {
+  it("resets project agents and uses the saved model and guidance in a supervised draft", async () => {
+    const launches: Array<OrchestrationV2ThreadLaunchInput> = [];
+    const second = ProjectId.make("project-2");
+    const reviewer: TaskRole = {
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Reviewer",
+      model: { instanceId: codexId, model: "gpt-review" },
+      skills: ["review"],
+      instructions: "Check deploy\u200Bment risks.",
+      runtimeMode: "full-access",
+      worktree: false,
+      concurrency: 1,
+      budget: null,
+      shortcuts: [],
+    };
+    using _launch = captureLaunches(launches);
+    await using app = await openWorkflowApp({
+      projects: [projectOption, { id: second, title: "Other", workspaceRoot: "/home/me/other" }],
+      providers: [
+        {
+          ...providers[0]!,
+          skills: [{ name: "review", path: "/private/review", enabled: true }],
+        },
+      ],
+      settings: serverSettings,
+      definitions: definitions(),
+    });
+    using _directory = answerRpc(
+      WS_METHODS.projectsAgentDirectory,
+      (input: { projectId?: ProjectId }) =>
+        Effect.succeed({
+          revision: "1",
+          local:
+            input.projectId === projectId
+              ? [{ ...reviewer, name: "Local", instructions: "Project-only notes" }]
+              : [],
+          globals: [
+            reviewer,
+            {
+              ...reviewer,
+              id: "22222222-2222-4222-8222-222222222222",
+              name: "Offline",
+              model: { instanceId: codexId, model: "missing" },
+            },
+          ],
+        }),
+    );
+    await openNewAuthor();
+    const agent = page.getByRole("combobox", { name: "Drafting agent" });
+    await expect.element(agent).toHaveTextContent("Manual");
+    await userEvent.click(agent);
+    await expect
+      .element(page.getByRole("option", { name: /Offline/ }))
+      .toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(page.getByRole("option", { name: /Local · Project/ }));
+    await expect.element(agent).toHaveTextContent("Local · Project · Codex / gpt-review");
+    await userEvent.click(page.getByRole("combobox", { name: "Chat project" }));
+    await userEvent.click(page.getByRole("option", { name: "Other" }));
+    await expect.element(agent).toHaveTextContent("Manual");
+    await userEvent.click(agent);
+    expect(page.getByRole("option", { name: /Local · Project/ }).query()).toBeNull();
+    await userEvent.click(page.getByRole("option", { name: /Reviewer · Global/ }));
+    await page.getByRole("textbox", { name: "What should this workflow do?" }).fill("Plan QA");
+    await userEvent.click(page.getByRole("button", { name: "Start drafting chat" }));
+    await expect.poll(() => launches.length).toBe(1);
+    const launched = launches[0]!;
+    expect(launched.projectId).toBe(second);
+    expect(launched.modelSelection).toEqual(reviewer.model);
+    expect(launched.runtimeMode).toBe("approval-required");
+    expect(launched.title).toBe("Plan QA");
+    const prompt = launched.initialMessage?.text ?? "";
+    expect(prompt).toContain("$review");
+    expect(prompt).toContain("Check deployment risks.");
+    expect(prompt).not.toContain("Project-only notes");
+    expect(prompt).not.toContain(reviewer.id);
+    expect(prompt).not.toContain("/private/review");
+    void app;
+  });
+
   it("starts a drafting chat with the chosen project, provider, model, trigger, source and DSL guide", async () => {
     const existing = 'const { workflow } = Cox;\nworkflow("release", { version: 1 }, Effect.void);';
     const launches: Array<OrchestrationV2ThreadLaunchInput> = [];

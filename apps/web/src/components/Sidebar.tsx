@@ -3,7 +3,7 @@ import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { getLanguage, translateCurrent, useTranslation } from "../i18n";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type ScopedProjectRef } from "@t3tools/contracts";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import {
   dropThreadContext,
@@ -87,6 +87,7 @@ import {
   SettingsIcon,
   WorkflowIcon,
   ListTodoIcon,
+  UsersIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -1216,8 +1217,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
   const onTasksPage = useLocation({ select: (location) => location.pathname === "/tasks" });
+  const onAgentsPage = useLocation({ select: (location) => location.pathname === "/agents" });
+  const utilityProjectKey = useLocation({
+    select: (location) =>
+      location.pathname === "/tasks" || location.pathname === "/agents"
+        ? location.search.project
+        : undefined,
+  });
+  const utilityProject = utilityProjectKey ? ProjectId.make(utilityProjectKey) : undefined;
   const tasksEnvironment = useLocation({
-    select: (location) => (location.pathname === "/tasks" ? location.search.env : undefined),
+    select: (location) =>
+      location.pathname === "/tasks" || location.pathname === "/agents"
+        ? location.search.env
+        : undefined,
   });
   const taskEnvironment =
     routeThreadRef?.environmentId ??
@@ -3922,6 +3934,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const projectId =
                           (routeThreadRef && readThreadShell(routeThreadRef)?.projectId) ??
                           routeDraftThread?.projectId ??
+                          utilityProject ??
                           null;
                         if (!onTasksPage) openTasks({ environmentId: taskEnvironment, projectId });
                         if (isMobile) setOpenMobile(false);
@@ -3929,6 +3942,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     >
                       <ListTodoIcon aria-hidden className="size-4 shrink-0" />
                       <span>{t("Tasks")}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
+                {taskEnvironment && canReadTasks && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      type="button"
+                      isActive={onAgentsPage}
+                      aria-current={onAgentsPage ? "page" : undefined}
+                      onClick={() => {
+                        const project =
+                          utilityProject ??
+                          (routeThreadRef && readThreadShell(routeThreadRef)?.projectId) ??
+                          routeDraftThread?.projectId ??
+                          undefined;
+                        if (!onAgentsPage)
+                          void router.navigate({
+                            to: "/agents",
+                            search: { env: taskEnvironment, project },
+                          });
+                        if (isMobile) setOpenMobile(false);
+                      }}
+                    >
+                      <UsersIcon aria-hidden className="size-4 shrink-0" />
+                      <span>{t("Manage agents")}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 )}

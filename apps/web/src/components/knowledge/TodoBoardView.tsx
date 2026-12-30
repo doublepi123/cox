@@ -22,6 +22,7 @@ import { useMemo } from "react";
 import * as Schema from "effect/Schema";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTaskScroll } from "./taskViewState";
+import { TaskMeta, taskOwner } from "./TaskMeta";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useTranslation } from "~/i18n";
@@ -163,6 +164,7 @@ function TodoCard({
           </button>
           <TodoBodyPreview todo={todo} />
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere text-muted-foreground">
+            <TaskMeta owner={taskOwner(data, todo)} count={todo.task?.attachments?.length} />
             {todo.priority === "high" && (
               <span className="font-medium text-warning-foreground">{t("High")}</span>
             )}

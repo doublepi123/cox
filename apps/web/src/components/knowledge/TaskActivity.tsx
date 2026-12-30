@@ -9,6 +9,8 @@ import {
   AuthOrchestrationReadScope,
   isProviderNativeSubagentThread,
   type KnowledgeEntry,
+  getProviderAttachmentLimitError,
+  type TaskAttachment,
   type TaskExecution,
   type ThreadId,
   type WorkflowRunDetail,
@@ -17,7 +19,11 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import { useRef, useState } from "react";
 import { useTranslation } from "~/i18n";
-import { newMessageId, newThreadId } from "~/lib/utils";
+import { cn, newMessageId, newThreadId } from "~/lib/utils";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { TaskAttachmentList } from "./TaskAttachmentControls";
+import { useTaskFiles, useTaskFileLoader } from "./useTaskFiles";
+import { releaseTaskUploads, taskExecutionFiles } from "./taskFileTransfer";
 import { useThreadShell, useThreadProjection } from "~/state/entities";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import { runtimeModeConfig } from "../chat/runtimeModeConfig";
@@ -64,11 +70,13 @@ function Turn({
   reply,
   attach,
   attached,
+  files,
 }: Props & {
   turn: TaskExecution;
   reply: () => void;
   attach: (text: string) => void;
   attached: boolean;
+  files: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const { environmentId, projectId } = section;
@@ -118,6 +126,7 @@ function Turn({
           {turn.request.text}
         </p>
       )}
+      {files}
       {answer && (
         <p className="max-h-60 overflow-auto whitespace-pre-wrap wrap-anywhere">{answer.text}</p>
       )}
@@ -196,6 +205,45 @@ export function TaskActivity({
   const [error, setError] = useState("");
   const [uncertain, setUncertain] = useState(false);
   const [busy, setBusy] = useState(false);
+  const files = useTaskFiles(section, busy || section.saving || !canWrite);
+  const load = useTaskFileLoader(section, todo.id);
+  const message = text.trim() || files.items[0]?.name || "";
+  const remove = async (file: TaskAttachment) => {
+    if (
+      !canWrite ||
+      busy ||
+      section.saving ||
+      !(await requestConfirmDialog(t("Remove {name}?", { name: file.name })))
+    )
+      return;
+    setBusy(true);
+    setError("");
+    try {
+      await mutate(
+        { type: "task", action: "removeAttachment", id: todo.id, attachmentId: file.id },
+        data.revision,
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("Could not update task."));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const activityFiles = (items?: readonly TaskAttachment[]) =>
+    items?.length ? (
+      <TaskAttachmentList
+        items={items}
+        load={load}
+        disabled={busy || section.saving}
+        remove={
+          canWrite
+            ? (item) => {
+                if (!(item instanceof File)) void remove(item);
+              }
+            : undefined
+        }
+      />
+    ) : null;
   const lock = useRef(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const thread = useThreadShell(reply && canRead ? scopeThreadRef(environmentId, reply) : null);
@@ -239,7 +287,7 @@ export function TaskActivity({
     section.saving ||
     !canWrite ||
     !online ||
-    !text.trim() ||
+    !message ||
     (!note &&
       (!project ||
         project.archivedAt ||
@@ -255,7 +303,7 @@ export function TaskActivity({
       role?.skills.map((s) => `$${s}`).join(" "),
       role?.instructions,
       t("Handle only this request. Do not close or reassign the task."),
-      text.trim(),
+      message,
       `${t("Task details")}: ${todo.title}`,
       todo.body,
       context ? `${t("Selected history (reference only)")}\n${context}` : null,
@@ -271,6 +319,7 @@ export function TaskActivity({
     thread?.runtimeMode,
     delivery,
     brief,
+    files.items.map((file) => file.name),
     data.revision,
   ]);
   const choose = (id: string, threadId: ThreadId | null = null) => {
@@ -281,6 +330,106 @@ export function TaskActivity({
     setError("");
     setDelivery("queue");
   };
+  async function deliver(attachments: readonly TaskAttachment[]) {
+    const extra = attachments.length ? { attachments } : {};
+    if (note)
+      await mutate(
+        { type: "task", id: todo.id, action: "note", text: message, ...extra },
+        data.revision,
+      );
+    else if (selection && label) {
+      const threadId = reply ?? newThreadId(),
+        messageId = newMessageId(),
+        createdAt = new Date().toISOString();
+      const runtimeMode = thread?.runtimeMode ?? role?.runtimeMode ?? "approval-required";
+      const interactionMode = thread?.interactionMode ?? "default";
+      const title = `${label} · ${todo.title}`.slice(0, 80);
+      const issue = getProviderAttachmentLimitError([
+        ...(todo.task?.attachments ?? []),
+        ...attachments,
+      ]);
+      if (issue) throw new Error(issue);
+      const originals = await taskExecutionFiles(section, todo);
+      const held = role
+        ? await mutate(
+            { type: "task", id: todo.id, action: "reserve", roleId: role.id, messageId },
+            data.revision,
+          )
+        : null;
+      const result = await start({
+        environmentId,
+        input: {
+          threadId,
+          createdAt,
+          modelSelection: selection,
+          runtimeMode,
+          interactionMode,
+          dispatchMode: queued ? delivery : "start",
+          resendAfterSocketLoss: false,
+          message: {
+            messageId,
+            role: "user",
+            text: brief,
+            attachments: [...originals, ...attachments],
+          },
+          ...(!reply
+            ? {
+                bootstrap: {
+                  createThread: {
+                    projectId,
+                    title,
+                    modelSelection: selection,
+                    runtimeMode,
+                    interactionMode,
+                    branch: null,
+                    worktreePath: null,
+                    createdAt,
+                  },
+                  ...(role?.worktree && project
+                    ? {
+                        prepareWorktree: {
+                          projectCwd: project.workspaceRoot,
+                          requireWorktree: true,
+                        },
+                        runSetupScript: true,
+                      }
+                    : {}),
+                },
+              }
+            : {}),
+        },
+      });
+      if (!isAtomCommandOutcomeUnknown(result)) releaseTaskUploads(environmentId, originals);
+      if (result._tag === "Failure") {
+        if (isAtomCommandOutcomeUnknown(result)) {
+          setUncertain(true);
+          setError(t("Check the thread before trying again."));
+        } else {
+          setError(atomCommandFailureMessage(result));
+          if (held)
+            await mutate(
+              { type: "task", id: todo.id, action: "release", messageId },
+              held.revision,
+            );
+        }
+        return;
+      }
+      await linkKnowledgeExecution(
+        { environmentId, projectId, threadId, entries: [], taskId: todo.id },
+        messageId,
+        {
+          agent: label.slice(0, 512),
+          text: message,
+          ...extra,
+          ...(role ? { roleId: role.id } : {}),
+        },
+      );
+    } else return;
+    files.clear();
+    setText("");
+    setHandoff(new Map());
+    choose("");
+  }
   async function post() {
     if (disabled || lock.current) return;
     if (!note && preview !== signature) {
@@ -291,85 +440,7 @@ export function TaskActivity({
     setBusy(true);
     setError("");
     try {
-      if (note)
-        await mutate(
-          { type: "task", id: todo.id, action: "note", text: text.trim() },
-          data.revision,
-        );
-      else if (selection && label) {
-        const threadId = reply ?? newThreadId(),
-          messageId = newMessageId(),
-          createdAt = new Date().toISOString();
-        const runtimeMode = thread?.runtimeMode ?? role?.runtimeMode ?? "approval-required";
-        const interactionMode = thread?.interactionMode ?? "default";
-        const title = `${label} · ${todo.title}`.slice(0, 80);
-        const held = role
-          ? await mutate(
-              { type: "task", id: todo.id, action: "reserve", roleId: role.id, messageId },
-              data.revision,
-            )
-          : null;
-        const result = await start({
-          environmentId,
-          input: {
-            threadId,
-            createdAt,
-            modelSelection: selection,
-            runtimeMode,
-            interactionMode,
-            dispatchMode: queued ? delivery : "start",
-            resendAfterSocketLoss: false,
-            message: { messageId, role: "user", text: brief, attachments: [] },
-            ...(!reply
-              ? {
-                  bootstrap: {
-                    createThread: {
-                      projectId,
-                      title,
-                      modelSelection: selection,
-                      runtimeMode,
-                      interactionMode,
-                      branch: null,
-                      worktreePath: null,
-                      createdAt,
-                    },
-                    ...(role?.worktree && project
-                      ? {
-                          prepareWorktree: {
-                            projectCwd: project.workspaceRoot,
-                            requireWorktree: true,
-                          },
-                          runSetupScript: true,
-                        }
-                      : {}),
-                  },
-                }
-              : {}),
-          },
-        });
-        if (result._tag === "Failure") {
-          if (isAtomCommandOutcomeUnknown(result)) {
-            setUncertain(true);
-            setError(t("Check the thread before trying again."));
-          } else {
-            setError(atomCommandFailureMessage(result));
-            if (held)
-              await mutate(
-                { type: "task", id: todo.id, action: "release", messageId },
-                held.revision,
-              );
-          }
-          return;
-        }
-        await linkKnowledgeExecution(
-          { environmentId, projectId, threadId, entries: [], taskId: todo.id },
-          messageId,
-          { agent: label.slice(0, 512), text: text.trim(), ...(role ? { roleId: role.id } : {}) },
-        );
-      } else return;
-      setText("");
-      setHandoff(new Map());
-      choose("");
+      await files.withUploads(deliver);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("Could not update task."));
     } finally {
@@ -378,7 +449,11 @@ export function TaskActivity({
     }
   }
   const items = [
-    ...(todo.task?.notes ?? []).map((n) => ({ at: n.at, note: n.text })),
+    ...(todo.task?.notes ?? []).map((n) => ({
+      at: n.at,
+      note: n.text,
+      attachments: n.attachments,
+    })),
     ...(todo.task?.executions ?? []).map((turn) => ({ at: turn.at ?? "", turn })),
   ].sort((a, b) => b.at.localeCompare(a.at));
   return (
@@ -394,7 +469,13 @@ export function TaskActivity({
         }}
       />
       {canWrite && (
-        <div className="grid min-w-0 gap-2 rounded-xl border p-3">
+        <div
+          {...files.dropProps}
+          className={cn(
+            "grid min-w-0 gap-2 rounded-xl border p-3",
+            files.dragging && "ring-2 ring-primary",
+          )}
+        >
           <Textarea
             ref={editor}
             aria-label={t("Task message")}
@@ -408,7 +489,9 @@ export function TaskActivity({
               setPreview("");
             }}
           />
+          {files.list}
           <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {files.picker}
             <select
               aria-label={t("Agent")}
               className={select}
@@ -417,21 +500,38 @@ export function TaskActivity({
               onChange={(e) => choose(e.target.value)}
             >
               <option value="">{t("Note only")}</option>
-              {roles.map((r) => (
-                <option key={r.id} value={`role:${r.id}`}>
-                  @{r.name}
-                </option>
-              ))}
               {reply && (
                 <option value="reply">
                   {t("Reply")} · {label}
                 </option>
               )}
-              {agents.map((a) => (
-                <option key={a.instanceId} value={a.instanceId}>
-                  @{a.displayName}
-                </option>
-              ))}
+              {data.taskRoles?.length ? (
+                <optgroup label={t("Project agents")}>
+                  {data.taskRoles.map((r) => (
+                    <option key={r.id} value={`role:${r.id}`}>
+                      @{r.name} · {t("Project")}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
+              {data.globalTaskRoles?.length ? (
+                <optgroup label={t("Global agents")}>
+                  {data.globalTaskRoles.map((r) => (
+                    <option key={r.id} value={`role:${r.id}`}>
+                      @{r.name} · {t("Global")}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
+              {agents.length > 0 && (
+                <optgroup label={t("One-off providers")}>
+                  {agents.map((a) => (
+                    <option key={a.instanceId} value={a.instanceId}>
+                      @{a.displayName}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
             {agent && (
               <select
@@ -471,9 +571,14 @@ export function TaskActivity({
               </Button>
             </div>
           </div>
-          {role && !selection ? (
+          {files.items.length > 0 && !note && (
             <p className="text-xs text-muted-foreground">
-              {t("This role can be saved but cannot run with the current settings.")}
+              {t("Files in this message are only sent with this request.")}
+            </p>
+          )}
+          {role ? (
+            <p className="text-xs text-muted-foreground">
+              {roster.issueFor(role) ?? roster.modelLabel(role)}
             </p>
           ) : (
             !agents.length && (
@@ -514,6 +619,7 @@ export function TaskActivity({
               <p className="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere text-muted-foreground">
                 {brief}
               </p>
+              <TaskAttachmentList items={todo.task?.attachments ?? []} load={load} />
               <Button size="sm-touch" variant="ghost" onClick={() => setPreview("")}>
                 {t("Cancel")}
               </Button>
@@ -546,6 +652,7 @@ export function TaskActivity({
         todo={todo}
         roster={roster}
         message={text}
+        hasMessageFiles={files.items.length > 0}
         history={context}
         details={details}
         onSent={() => {
@@ -562,6 +669,7 @@ export function TaskActivity({
               section={section}
               todo={todo}
               turn={item.turn}
+              files={activityFiles(item.turn.request?.attachments)}
               attached={handoff.has(item.turn.messageId)}
               attach={(answer) =>
                 setHandoff((current) => {
@@ -578,11 +686,12 @@ export function TaskActivity({
               }}
             />
           ) : (
-            <article key={`${item.at}:${item.note}`} className="py-3">
+            <article key={`${item.at}:${item.note}`} className="grid min-w-0 gap-1 py-3">
               <p className="mb-1 text-xs text-muted-foreground">
                 {t("Note")} · {new Date(item.at).toLocaleString()}
               </p>
               <p className="whitespace-pre-wrap wrap-anywhere">{item.note}</p>
+              {activityFiles(item.attachments)}
               <SaveTaskResult section={section} task={todo} text={item.note} />
             </article>
           ),

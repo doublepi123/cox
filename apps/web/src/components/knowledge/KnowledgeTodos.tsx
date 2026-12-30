@@ -49,6 +49,8 @@ import { TaskDispatchDialog } from "./TaskDispatchDialog";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
 import { executionKeys, useTaskActivity } from "./useTaskActivity";
 import { useTaskScroll } from "./taskViewState";
+import { useTaskFiles } from "./useTaskFiles";
+import { TaskMeta, taskOwner } from "./TaskMeta";
 import { type KnowledgeActions, useKnowledgeActions } from "./useKnowledgeActions";
 
 const Draft = Schema.Struct({
@@ -156,6 +158,7 @@ interface TodoContext {
 function TodoEditor({ context, entry }: { context: TodoContext; entry?: KnowledgeEntry }) {
   const { t } = useTranslation();
   const { section, todos, plans, busy, run } = context;
+  const files = useTaskFiles(section, busy, entry);
   const key = `cox.knowledge.todo.${JSON.stringify([section.environmentId, section.projectId, entry?.id ?? null])}`;
   const [stored, setStored] = useLocalStorage(key, null, StoredDraft);
   const draft: TodoDraft = stored ??
@@ -190,6 +193,7 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
     });
   };
   const cancel = () => {
+    files.clear();
     setStored((latest) => (latest?.version === stored?.version ? null : latest));
     if (entry) section.select(null);
     else setExpanded(false);
@@ -215,10 +219,15 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
         : [],
     };
     const saved = await run(() =>
-      section.mutate(
-        entry ? { type: "update", id: entry.id, fields } : { type: "create", fields },
-        section.data.revision,
-      ),
+      files.withUploads((attachments) => {
+        const patch = files.changed ? { attachments } : {};
+        return section.mutate(
+          entry
+            ? { type: "update", id: entry.id, fields, ...patch }
+            : { type: "create", fields, ...patch },
+          section.data.revision,
+        );
+      }),
     );
     if (saved) {
       cancel();
@@ -227,7 +236,8 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
   };
   return (
     <div
-      className="min-w-0 space-y-2"
+      {...files.dropProps}
+      className={cn("min-w-0 space-y-2", files.dragging && "rounded-md ring-2 ring-primary")}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
           return;
@@ -258,6 +268,7 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
             }}
           />
         </div>
+        {files.picker}
         {!entry && (
           <Button
             size="icon-sm"
@@ -273,6 +284,7 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
           {stale ? t("Overwrite") : entry ? t("Save") : t("Add")}
         </Button>
       </div>
+      {files.list}
       {!entry &&
         currentThread &&
         !title &&
@@ -499,6 +511,7 @@ function TodoRow({
             </button>
             <TodoBodyPreview todo={todo} />
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere text-muted-foreground">
+              <TaskMeta owner={taskOwner(data, todo)} count={todo.task?.attachments?.length} />
               {todo.priority !== "normal" && (
                 <span
                   className={cn(todo.priority === "high" && "font-medium text-warning-foreground")}
@@ -700,11 +713,13 @@ export function KnowledgeTodosView({
         (appliedFilter === "all" || status === appliedFilter) &&
         (!term ||
           todo.title.toLowerCase().includes(term) ||
+          taskOwner(data, todo)?.toLowerCase().includes(term) ||
+          todo.task?.attachments?.some((file) => file.name.toLowerCase().includes(term)) ||
           todo.body.toLowerCase().includes(term) ||
           todo.category.toLowerCase().includes(term))
       );
     });
-  }, [scoped, blockers, appliedFilter, term]);
+  }, [scoped, blockers, appliedFilter, term, data]);
   const busy = pending || saving;
   const run: RunAction = async (action) => {
     if (!canWrite || busy) return false;
@@ -867,6 +882,7 @@ export function KnowledgeTodosView({
                 }
                 setTab={(index) => setTab({ id: detail.id, index })}
                 onBack={close}
+                editorError={error}
                 editor={
                   canWrite && section.selectedId === detail.id ? (
                     <TodoEditor context={context} entry={detail} />

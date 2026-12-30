@@ -41,6 +41,7 @@ type Props = {
   todo: KnowledgeEntry;
   roster: TaskRoster;
   message: string;
+  hasMessageFiles: boolean;
   history: string;
   details: ReadonlyMap<string, WorkflowRunDetail>;
   onSent: () => void;
@@ -51,6 +52,7 @@ export function TaskCollaboration({
   todo,
   roster,
   message,
+  hasMessageFiles,
   history,
   details,
   onSent,
@@ -119,6 +121,9 @@ export function TaskCollaboration({
   const team: TaskTeamInput = {
     projectId,
     taskId: todo.id,
+    ...(todo.task?.attachments?.length
+      ? { attachmentIds: todo.task.attachments.map((file) => file.id) }
+      : {}),
     title: todo.title,
     brief,
     mode,
@@ -128,6 +133,7 @@ export function TaskCollaboration({
   const signature = JSON.stringify([team, data.revision]);
   const ready =
     canRun &&
+    !hasMessageFiles &&
     members.size > 0 &&
     members.size === participants.length &&
     (!leadId || lead) &&
@@ -267,7 +273,7 @@ export function TaskCollaboration({
               <p className="text-xs text-muted-foreground">
                 {t("Select roles in order. A lead adds a planning turn and a final review.")}
               </p>
-              {!roster.roles.length && <p>{t("Create a project role first.")}</p>}
+              {!roster.roles.length && <p>{t("Add a team member in Manage agents first.")}</p>}
               <fieldset className="grid min-w-0 gap-2" disabled={busy}>
                 {roster.roles.map((r) => {
                   const resolved = roster.resolve(r);
@@ -338,6 +344,16 @@ export function TaskCollaboration({
               {brief.length > 128000 && (
                 <p role="alert">{t("Shorten the request or selected history.")}</p>
               )}
+              {hasMessageFiles && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("For the whole team, save these files on the task first.")}
+                </p>
+              )}
+              {team.attachmentIds?.length ? (
+                <p className="text-xs wrap-anywhere text-muted-foreground">
+                  {t("Attachments")}: {todo.task?.attachments?.map((file) => file.name).join(", ")}
+                </p>
+              ) : null}
               <div>
                 <Button size="sm-touch" disabled={!ready} onClick={() => void send()}>
                   {preview === signature ? t("Start team") : t("Preview team")}

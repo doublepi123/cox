@@ -2,6 +2,7 @@ import {
   type KnowledgeChange,
   type KnowledgeEntry,
   type KnowledgeSnapshot,
+  type TaskAttachment,
   ProjectId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationDispatchCommandError,
@@ -28,6 +29,22 @@ it("keeps notes inert and sends one previewed request without taking ownership o
   const main = threadWithHistory("context", 2);
   const at = "2026-01-01T00:00:00Z";
   const id = "7ae88eca-fb84-438c-9f56-50739a06fea8";
+  const file: TaskAttachment = {
+    type: "file",
+    id: "d6ff1cf4-b38b-45a3-b7e6-f03bd990a2e4",
+    name: "layout.txt",
+    mimeType: "text/plain",
+    sizeBytes: 4,
+  };
+  const copy = { ...file, id: `pending-${file.id}-txt` };
+  using _copies = answerRpc(
+    WS_METHODS.projectsPrepareTaskAttachments,
+    (input: { projectId: string; taskId: string; attachmentIds: string[] }) => {
+      expect(input).toEqual({ projectId: PROJECT_ID, taskId: id, attachmentIds: [file.id] });
+      return Effect.succeed([copy]);
+    },
+  );
+  using _delete = answerRpc(WS_METHODS.attachmentsDelete, () => Effect.succeed({}));
   const changes: KnowledgeChange[] = [];
   const launches: unknown[] = [];
   const data: KnowledgeSnapshot = {
@@ -69,7 +86,10 @@ it("keeps notes inert and sends one previewed request without taking ownership o
         comments: [],
         personal: false,
         shared: false,
-        task: { executions: [{ threadId: main.id, messageId: "context-user-0" }] },
+        task: {
+          attachments: [file],
+          executions: [{ threadId: main.id, messageId: "context-user-0" }],
+        },
       },
     ],
   };
@@ -128,7 +148,10 @@ it("keeps notes inert and sends one previewed request without taking ownership o
   expect(launches).toMatchObject([
     {
       runtimeMode: "approval-required",
-      initialMessage: { text: expect.stringContaining("Review the tests only") },
+      initialMessage: {
+        text: expect.stringContaining("Review the tests only"),
+        attachments: [copy],
+      },
     },
   ]);
   expect(app.router.state.location.pathname).not.toContain(main.id);
@@ -141,10 +164,11 @@ it("keeps notes inert and sends one previewed request without taking ownership o
     {
       type: "message.dispatch",
       threadId: main.id,
+      attachments: [copy],
       text: expect.stringContaining("What about the footer?"),
     },
   ]);
-  await button("Check UI · Reviewer").click();
+  await button("@Reviewer · Check UI").click();
   await page.getByRole("checkbox", { name: "Include in handoff" }).click();
   await button("Preview").click();
   expect(launches).toHaveLength(1);
@@ -156,7 +180,7 @@ it("keeps notes inert and sends one previewed request without taking ownership o
     request: { roleId: id, text: "Check touch targets" },
   });
   expect(launches[1]).toMatchObject({
-    initialMessage: { text: expect.stringContaining("Answer 0 for context.") },
+    initialMessage: { text: expect.stringContaining("Answer 0 for context."), attachments: [copy] },
   });
   expect(JSON.stringify(launches[1])).not.toContain("Answer 1 for context.");
   await message.fill("Do a second pass");
@@ -174,6 +198,7 @@ it("keeps notes inert and sends one previewed request without taking ownership o
         lead: null,
         mode: "parallel",
         taskId: id,
+        attachmentIds: [file.id],
         participants: [
           { name: "Reviewer", assignment: "Check touch only", runtimeMode: "approval-required" },
         ],
@@ -283,7 +308,7 @@ it("routes an old knowledge link and same-ID project summaries to the correct ta
     .not.toBeInTheDocument();
 });
 
-it.each(["save", "retry"])(
+it.each(["save", "retry", "assigned"])(
   "charges only the successful turn, creating one task across %s",
   async (flow) => {
     setLanguagePreference("en");
@@ -300,8 +325,21 @@ it.each(["save", "retry"])(
     });
     const id = "7ae88eca-fb84-438c-9f56-50739a06fea8";
     const at = "2026-01-01T00:00:00Z";
+    const role = {
+      id: "e956b6e6-33a2-476b-9956-5de8e4418d0a",
+      name: "QA",
+      instructions: "Inspect tap targets",
+      model: null,
+      runtimeMode: "approval-required",
+      worktree: false,
+      skills: [],
+      shortcuts: [],
+      concurrency: 1,
+      budget: null,
+    } as const;
     let data: KnowledgeSnapshot = {
       entries: [],
+      ...(flow === "assigned" ? { globalTaskRoles: [role] } : {}),
       revision: "0",
       pins: [],
       toolsEnabled: true,
@@ -311,7 +349,8 @@ it.each(["save", "retry"])(
     using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
     using _write = answerRpc(
       WS_METHODS.projectsKnowledgeWrite,
-      ({ change }: { change: KnowledgeChange }) => {
+      ({ change, revision }: { change: KnowledgeChange; revision: string }) => {
+        expect(revision).toBe(data.revision);
         changes.push(change);
         if (change.type === "create") {
           data = {
@@ -321,6 +360,7 @@ it.each(["save", "retry"])(
               {
                 id,
                 title: change.fields.title,
+                ...(change.ownerId ? { task: { ownerId: change.ownerId } } : {}),
                 body: change.fields.body ?? "",
                 kind: "todo",
                 done: false,
@@ -349,6 +389,22 @@ it.each(["save", "retry"])(
     await button("New task").click();
     const description = page.getByRole("textbox", { name: "Description", exact: true });
     const body = "Repair layout\nKeep the footer visible";
+    if (flow === "assigned") {
+      await description.fill(body);
+      await page.getByRole("combobox", { name: "Task owner" }).selectOptions(role.id);
+      await button("Create and run").click();
+      await expect.poll(() => changes.length).toBe(4);
+      expect(changes[0]).toMatchObject({ type: "create", ownerId: role.id });
+      expect(changes[1]).toMatchObject({ type: "task", action: "reserve", roleId: role.id });
+      expect(changes[2]).toMatchObject({ action: "assign", request: { roleId: role.id } });
+      expect(launches).toMatchObject([
+        {
+          runtimeMode: "approval-required",
+          initialMessage: { text: expect.stringContaining(role.instructions) },
+        },
+      ]);
+      return;
+    }
     if (flow === "save") {
       await button("Add title").click();
       await page.getByRole("textbox", { name: "Title", exact: true }).fill("Repair layout");

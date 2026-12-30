@@ -19,6 +19,7 @@ import {
 } from "./useProjectKnowledge";
 import { executionKeys, useTaskActivity } from "./useTaskActivity";
 import { TaskSearchTools } from "./TaskSearchTools";
+import { TaskMeta } from "./TaskMeta";
 import { useTaskScroll, useTaskText } from "./taskViewState";
 
 interface Props {
@@ -76,7 +77,9 @@ export function AllProjectTasks({ environmentId, projects, open, create }: Props
   const rows = tasks.flatMap((task) => {
     if (
       term &&
-      ![task.title, task.project.title, task.plan].some((s) => s?.toLowerCase().includes(term))
+      ![task.title, task.project.title, task.plan, task.owner].some((s) =>
+        s?.toLowerCase().includes(term),
+      )
     )
       return [];
     const column = columnForTask(
@@ -121,6 +124,7 @@ export function AllProjectTasks({ environmentId, projects, open, create }: Props
             <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <span className="max-w-full truncate">{task.project.title}</span>
               <span>{status}</span>
+              <TaskMeta owner={task.owner} count={task.attachmentCount} />
               {task.priority !== "normal" && (
                 <span>{task.priority === "high" ? t("High") : t("Low")}</span>
               )}

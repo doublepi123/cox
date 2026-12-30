@@ -274,10 +274,22 @@ the current session; older CLIs keep ordinary tool output, and app calls respect
 
 ## Project tasks
 
+Start in **Manage agents** to set up your team before creating a task. Global agents are
+available across projects on this server; project agents belong to one project. A provider
+connection is still configured in **Settings → Providers**. Pick a saved owner when creating
+a task, address a team member in **Activity**, or select a drafting agent in the workflow editor.
+
 Open **Tasks** in the sidebar or **Tools → Project tasks** on a compact phone. Choose a project
 or **All projects** on the current server. In the combined view, choose a project before creating
 a task. **Save only** does not start an agent. Open a title in either the list or board to see
 the same task. **Execution steps** in a conversation belong to that run, not the project list.
+
+Use the paperclip, paste a screenshot or drop files in the task form. Phones also offer the
+photo library and camera. In **Task details**, add or remove attachments and choose **Save**.
+Saved task files stay on the server, outside the repository and independent of conversations.
+Starting a task, preparing a draft, or dispatching work to a team includes the task files.
+Attachments on a note or a single request stay with that activity instead. The task file limit
+is 50 MiB per file; supported images are prepared for the 10 MiB image limit.
 
 Open **Task details** to link a plan, notes or decisions. A plan can create tasks, link existing
 ones and open a filtered task list. Dependencies must stay within one plan. From **Activity**,

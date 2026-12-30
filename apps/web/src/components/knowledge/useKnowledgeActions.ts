@@ -33,6 +33,7 @@ import {
   type KnowledgeMode,
 } from "./knowledgeActions.logic";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
+import { prepareTaskDraftFiles } from "./taskDraftFiles";
 
 export interface KnowledgeActions {
   readonly launch: (
@@ -130,6 +131,7 @@ export function useKnowledgeActions(props: KnowledgeSectionProps): KnowledgeActi
     }
     const prompt = knowledgePrompt(entry, mode, environmentId, t);
     const store = useComposerDraftStore.getState();
+    let files: Awaited<ReturnType<typeof prepareTaskDraftFiles>> | undefined;
     const prepare = (target: ComposerThreadTarget, id: ThreadId) => {
       const draft = prepareKnowledgeDraft(
         store.getComposerDraft(target),
@@ -138,9 +140,12 @@ export function useKnowledgeActions(props: KnowledgeSectionProps): KnowledgeActi
         mode,
         prompt.text,
       );
-      store.setPrompt(target, draft.prompt, draft.knowledgeExecution);
+      const write = () => store.setPrompt(target, draft.prompt, draft.knowledgeExecution);
+      if (files) files.attach(target, write);
+      else write();
     };
     try {
+      if (entry.task?.attachments?.length) files = await prepareTaskDraftFiles(projectRef, entry);
       if (destination === "current") {
         const ref = threadId ? scopeThreadRef(environmentId, threadId) : null;
         const shell = ref && readThreadShell(ref);
@@ -193,6 +198,8 @@ export function useKnowledgeActions(props: KnowledgeSectionProps): KnowledgeActi
     } catch (error) {
       warn(t("Could not prepare the draft."), error);
       return;
+    } finally {
+      files?.release();
     }
     onClose();
     toastManager.add({

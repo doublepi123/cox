@@ -68,6 +68,65 @@ export const en = {
   "Retry linking only": "Retry linking only",
   "Remove this project role?": "Remove this project role?",
   "Task owner": "Task owner",
+  "Add a team member in Manage agents first.": "Add a team member in Manage agents first.",
+  "An agent with this name already exists in this scope.":
+    "An agent with this name already exists in this scope.",
+  "Agent not found.": "Agent not found.",
+  "Invalid agent scope.": "Invalid agent scope.",
+  "Conflicting agent ID.": "Conflicting agent ID.",
+  "Agent quick actions": "Agent quick actions",
+  "One-off providers": "One-off providers",
+  "Files in this message are only sent with this request.":
+    "Files in this message are only sent with this request.",
+  "Delete {name} from all projects?": "Delete {name} from all projects?",
+  "Delete {name} from this project?": "Delete {name} from this project?",
+  "Could not delete agent.": "Could not delete agent.",
+  Team: "Team",
+  "Agent limit reached.": "Agent limit reached.",
+  "Give an agent a name, a model and instructions, then assign it to tasks.":
+    "Give an agent a name, a model and instructions, then assign it to tasks.",
+  "Unassign this agent and wait for pending requests before removing it.":
+    "Unassign this agent and wait for pending requests before removing it.",
+  "The team changed. Refresh before saving.": "The team changed. Refresh before saving.",
+  "Manage agents": "Manage agents",
+  "Project unavailable": "Project unavailable",
+  "Go to tasks": "Go to tasks",
+  "Drafting agent": "Drafting agent",
+  "This supervised chat includes the agent’s responsibilities and skills.":
+    "This supervised chat includes the agent’s responsibilities and skills.",
+  "Could not save agent.": "Could not save agent.",
+  "Photos and videos…": "Photos and videos…",
+  "Take photo…": "Take photo…",
+  "Upload cancelled": "Upload cancelled",
+  "For the whole team, save these files on the task first.":
+    "For the whole team, save these files on the task first.",
+  "Saved attachments are included when agents work on this task.":
+    "Saved attachments are included when agents work on this task.",
+  "Could not upload {name}. Try again.": "Could not upload {name}. Try again.",
+  "'{name}' exceeds the 50 MB task file limit.": "'{name}' exceeds the 50 MB task file limit.",
+  "Edit Agent": "Edit Agent",
+  "Add Agent": "Add Agent",
+  Scope: "Scope",
+  "An Agent with this name already exists in this scope.":
+    "An Agent with this name already exists in this scope.",
+  "Quick action names must be unique.": "Quick action names must be unique.",
+  "You can save this Agent, but it can't run yet.":
+    "You can save this Agent, but it can't run yet.",
+  "Provider unavailable": "Provider unavailable",
+  "Model unavailable": "Model unavailable",
+  "You don't have permission to create worktrees.":
+    "You don't have permission to create worktrees.",
+  "This provider does not support the selected permission mode.":
+    "This provider does not support the selected permission mode.",
+  "Unavailable skills: {skills}": "Unavailable skills: {skills}",
+  "Delete {name}": "Delete {name}",
+  "This run uses custom settings. The task owner stays assigned.":
+    "This run uses custom settings. The task owner stays assigned.",
+  "Project agents": "Project agents",
+  "Global agents": "Global agents",
+  "Choose an agent or provider": "Choose an agent or provider",
+  "Task attachments": "Task attachments",
+  "Agent management": "Agent management",
   "Project roles": "Project roles",
   "Role instructions": "Role instructions",
   "Project default": "Project default",
