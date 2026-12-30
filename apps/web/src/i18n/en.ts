@@ -143,6 +143,7 @@ export const en = {
   "Leave a note or pick @Agent for a request": "Leave a note or pick @Agent for a request",
   "Note only": "Note only",
   "Post note": "Post note",
+  "Task note": "Task note",
   "Handle only this request. Do not close or reassign the task.":
     "Handle only this request. Do not close or reassign the task.",
   "One request only. The primary conversation stays unchanged.":

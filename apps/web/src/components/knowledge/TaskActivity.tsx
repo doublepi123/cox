@@ -582,6 +582,7 @@ export function TaskActivity({
               {roster.issueFor(role) ?? roster.modelLabel(role)}
             </p>
           ) : (
+            !note &&
             !agents.length && (
               <p className="text-xs text-muted-foreground">{t("No providers available")}</p>
             )
@@ -689,7 +690,7 @@ export function TaskActivity({
           ) : (
             <article key={`${item.at}:${item.note}`} className="grid min-w-0 gap-1 py-3">
               <p className="mb-1 text-xs text-muted-foreground">
-                {t("Note")} · {new Date(item.at).toLocaleString()}
+                {t("Task note")} · {new Date(item.at).toLocaleString()}
               </p>
               <p className="whitespace-pre-wrap wrap-anywhere">{item.note}</p>
               {activityFiles(item.attachments)}

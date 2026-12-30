@@ -136,6 +136,7 @@ export const zh = {
   "Leave a note or pick @Agent for a request": "写下留言，或选择 @Agent 交代这次要做的事",
   "Note only": "仅留言",
   "Post note": "发表留言",
+  "Task note": "任务留言",
   "Handle only this request. Do not close or reassign the task.":
     "只处理本次请求，不要完成或转派整个任务。",
   "One request only. The primary conversation stays unchanged.": "只处理这次请求，不更换主对话。",
