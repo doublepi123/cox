@@ -14,7 +14,7 @@ import { useTranslation } from "~/i18n";
 import { cn, randomUUID } from "~/lib/utils";
 import type { useAgentOptions } from "./AgentDirectory";
 import { type AgentOverrides, sameModel, specialistRoute } from "./AgentRouting";
-import { specialists } from "./AgentSpecialists";
+import { specialistNames, specialists } from "./AgentSpecialists";
 
 const presets = [
   {
@@ -66,6 +66,14 @@ const presets = [
   { label: "Custom", icon: FilePenLineIcon },
 ] as const;
 
+const localizedPresetNames = {
+  Develop: "开发工程师",
+  Review: "代码审查员",
+  Test: "测试工程师",
+  Plan: "技术规划师",
+  Design: "UI/UX 设计师",
+} as const;
+
 type AgentPreset = (typeof presets)[number]["label"] | TaskSpecialty;
 type AgentProfile = Pick<TaskRole, "name" | "instructions" | "shortcuts">;
 type AgentDraft = Omit<TaskRole, "runtimeMode"> & { runtimeMode: TaskRole["runtimeMode"] | null };
@@ -87,11 +95,10 @@ export function presetProfile(
   };
   if (isSpecialty(label)) {
     const {
-      title,
       [language]: { instructions, actions },
     } = specialists[label];
     return {
-      name: uniqueName(t(title)),
+      name: uniqueName(specialistNames[label][language]),
       instructions,
       shortcuts: actions.map(([name, text]) => ({ id: randomUUID(), name, text })),
     };
@@ -99,7 +106,7 @@ export function presetProfile(
   const preset = presets.find((option) => option.label === label);
   if (!preset || preset.label === "Custom") return { name: "", instructions: "", shortcuts: [] };
   return {
-    name: uniqueName(t(preset.name)),
+    name: uniqueName(language === "zh" ? localizedPresetNames[preset.label] : t(preset.name)),
     instructions: t(preset.instructions),
     shortcuts: [{ id: randomUUID(), name: t(preset.action), text: t(preset.message) }],
   };

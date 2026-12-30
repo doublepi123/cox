@@ -25,6 +25,22 @@ export function useTaskRoster({ environmentId, projectId, data }: KnowledgeSecti
 
 export type TaskRoster = ReturnType<typeof useTaskRoster>;
 
+export function TeamOptions({ data }: Pick<KnowledgeSectionProps, "data">) {
+  const { t, language } = useTranslation();
+  const teams = [...(data.teams ?? []), ...(data.globalTeams ?? [])];
+  if (!teams.length) return null;
+  return (
+    <optgroup label={language === "zh" ? "团队" : "Teams"}>
+      {teams.map((team) => (
+        <option key={team.id} value={`team:${team.id}`}>
+          {team.name} · {data.teams?.includes(team) ? t("Project") : t("Global")}
+          {team.isDefault ? ` · ${t("Default")}` : ""}
+        </option>
+      ))}
+    </optgroup>
+  );
+}
+
 export function TaskRoles({
   section,
   todo,
@@ -43,13 +59,24 @@ export function TaskRoles({
   const [error, setError] = useState("");
   useHistoryBackDismiss(managing, () => setManaging(false));
   const ownerId = todo.task?.ownerId;
+  const teamId = todo.task?.ownerTeamId;
+  const team = [...(data.teams ?? []), ...(data.globalTeams ?? [])].find(
+    (item) => item.id === teamId,
+  );
   const owner = roles.find((r) => r.id === ownerId);
   const issue = owner && roster.issueFor(owner);
   const assign = async (id: string) => {
     setError("");
     try {
       await section.mutate(
-        { type: "task", action: "owner", id: todo.id, roleId: id || null },
+        {
+          type: "task",
+          action: "owner",
+          id: todo.id,
+          ...(id.startsWith("team:")
+            ? { roleId: null, teamId: id.slice(5) }
+            : { roleId: id || null }),
+        },
         data.revision,
       );
     } catch (cause) {
@@ -65,10 +92,16 @@ export function TaskRoles({
             <select
               className={`${taskSelect} flex-1`}
               disabled={saving || !canWrite}
-              value={ownerId ?? ""}
+              value={teamId ? `team:${teamId}` : (ownerId ?? "")}
               onChange={(e) => void assign(e.target.value)}
             >
               <option value="">{t("Unassigned")}</option>
+              {teamId && !team && (
+                <option value={`team:${teamId}`} disabled>
+                  {t("Unavailable")}
+                </option>
+              )}
+              <TeamOptions data={data} />
               {ownerId && !owner && (
                 <option value={ownerId} disabled>
                   {t("Unavailable")}
@@ -99,7 +132,7 @@ export function TaskRoles({
             disabled={saving}
             onClick={() => setManaging(true)}
           >
-            <UsersRoundIcon /> {t("Manage agents")}
+            <UsersRoundIcon /> {t("Teams")}
           </Button>
         </div>
         {owner && (
@@ -145,7 +178,7 @@ export function TaskRoles({
         <Dialog open onOpenChange={setManaging}>
           <DialogPopup width="3xl" clipped>
             <DialogHeader>
-              <DialogTitle>{t("Manage agents")}</DialogTitle>
+              <DialogTitle>{t("Teams")}</DialogTitle>
             </DialogHeader>
             <AgentManager
               key={JSON.stringify([environmentId, projectId])}

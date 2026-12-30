@@ -138,6 +138,61 @@ function historyEntry(
   return [runId, { ...detail, ...(observations ? { observations } : {}) }] as const;
 }
 
+it("charges split work to the executing role even after reordering, retries and eight items", () => {
+  const [, detail] = historyEntry("dynamic", { steps: [step("work-2"), step("work-9-alt-1")] });
+  const second = { ...member, id: "e956b6e6-33a2-476b-9956-5de8e4418d0a", name: "Research" };
+  const lead = { ...member, id: "9956b6e6-33a2-476b-9956-5de8e4418d0a", name: "Lead" };
+  const team = {
+    id: "7ae88eca-fb84-438c-9f56-50739a06fea1",
+    name: "Test team",
+    description: "",
+    leadId: lead.id,
+    strategy: "adaptive",
+    parallelism: 3,
+    maxSteps: 12,
+    nativeParallel: false,
+    isDefault: false,
+    members: [member, second].map((r) => ({ roleId: r.id, required: false, assignment: "" })),
+  };
+  const input = {
+    team,
+    projectId: scope.projectId,
+    taskId: scope.taskId,
+    title: "Repair",
+    brief: "Repair",
+    lead,
+    mode: "parallel",
+    participants: [member, second],
+  };
+  const result = {
+    ...identity,
+    teamId: team.id,
+    recipe: "team",
+    accepted: true,
+    rework: 0,
+    evidence: "Checks",
+    lesson: "Summary",
+    sources: detail.steps.map((s) => ({ step: s.name, roleId: member.id })),
+  };
+  const records = inspectTeam(
+    {
+      ...detail,
+      run: { ...detail.run, result: `Summary\nCOX_TEAM_RESULT:${JSON.stringify(result)}` },
+    },
+    {
+      input,
+      origin: "manual",
+      logs: [],
+      agentUsage: [usage("work-2", "primary", 1), usage("work-9-alt-1", "backup", 0.5)],
+    },
+    scope,
+  );
+  expect(records?.map((r) => [r.role, r.model?.model, r.acceptance])).toEqual([
+    [member.id, "primary", true],
+    [member.id, "backup", true],
+  ]);
+});
+
 it("counts a recovered role once and separates partial reported charges from unreported estimates", () => {
   const history = new Map([
     historyEntry("r1", {

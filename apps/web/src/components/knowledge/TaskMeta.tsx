@@ -3,6 +3,10 @@ import { PaperclipIcon } from "lucide-react";
 import { useTranslation } from "~/i18n";
 
 export function taskOwner(data: KnowledgeSnapshot, item: KnowledgeEntry) {
+  if (item.task?.ownerTeamId)
+    return [...(data.teams ?? []), ...(data.globalTeams ?? [])].find(
+      (team) => team.id === item.task?.ownerTeamId,
+    )?.name;
   const id = item.task?.ownerId;
   if (!id) return undefined;
   return (

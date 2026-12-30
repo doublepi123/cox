@@ -188,6 +188,7 @@ function ProjectTasks({
         />
       }
       compose={search.compose}
+      composeTeam={search.team}
       onComposed={() =>
         void navigate({
           to: "/tasks",

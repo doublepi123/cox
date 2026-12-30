@@ -94,6 +94,7 @@ export type KnowledgeSectionProps = Omit<KnowledgePanelProps, "initialEntryId"> 
   draftId?: DraftId | null | undefined;
   taskTools?: React.ReactNode;
   compose?: boolean | undefined;
+  composeTeam?: string | undefined;
   onComposed?: (() => void) | undefined;
   taskId?: string | undefined;
   planId?: string | undefined;

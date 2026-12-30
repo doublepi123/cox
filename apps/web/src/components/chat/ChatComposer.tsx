@@ -156,6 +156,8 @@ import {
 import type { ThreadSyncPhase } from "../../threadSync";
 import { ComposerBanner } from "./ComposerBanner";
 import { ComposerTaskTarget } from "../knowledge/ComposerTaskTarget";
+import { useTeamChat } from "./TeamChat";
+import { routesToTeam, teamMention } from "./teamChat.logic";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import {
@@ -637,7 +639,9 @@ function createPromptCursorClamper() {
 }
 
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const teamChat = useTeamChat();
+  const zh = language === "zh";
   const {
     composerDraftTarget,
     environmentId,
@@ -1237,7 +1241,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const [promptCursorClamper] = useState(createPromptCursorClamper);
   const {
-    trigger: composerTrigger,
+    trigger: rawComposerTrigger,
     setTrigger: setComposerTrigger,
     editTrigger: editComposerTrigger,
     followCaret: followComposerCaret,
@@ -1248,6 +1252,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   } = useComposerTriggerState(() =>
     isLiteralPendingAnswer ? null : detectComposerTrigger(prompt, prompt.length),
   );
+  const canDispatchTeam =
+    teamChat && !activePendingProgress && !activePendingApproval && !isEditingQueuedMessage;
+  const mention = canDispatchTeam ? teamMention(prompt) : null;
+  const composerTrigger =
+    mention &&
+    rawComposerTrigger?.kind === "path" &&
+    isTriggerAtPromptStart(prompt, rawComposerTrigger)
+      ? null
+      : rawComposerTrigger;
   const [composerHighlightedItemId, setComposerHighlightedItemId] = useState<string | null>(null);
   const composerSuggestionId = useId();
   const composerSuggestionListId = `${composerSuggestionId}-${encodeURIComponent(draftId ?? activeThreadId ?? "new")}-suggestions`;
@@ -1381,6 +1394,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     emptyState: composerMenuEmptyState,
   } = useComposerMenuItems({
     composerTrigger,
+    dispatchProjectId:
+      canDispatchTeam && composerTrigger && isTriggerAtPromptStart(prompt, composerTrigger)
+        ? activeProjectId
+        : null,
     environmentId,
 
     gitCwd,
@@ -2198,6 +2215,40 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         setComposerHighlightedItemId(null);
     },
   );
+  const openTeam = (replacement?: string, target?: string) => {
+    if (!teamChat || !canDispatchTeam || notifyIfDraftWorkPending(attachmentTargetKey)) return;
+    const draft = getComposerDraft(composerDraftTarget);
+    const original = promptRef.current;
+    const execution = draft?.knowledgeExecution;
+    const taskId =
+      execution?.environmentId === environmentId &&
+      execution.projectId === activeProjectId &&
+      execution.threadId === activeThreadId
+        ? execution.taskId
+        : undefined;
+    const blocked =
+      hasPendingKeys(attachmentTargetKey) ||
+      composerDraftHasNonPromptContent(draft) ||
+      countPreparingComposerImages(attachmentTargetKey) > 0 ||
+      !!draft?.nativeWorkflow;
+    teamChat.open({
+      prompt: blocked ? "" : (replacement ?? original),
+      ...(target ? { target } : {}),
+      ...(taskId ? { taskId } : {}),
+      ...(blocked
+        ? {
+            blocked: zh
+              ? "请先移除附件、待处理密钥、上下文或原生工作流。团队派发只支持文字。"
+              : "Remove attachments, pending secrets, context chips or native workflows first. Team dispatch accepts text only.",
+          }
+        : {}),
+      sent: () => {
+        const store = useComposerDraftStore.getState();
+        if (draft && store.getComposerDraft(composerDraftTarget) === draft)
+          store.setPrompt(composerDraftTarget, "");
+      },
+    });
+  };
   const onSelectComposerItem = (item: ComposerCommandItem) => {
     if (composerSelectLockRef.current) return;
     composerSelectLockRef.current = true;
@@ -2206,6 +2257,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
+    if (item.type === "dispatch") {
+      if (trigger.kind !== "path" || !isTriggerAtPromptStart(snapshot.value, trigger)) return;
+      dismissComposerTrigger(trigger);
+      const rest = snapshot.value.slice(trigger.rangeEnd).trimStart();
+      openTeam(item.target ? rest : `${item.label} ${rest}`, item.target);
+      return;
+    }
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
       const replacement = `${serializeComposerFileLink(item.path)} `;
@@ -2545,6 +2603,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (notifyIfDraftWorkPending(attachmentTargetKey)) {
       event?.preventDefault();
+      return false;
+    }
+    if (canDispatchTeam && routesToTeam(promptRef.current, teamChat.pinned)) {
+      event?.preventDefault();
+      openTeam();
       return false;
     }
     if (
@@ -3813,6 +3876,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerAttachButton = showComposerAttachAction ? (
     <>
       <ComposerAttachButton
+        onDispatchTeam={canDispatchTeam ? () => openTeam() : undefined}
         onAddSecret={secretAvailable ? () => setSecretTarget(attachmentTargetKey) : undefined}
         onPickFiles={addComposerAttachmentsAndFocus}
         onPickFolder={
@@ -4244,6 +4308,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   />
                 </div>
               ) : null}
+              {canDispatchTeam && (mention || teamChat.pinned || !showComposerAttachAction) && (
+                <div className="flex min-w-0 items-center gap-2 px-2 text-xs text-muted-foreground">
+                  <button
+                    type="button"
+                    className="min-h-7 truncate font-medium hover:text-foreground max-sm:min-h-11"
+                    onClick={() => openTeam()}
+                  >
+                    {mention?.kind === "member" ||
+                    (!mention && teamChat.pinned.startsWith("member:"))
+                      ? zh
+                        ? "选择成员…"
+                        : "Choose member…"
+                      : zh
+                        ? "选择团队…"
+                        : "Choose team…"}
+                  </button>
+                  {teamChat.pinned && (
+                    <button
+                      type="button"
+                      className="min-h-7 hover:underline max-sm:min-h-11"
+                      onClick={teamChat.unpin}
+                    >
+                      {zh ? "恢复普通聊天" : "Return to normal chat"}
+                    </button>
+                  )}
+                </div>
+              )}
               {prompt.trim() &&
               activeProjectId &&
               activeThread &&

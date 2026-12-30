@@ -36,8 +36,8 @@ export function RecipeFields({
             ? "会审需要一个受监督的统筹角色，以及至少两个使用不同模型的受监督角色，均须使用当前工作区。"
             : "A council needs a supervised lead and at least two supervised agents with different models in the current checkout."
           : zh
-            ? `请在「Agent 管理」为以下专长配置使用当前工作区的可用角色：${roles}。`
-            : `In Manage agents, set up these specialties for the current checkout: ${roles}.`}
+            ? `请在「团队」为以下专长配置使用当前工作区的可用岗位：${roles}。`
+            : `In Teams, set up these specialties for the current checkout: ${roles}.`}
       </div>
     );
   }
@@ -145,7 +145,9 @@ export function TaskTeamPreview({
     <div className="grid min-w-0 gap-2 text-sm wrap-anywhere">
       <div className="flex flex-wrap justify-between gap-2">
         <strong className="tabular-nums">
-          {t("Planned agent turns: {count}", { count: required })}
+          {team.team
+            ? `${team.team.name} · ${zh ? `最多 ${team.maxSteps} 次调用` : `up to ${team.maxSteps} calls`}`
+            : t("Planned agent turns: {count}", { count: required })}
         </strong>
         {recipe && (
           <span className="text-muted-foreground">

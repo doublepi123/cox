@@ -50,7 +50,9 @@ import {
   usePullRequestList,
   type EnvironmentQueryTarget,
 } from "~/state/pullRequests";
-import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentQuery, useEnvironmentQueryData } from "~/state/query";
+import { projectKnowledgeQuery } from "../knowledge/useProjectKnowledge";
+import { teamMenuItems } from "./teamChat.logic";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
 import { rankPullRequestMatches } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
@@ -107,6 +109,7 @@ function isProviderSlashCommandVisible(
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
   composerTrigger,
+  dispatchProjectId,
   environmentId,
 
   gitCwd,
@@ -130,6 +133,7 @@ export function useComposerMenuItems({
   modelMentions,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
+  readonly dispatchProjectId?: ProjectId | null;
   readonly environmentId: EnvironmentId;
 
   readonly gitCwd: string | null;
@@ -156,7 +160,12 @@ export function useComposerMenuItems({
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   };
 }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const directory = useEnvironmentQueryData(
+    dispatchProjectId && composerTrigger?.kind === "path"
+      ? projectKnowledgeQuery(environmentId, dispatchProjectId)
+      : null,
+  );
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
   const composerTriggerKind = composerTrigger?.kind ?? null;
@@ -249,7 +258,11 @@ export function useComposerMenuItems({
   const results = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
+      const dispatch = dispatchProjectId
+        ? teamMenuItems(directory, pathTriggerQuery, language === "zh")
+        : [];
       return [
+        ...dispatch.filter((item) => !item.target),
         ...matchComposerThreadItems({
           shells: environmentThreadShells,
           environmentId,
@@ -263,6 +276,7 @@ export function useComposerMenuItems({
           modelOptionsByInstance: modelMentions?.modelOptionsByInstance ?? new Map<never, never>(),
           query: pathTriggerQuery,
         }),
+        ...dispatch.filter((item) => item.target),
         ...matchComposerProjectItems({ projects, environmentId, query: pathTriggerQuery }).map(
           (item) => ({
             ...item,

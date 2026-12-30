@@ -24,12 +24,17 @@ const decodeResult = Schema.decodeUnknownOption(
       recipe: Schema.String,
       evidence: Schema.String,
       lesson: Schema.String,
+      teamId: Schema.optionalKey(Schema.String),
+      sources: Schema.optionalKey(
+        Schema.Array(Schema.Struct({ roleId: Schema.String, step: Schema.String })),
+      ),
     }),
   ),
 );
 
-function teamVerdict(team: TaskTeamInput, { run }: WorkflowRunDetail) {
-  if (!team.recipe || run.status !== "completed" || typeof run.result !== "string") return null;
+function teamResult(team: TaskTeamInput, { run }: WorkflowRunDetail) {
+  if ((!team.recipe && !team.team) || run.status !== "completed" || typeof run.result !== "string")
+    return null;
   const marker = "COX_TEAM_RESULT:";
   const last = run.result.trimEnd().split("\n").at(-1);
   if (!last?.startsWith(marker)) return null;
@@ -38,10 +43,11 @@ function teamVerdict(team: TaskTeamInput, { run }: WorkflowRunDetail) {
     !result ||
     result.projectId !== team.projectId ||
     result.taskId !== team.taskId ||
-    result.recipe !== team.recipe
+    result.recipe !== (team.team ? "team" : team.recipe) ||
+    result.teamId !== team.team?.id
   )
     return null;
-  return result.accepted;
+  return result;
 }
 
 export function inspectTeam(
@@ -59,13 +65,20 @@ export function inspectTeam(
     team.taskId !== scope.taskId
   )
     return undefined;
-  const acceptance = teamVerdict(team, detail);
+  const report = teamResult(team, detail);
+  const acceptance = report?.accepted ?? null;
+  const byJob = new Map(report?.sources?.map((s) => [s.step.replace(/-alt-\d+$/u, ""), s.roleId]));
   const usage = Map.groupBy(inspection.agentUsage ?? [], (entry) => entry.step);
   const observations = detail.steps.flatMap((step) => {
     if (step.kind !== "agent") return [];
-    const match = /^(redo-)?(plan|review|work-([1-8]))(?:-alt-([1-3]))?$/u.exec(step.name);
+    const match = /^(redo-)?(plan|review|work-(\d+))(?:-alt-([1-3]))?$/u.exec(step.name);
     if (!match) return [];
-    const member = match[3] ? team.participants[Number(match[3]) - 1] : team.lead;
+    const job = step.name.replace(/-alt-\d+$/u, "");
+    const member = !match[3]
+      ? team.lead
+      : team.team?.strategy === "adaptive"
+        ? team.participants.find((role) => role.id === byJob.get(job))
+        : team.participants[Number(match[3]) - 1];
     if (!member) return [];
     const candidates = [member.model, ...(member.fallbacks ?? [])].filter(
       (item, index, all) =>
@@ -97,7 +110,7 @@ export function inspectTeam(
         name: member.name,
         specialty: member.specialty,
         model: charges.every((charge) => charge.matches) ? model : undefined,
-        job: step.name.replace(/-alt-\d+$/u, ""),
+        job,
         success: step.status === "completed",
         redo: Boolean(match[1]),
         duration: duration >= 0 ? duration : null,

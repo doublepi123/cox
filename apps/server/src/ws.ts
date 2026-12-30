@@ -946,6 +946,7 @@ function projectFileFailureContext(
   }
 }
 
+const decodeTeamRunInput = Schema.decodeUnknownOption(TaskTeamInput);
 const knowledgeStoreError = (cause: unknown) =>
   new KnowledgeError({
     message: cause instanceof Error ? cause.message : "Could not access project knowledge.",
@@ -3207,13 +3208,14 @@ export const layerWsRpc = (
                 message: "Task or team changed. Review it again.",
               });
             if (input.threadId) {
-              const origin = yield* threadManagement
-                .getThreadShell(input.threadId)
-                .pipe(
-                  Effect.mapError(
-                    () => new KnowledgeError({ message: "Could not read the thread." }),
-                  ),
-                );
+              const origin = yield* threadManagement.getThreadShell(input.threadId).pipe(
+                Effect.tapError((cause) =>
+                  Effect.logError("Could not read the team dispatch thread.", cause),
+                ),
+                Effect.mapError(
+                  () => new KnowledgeError({ message: "Could not read the thread." }),
+                ),
+              );
               if (
                 !origin ||
                 origin.projectId !== scope.projectId ||
@@ -4040,9 +4042,7 @@ export const layerWsRpc = (
                 action: "inspect",
                 runId,
               }).pipe(Effect.mapError(knowledgeStoreError));
-              const input = Option.getOrUndefined(
-                Schema.decodeUnknownOption(TaskTeamInput)(inspection?.input),
-              );
+              const input = Option.getOrUndefined(decodeTeamRunInput(inspection?.input));
               if (
                 detail.run.workflow !== TASK_TEAM_WORKFLOW ||
                 !inspection?.threadId ||

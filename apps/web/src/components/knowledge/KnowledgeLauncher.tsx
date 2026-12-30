@@ -77,7 +77,7 @@ export function KnowledgeMenuItems({ environmentId, projectId, threadId }: Launc
           void navigate({ to: "/agents", search: { env: environmentId, project: projectId } })
         }
       >
-        {t("Manage agents")}
+        {t("Teams")}
       </MenuItem>
       {threadId !== null && pins.length > 0 ? (
         <MenuGroup>

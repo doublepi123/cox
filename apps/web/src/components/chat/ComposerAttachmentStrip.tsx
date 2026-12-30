@@ -17,6 +17,7 @@ import {
   LockIcon,
   PaperclipIcon,
   PlayIcon,
+  UsersRoundIcon,
   XIcon,
 } from "lucide-react";
 import { useRef, useState, type Ref } from "react";
@@ -706,16 +707,18 @@ export function ComposerQueuedAttachmentRow({
 
 export function ComposerAttachButton({
   onAddSecret,
+  onDispatchTeam,
   onPickFiles,
   onPickFolder,
   onPickWindow,
 }: {
   readonly onPickFiles: (files: File[]) => void;
   readonly onAddSecret?: (() => void) | undefined;
+  readonly onDispatchTeam?: (() => void) | undefined;
   readonly onPickFolder?: (() => void) | undefined;
   readonly onPickWindow?: (() => void) | undefined;
 }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -730,7 +733,7 @@ export function ComposerAttachButton({
           onPickFiles(files);
         }}
       />
-      {onPickFolder || onPickWindow || onAddSecret ? (
+      {onPickFolder || onPickWindow || onAddSecret || onDispatchTeam ? (
         <Menu>
           <SharedTooltipTrigger
             render={
@@ -754,6 +757,12 @@ export function ComposerAttachButton({
               <FileIcon />
               {t("Files…")}
             </MenuItem>
+            {onDispatchTeam ? (
+              <MenuItem onClick={onDispatchTeam}>
+                <UsersRoundIcon />
+                {language === "zh" ? "团队或成员…" : "Team or member…"}
+              </MenuItem>
+            ) : null}
             {onAddSecret ? (
               <MenuItem onClick={onAddSecret}>
                 <LockIcon />

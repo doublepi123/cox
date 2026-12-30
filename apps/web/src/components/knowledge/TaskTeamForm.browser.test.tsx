@@ -32,11 +32,29 @@ const engineer: TaskRole = {
 const runId = "team-1";
 const title = "Fix a typo";
 
-function task(withResult = false) {
+function task(withResult = false, savedTeam = false) {
   setLanguagePreference("en");
   const data: KnowledgeSnapshot = {
     revision: "a",
     taskRoles: [engineer],
+    ...(savedTeam
+      ? {
+          teams: [
+            {
+              id: "57831764-6e7f-4918-a13e-8e7431428aa6",
+              name: "Delivery",
+              description: "Product delivery",
+              strategy: "parallel" as const,
+              isDefault: true,
+              leadId: null,
+              nativeParallel: false,
+              parallelism: 3,
+              maxSteps: 8,
+              members: [{ roleId: engineer.id, assignment: "Review layout", required: true }],
+            },
+          ],
+        }
+      : {}),
     globalTaskRoles: [
       { ...engineer, id: "e956b6e6-33a2-476b-9956-5de8e4418d0b", name: "Global engineer" },
     ],
@@ -115,6 +133,36 @@ it("invalidates preview on limit changes and sends the inferred project team onl
     participants: [{ id: engineer.id, specialty: "engineer" }],
   });
   expect(teams[0]).not.toHaveProperty("experience");
+});
+
+it("previews and dispatches the saved project team instead of the inferred recipe", async () => {
+  using _task = task(false, true);
+  const teams: TaskTeamInput[] = [];
+  await using _app = await openWorkflowApp({
+    route,
+    providers: [CODEX_PROVIDER],
+    studio: (input) => {
+      if (input.action !== "taskTeam") return {};
+      teams.push(input.team);
+      return { runId };
+    },
+  });
+  await button("Activity").click();
+  await page.getByText("Team and workflows", { exact: true }).click();
+  await button("Preview team").click();
+  await expect.element(page.getByText(/Review layout/u)).toBeVisible();
+  expect(teams).toHaveLength(0);
+  await button("Start team").click();
+  await expect.poll(() => teams.length).toBe(1);
+  expect(teams[0]).toMatchObject({
+    taskId,
+    projectId: PROJECT_ID,
+    team: { name: "Delivery" },
+    parallelism: 3,
+    maxSteps: 8,
+    participants: [{ id: engineer.id, assignment: "Review layout" }],
+  });
+  expect(teams[0]).not.toHaveProperty("recipe");
 });
 
 it("shows verified evidence and lessons without the protocol trailer in both history and the saved note", async () => {
