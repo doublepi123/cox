@@ -864,7 +864,7 @@ describe("desktop computer host", () => {
     const client = await fakeEngine(`
       const rl = require("node:readline").createInterface({ input: process.stdin });
       const actions = [];
-      const fields = [{ ref: "e1", role: "AXButton" }, {ref:"e2",role:"AXTextField"}, {ref:"e3",role:"AXSecureTextField"}];
+      const fields = [{ ref: "e1", role: "AXButton" }, {ref:"e2",role:"AXTextField"}, {ref:"e3",role:"AXSecureTextField"},{ref:"e4",role:"textField",nativeRole:"AXTextField",value:"private folder"},{ref:"e5",role:"AXButton"}];
       rl.on("line", line => {
         const m=JSON.parse(line);
         if(m.id===undefined)return;
@@ -876,7 +876,7 @@ describe("desktop computer host", () => {
         if(m.method==="ax.node")result=fields.find(f=>f.ref===m.params.ref);
         if(m.method==="ax.perform"){
           actions.push(m.params);
-          error={code:m.params.ref==="e1"?-32003:-32025,message:"verify sheet"};
+          if(["e1","e2"].includes(m.params.ref))error={code:m.params.ref==="e1"?-32003:-32025,message:"verify sheet"};
         }
         if(["control.grant","raiseWindow","click","keyChord"].includes(m.method))actions.push(m.method);
         if(m.method==="test.actions")result=actions;
@@ -898,6 +898,12 @@ describe("desktop computer host", () => {
       await expect(press("e1")).rejects.toMatchObject({ code: "background-unavailable" });
       await expect(press("e2")).rejects.toMatchObject({ code: "ax-action-failed" });
       await expect(press("e3")).rejects.toMatchObject({ code: "protected" });
+      await expect(press("e4")).resolves.toEqual({
+        filePanel: "row-selected",
+        windowId: "2",
+        ref: "e4",
+      });
+      await expect(press("e5")).resolves.toBeNull();
       await client.request("test.change");
       await expect(press("e2")).rejects.toMatchObject({ code: "stale-ref" });
       await client.request("session.open", {});
@@ -907,6 +913,8 @@ describe("desktop computer host", () => {
       expect(await client.request("test.actions")).toEqual([
         { ref: "e1", action: "cox.filePanelPress" },
         { ref: "e2", action: "cox.filePanelPress" },
+        { ref: "e4", action: "cox.filePanelPress" },
+        { ref: "e5", action: "cox.filePanelPress" },
       ]);
     } finally {
       await client.close();

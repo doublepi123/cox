@@ -332,7 +332,7 @@ const TypeTool = Tool.make("computer_type", {
 
 const PressTool = Tool.make("computer_press", {
   ...shared,
-  description: `Press a key chord in a window, for example ["cmd", "s"] or ["escape"]. ${BACKGROUND}`,
+  description: `Press a key chord in a window, for example ["cmd", "s"] or ["escape"]. For a Mac file picker, prefer visible folder rows via computer_element over the Go to Folder shortcut. ${BACKGROUND}`,
   parameters: Schema.Struct({
     window_id: WindowId,
     keys: Schema.Array(Schema.String),
@@ -354,7 +354,7 @@ const ScrollTool = Tool.make("computer_scroll", {
 
 const ElementTool = Tool.make("computer_element", {
   ...shared,
-  description: `Act on a fresh accessibility ref from computer_ui_tree. Prefer background macOS text setValue. On a verified existing Mac Open or Save sheet, press can select one named file row or operate the specific Open, Save or Cancel button. Inspect the selection before confirming. Do not use setValue on file rows. Never confirm security or overwrite prompts. Other presses, focus, Windows and non-text writes, Mac click and typeText require explicit foreground delivery. ${BACKGROUND}`,
+  description: `Act on a fresh accessibility ref from computer_ui_tree. Prefer background macOS text setValue. In an existing Mac column-view picker, verify the parent path and press one unique visible folder or file row. A row-selected result confirms only that row. Read the same sheet again for the next component or a fresh Open, Save or Cancel button. Verify the selection before confirming. Stop on ambiguity. Never setValue on rows. Never confirm security or overwrite prompts. Other presses, focus, Windows and non-text writes, Mac click and typeText require explicit foreground delivery. ${BACKGROUND}`,
   parameters: Schema.Struct({
     ref: Schema.String,
     action: Schema.Literals(["press", "click", "focus", "setValue", "typeText"]),

@@ -708,6 +708,22 @@ it.effect(
           },
         });
         expect(JSON.stringify(advertised)).not.toContain('"name":"computer_type"');
+        for (const [name, hint] of [
+          ["computer_element", "row-selected result confirms only that row"],
+          ["computer_press", "prefer visible folder rows"],
+        ] as const) {
+          expect(
+            yield* request("tools/call", { name: "cox_tool_search", arguments: { query: name } }),
+          ).toMatchObject({
+            result: {
+              structuredContent: {
+                tools: expect.arrayContaining([
+                  expect.objectContaining({ name, description: expect.stringContaining(hint) }),
+                ]),
+              },
+            },
+          });
+        }
         expect(
           yield* request("tools/call", { name: "computer_status", arguments: {} }),
         ).toHaveProperty("result");

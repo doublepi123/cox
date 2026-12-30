@@ -1419,7 +1419,7 @@ export class ComputerExecutor {
             code: "background-unavailable",
             message: "The Go to Folder shortcut can change keyboard focus. No keys were sent.",
             recovery:
-              "Do not retry the shortcut. Inspect the existing picker once. If the requested selection cannot be verified there, let the user navigate manually or ask once for explicit foreground on this picker. Never automatically activate it.",
+              "Do not retry the shortcut. In an existing Mac column view, inspect the current folder and use computer_element press on a unique visible folder row. Re-read that same picker for the next component. If the path is unclear, stop for manual navigation or one explicit foreground choice. Never automatically activate it.",
           };
         const safeMacWrite =
           backgroundInput.has(request.action.kind) &&
@@ -2679,7 +2679,13 @@ export class ComputerExecutor {
               : method === "ax.perform"
                 ? { ref: action.ref, action: panelPress ? "cox.filePanelPress" : "press" }
                 : { ref: action.ref, opts: { deliveryMode: this.delivery(action.delivery) } };
-        return this.rpc(request.threadId, method, params);
+        const result = await this.rpc(request.threadId, method, params);
+        // The checked native text-field route verifies AXSelectedChildren
+        // and the retained row label. It neither opens a file nor confirms
+        // the picker. Never infer a full path or echo the filename here.
+        if (panelPress && authorized && (node.nativeRole ?? node.role) === "AXTextField")
+          return { filePanel: "row-selected", windowId: authorized.windowId, ref: action.ref };
+        return result;
       }
     }
   }
