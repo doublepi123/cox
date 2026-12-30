@@ -205,6 +205,193 @@ if (window.location.protocol === "data:") {
     const choice = document.getElementById("cox-connection-new-window");
     return choice instanceof HTMLInputElement && choice.checked;
   };
+  const setupNetwork = () => {
+    const form = document.getElementById("cox-network-form");
+    if (!form || !(form instanceof HTMLFormElement)) return;
+    const input = <T extends HTMLElement>(id: string, type: { new (): T }) => {
+      const element = document.getElementById(id);
+      if (!(element instanceof type)) throw new Error(`Missing network control: ${id}`);
+      return element;
+    };
+    const password = input("cox-network-password", HTMLInputElement);
+    const keep = input("cox-network-keep", HTMLInputElement);
+    const port = input("cox-network-port", HTMLInputElement);
+    const automaticPort = input("cox-network-port-auto", HTMLInputElement);
+    const customPort = input("cox-network-port-custom", HTMLInputElement);
+    const generate = input("cox-network-generate-password", HTMLButtonElement);
+    const reset = input("cox-network-reset", HTMLButtonElement);
+    const error = input("cox-network-error", HTMLElement);
+    const status = input("cox-network-status", HTMLElement);
+    const validation = input("cox-network-validation", HTMLElement);
+    const warnings = form.querySelector(".network-warnings");
+    if (!(warnings instanceof HTMLElement)) return;
+    const network = {
+      copyAddress: (address: string) => ipcRenderer.invoke("cox:network-copy", address),
+      save: (settings: {
+        host: "127.0.0.1" | "0.0.0.0";
+        port: number | null;
+        password: string | null;
+      }) =>
+        ipcRenderer.invoke("cox:network-save", settings) as Promise<{
+          error?: string;
+          restarting?: boolean;
+        }>,
+    };
+    const hint = form.querySelector<HTMLElement>(".network-password-hint");
+    const local = form.querySelector<HTMLInputElement>(
+      'input[name="cox-network-host"][value="127.0.0.1"]',
+    );
+    if (!hint || !local) return;
+    let hasPassword = keep.checked;
+    let networkBusy = false;
+    let networkRestarting = false;
+    const host = () =>
+      form.querySelector<HTMLInputElement>('input[name="cox-network-host"]:checked')?.value ===
+      "0.0.0.0"
+        ? ("0.0.0.0" as const)
+        : ("127.0.0.1" as const);
+    const clearFeedback = () => {
+      error.hidden = true;
+      error.textContent = "";
+      status.hidden = true;
+    };
+    const showNetworkError = (cause: unknown) => {
+      error.textContent = errorMessage(cause);
+      error.hidden = false;
+      status.hidden = true;
+    };
+    const updateSharing = () => {
+      warnings.dataset.sharing = String(host() === "0.0.0.0");
+    };
+    const updatePassword = () => {
+      keep.disabled = !hasPassword || Boolean(password.value);
+      const label =
+        hasPassword && keep.checked && !password.value ? hint.dataset.set : hint.dataset.empty;
+      hint.textContent = label ?? "";
+      password.placeholder = label ?? "";
+    };
+    const updatePort = () => {
+      port.disabled = automaticPort.checked;
+      if (automaticPort.checked) port.value = "";
+    };
+    const unlock = () => {
+      networkBusy = false;
+      for (const button of form.querySelectorAll("button")) button.disabled = false;
+    };
+    form.addEventListener("input", clearFeedback);
+    form.addEventListener("change", () => {
+      updateSharing();
+      updatePort();
+      updatePassword();
+    });
+    port.addEventListener("focus", () => {
+      customPort.checked = true;
+      updatePort();
+    });
+    password.addEventListener("input", () => {
+      password.type = "password";
+      updatePassword();
+    });
+    generate.addEventListener("click", () => {
+      const bytes = crypto.getRandomValues(new Uint8Array(18));
+      password.value = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+      password.type = "text";
+      updatePassword();
+      clearFeedback();
+    });
+    reset.addEventListener("click", () => {
+      local.checked = true;
+      automaticPort.checked = true;
+      port.value = "";
+      password.value = "";
+      password.type = "password";
+      keep.checked = false;
+      updatePassword();
+      updatePort();
+      updateSharing();
+      clearFeedback();
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (networkBusy || networkRestarting || busy) return;
+      clearFeedback();
+      const selectedHost = host();
+      const trimmedPassword = password.value.trim();
+      if (
+        (password.value || (selectedHost === "0.0.0.0" && !keep.checked)) &&
+        trimmedPassword.length < 8
+      ) {
+        showNetworkError(validation.dataset.password ?? "");
+        password.focus();
+        return;
+      }
+      let selectedPort: number | null = null;
+      if (customPort.checked) {
+        selectedPort = Number(port.value);
+        if (!Number.isInteger(selectedPort) || selectedPort < 1 || selectedPort > 65535) {
+          showNetworkError(validation.dataset.port ?? "");
+          port.focus();
+          return;
+        }
+      }
+      const settings = {
+        host: selectedHost,
+        port: selectedPort,
+        password: password.value ? trimmedPassword : keep.checked ? "" : null,
+      };
+      networkBusy = true;
+      for (const button of form.querySelectorAll("button")) button.disabled = true;
+      void network.save(settings).then(
+        (result) => {
+          if (result?.error) {
+            unlock();
+            showNetworkError(result.error);
+            return;
+          }
+          status.textContent = result?.restarting
+            ? (status.dataset.restarting ?? "")
+            : (status.dataset.saved ?? "");
+          status.hidden = false;
+          if (result?.restarting) {
+            networkRestarting = true;
+            return;
+          }
+          hasPassword = settings.password !== null;
+          keep.checked = hasPassword;
+          password.value = "";
+          password.type = "password";
+          updatePassword();
+          unlock();
+        },
+        (cause: unknown) => {
+          unlock();
+          showNetworkError(cause);
+        },
+      );
+    });
+    form.addEventListener("click", (event) => {
+      const target = event.target;
+      const button =
+        target instanceof Element
+          ? target.closest<HTMLButtonElement>('[data-action="network-copy"]')
+          : null;
+      if (!button || networkBusy || networkRestarting) return;
+      const address = button.dataset.address;
+      if (!address) return;
+      button.disabled = true;
+      void network.copyAddress(address).then(
+        () => {
+          button.textContent = button.dataset.copiedLabel ?? "";
+          button.disabled = false;
+        },
+        (cause: unknown) => {
+          button.disabled = false;
+          showNetworkError(cause);
+        },
+      );
+    });
+    updateSharing();
+  };
   ipcRenderer.on("cox:connection-saved", (_event, profile: RemoteConnectionProfile) => {
     const profiles = document.getElementById("cox-connection-profiles");
     const template = document.getElementById("cox-connection-profile");
@@ -264,6 +451,7 @@ if (window.location.protocol === "data:") {
     document.getElementById("cox-open-connections")?.addEventListener("click", () => {
       void run(connections.show);
     });
+    setupNetwork();
     document.getElementById("cox-connection-form")?.addEventListener("submit", (event) => {
       event.preventDefault();
       const name = document.getElementById("cox-connection-name");

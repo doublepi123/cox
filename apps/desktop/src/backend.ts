@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { backendOriginFromOutput } from "./config.ts";
 import { backendInstallerEnvironment } from "./backend-install.ts";
+import type { NetworkConfig } from "./network-settings.ts";
 import { killOwnedProcessTree, stopOwnedProcess } from "./process-tree.ts";
 import type {
   DatabaseMigrationProgress,
@@ -61,6 +62,7 @@ export interface BackendOptions {
   readonly homeDirectory: string;
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
+  readonly network?: NetworkConfig;
   readonly onLog: (message: string) => void;
   readonly onMigrationProgress?: (progress: DatabaseMigrationProgress | null) => void;
   readonly onUnexpectedExit: (message: string) => void;
@@ -136,6 +138,18 @@ export class BackendProcess {
   private startChild(): Promise<string> {
     if (this.stopping) throw new Error("The desktop backend has already been stopped.");
     const watchdog = process.platform !== "win32";
+    const { host, port, password } = this.options.network ?? {
+      host: "127.0.0.1",
+      port: null,
+      password: null,
+    };
+    if (host === "0.0.0.0" && !password?.trim())
+      return Promise.reject(new Error("Listening on all interfaces requires a password."));
+    const environment = { ...this.options.environment };
+    for (const key of Object.keys(environment)) {
+      if (/^(?:(?:COX|T3CODE)_AUTH_PASSWORD|T3CODE_PORT)$/i.test(key)) delete environment[key];
+    }
+    if (password) environment.COX_AUTH_PASSWORD = password;
     const child = spawn(
       this.options.nodePath,
       [
@@ -145,13 +159,14 @@ export class BackendProcess {
         "--home-dir",
         this.options.homeDirectory,
         "--host",
-        "127.0.0.1",
+        host,
+        ...(port === null ? [] : ["--port", String(port)]),
         "--no-browser",
       ],
       {
         cwd: this.options.cwd,
         env: {
-          ...this.options.environment,
+          ...environment,
           COX_DESKTOP_PARENT_PID: String(process.pid),
           ...(watchdog ? { COX_DESKTOP_RECOVERY_PIPE: "1" } : {}),
         },
@@ -279,6 +294,10 @@ export class BackendProcess {
         if (settled || validating) return;
         const boundary = output.length;
         output += message;
+        if (port !== null && output.includes("listen EADDRINUSE")) {
+          fail(new Error(`Port ${port} is already in use. Choose another port.`));
+          return;
+        }
         const started = output.lastIndexOf(DATABASE_MIGRATIONS_STARTED_MESSAGE);
         const finished = output.lastIndexOf(DATABASE_MIGRATIONS_FINISHED_MESSAGE);
         if (
@@ -304,8 +323,12 @@ export class BackendProcess {
             this.options.onMigrationProgress(current);
           }
         }
-        const origin = backendOriginFromOutput(output);
+        const origin = backendOriginFromOutput(output.slice(0, output.lastIndexOf("\n") + 1));
         if (!origin) return;
+        if (port !== null && origin !== `http://127.0.0.1:${port}`) {
+          fail(new Error(`The local backend did not start on the configured port ${port}.`));
+          return;
+        }
         validating = true;
         void this.validateOrigin(origin, child, validation.signal).then(() => {
           if (settled) return;
@@ -359,6 +382,19 @@ export class BackendProcess {
     });
     if (!response.ok)
       throw new Error(`The local backend authentication check failed (${response.status}).`);
+    if (this.options.network?.password) {
+      const session: unknown = await response.json();
+      if (
+        typeof session !== "object" ||
+        session === null ||
+        !("auth" in session) ||
+        typeof session.auth !== "object" ||
+        session.auth === null ||
+        !("loginMode" in session.auth) ||
+        session.auth.loginMode !== "password"
+      )
+        throw new Error("The local backend did not enable password authentication.");
+    }
   }
 
   publishComputerAvailability(state: {

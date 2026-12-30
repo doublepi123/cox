@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { watch } from "node:fs";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -19,7 +20,7 @@ const record = (name, value) => {
   writeFileSync(join(home, name + '.tmp'), JSON.stringify(value));
   renameSync(join(home, name + '.tmp'), join(home, name));
 };
-if (mode === 'computer-ipc') process.on('message', message => {
+if (mode === 'computer-ipc' || mode === 'browser-link') process.on('message', message => {
   if (message?.type === 'cox:computer-reply') record('computer-reply', message);
   if (message?.type === 'cox:computer-availability') record('computer-availability', message);
 });
@@ -33,17 +34,27 @@ if (mode === 'computer-cancel') {
 }
 writeFileSync(join(home, 'parent-flag'), String(process.env.COX_DESKTOP_PARENT_PID));
 if (mode === 'exit') process.exit(7);
+const password = process.env.COX_AUTH_PASSWORD;
+const portIndex = process.argv.indexOf('--port');
+const port = portIndex === -1 ? 0 : Number(process.argv[portIndex + 1]);
+record('network', {
+  args: process.argv.slice(2),
+  hasPassword: Boolean(password),
+  hasLegacyPassword: Boolean(process.env.T3CODE_AUTH_PASSWORD),
+  hasPort: Boolean(process.env.T3CODE_PORT),
+});
 const server = createServer((request, response) => {
   if (request.url === '/crash') { response.end('stopping'); setImmediate(() => process.exit(9)); return; }
   response.setHeader('content-type', 'application/json');
-  response.end(JSON.stringify({ authenticated: false, auth: { loginMode: 'local' } }));
+  const loginMode = password && mode !== 'ignore-password' ? 'password' : 'local';
+  response.end(JSON.stringify({ authenticated: false, auth: { loginMode } }));
 });
 process.on('SIGINT', () => {
   if (mode === 'stubborn') return;
   writeFileSync(join(home, 'stopped'), 'graceful');
   server.close(() => process.exit(0));
 });
-server.listen(0, '127.0.0.1', async () => {
+server.listen(mode === 'ignore-port' ? 0 : port, '127.0.0.1', async () => {
   const origin = 'http://127.0.0.1:' + server.address().port;
   mkdirSync(join(home, 'userdata'), { recursive: true });
   const publish = async (pid = process.pid, reportedOrigin = origin) => {
@@ -65,6 +76,13 @@ server.listen(0, '127.0.0.1', async () => {
   else if (!['late-state', 'late-wrong-owner', 'missing-state'].includes(mode)) await publish();
   const request = (id) => ({ type: 'cox:computer-request', id, threadId: 'thread', threadTitle: 'Title', environmentId: 'env', agent: 'Agent', action: { kind: 'status' } });
   if (mode === 'computer-ipc') setTimeout(() => process.send?.(request('req')), 50);
+  if (mode === 'browser-link') {
+    process.send?.({ type: 'cox:computer-thread', threadId: 'thread', state: 'waiting-user' });
+    process.send?.({
+      ...request('browser'),
+      action: { kind: 'browserLink', operation: { operation: 'status' } },
+    });
+  }
   if (mode === 'computer-cancel') {
     const onProbe = (message) => {
       if (message?.type !== 'cox:computer-reply' || message.id !== 'probe') return;
@@ -115,7 +133,14 @@ async function waitForJson<T>(path: string, ready: (value: T) => boolean): Promi
 
 async function createBackend(
   mode = "normal",
-  options?: Pick<BackendOptions, "onComputerRequest" | "startupTimeoutMs" | "onMigrationProgress">,
+  options?: Pick<
+    BackendOptions,
+    | "network"
+    | "onComputerRequest"
+    | "onComputerThread"
+    | "startupTimeoutMs"
+    | "onMigrationProgress"
+  >,
 ) {
   const home = await mkdtemp(join(tmpdir(), "cox-desktop-test-"));
   cleanups.unshift(() => rm(home, { recursive: true, force: true }));
@@ -129,7 +154,13 @@ async function createBackend(
     preloadPath: preload,
     homeDirectory: home,
     cwd: home,
-    environment: { ...process.env, FIXTURE_MODE: mode },
+    environment: {
+      ...process.env,
+      FIXTURE_MODE: mode,
+      COX_AUTH_PASSWORD: "inherited",
+      T3CODE_AUTH_PASSWORD: "legacy",
+      T3CODE_PORT: "12345",
+    },
     ...options,
     computerAvailability: () => ({ enabled: true, ready: false, missing: ["input"] }),
     onLog,
@@ -149,6 +180,12 @@ describe("desktop backend supervisor", () => {
   it("waits for its own backend, checks auth and stops gracefully", async () => {
     const { backend, home, onUnexpectedExit } = await createBackend();
     const origin = await backend.start();
+    expect(JSON.parse(await readFile(join(home, "network"), "utf8"))).toEqual({
+      args: ["--home-dir", home, "--host", "127.0.0.1", "--no-browser"],
+      hasPassword: false,
+      hasLegacyPassword: false,
+      hasPort: false,
+    });
     expect(await readFile(join(home, "parent-flag"), "utf8")).toBe("undefined");
     expect(JSON.parse(await readFile(join(home, "backend-owner.json"), "utf8")).pid).toBeTypeOf(
       "number",
@@ -160,6 +197,96 @@ describe("desktop backend supervisor", () => {
     expect(await readFile(join(home, "stopped"), "utf8")).toBe("graceful");
     await expect(readFile(join(home, "backend-owner.json"), "utf8")).rejects.toThrow();
     expect(onUnexpectedExit).not.toHaveBeenCalled();
+  });
+
+  it("passes a fixed port and wildcard host but keeps the password out of arguments", async () => {
+    const existing = await createBackend();
+    const origin = await existing.backend.start();
+    const port = Number(new URL(origin).port);
+    await existing.backend.stop();
+    const { backend, home } = await createBackend("normal", {
+      network: { host: "0.0.0.0", port, password: randomUUID() },
+    });
+    await expect(backend.start()).resolves.toBe(origin);
+    expect(JSON.parse(await readFile(join(home, "network"), "utf8"))).toEqual({
+      args: ["--home-dir", home, "--host", "0.0.0.0", "--port", String(port), "--no-browser"],
+      hasPassword: true,
+      hasLegacyPassword: false,
+      hasPort: false,
+    });
+  });
+
+  it("rejects a wildcard bind without an explicit password", async () => {
+    const { backend } = await createBackend("normal", {
+      network: { host: "0.0.0.0", port: null, password: null },
+    });
+    await expect(backend.start()).rejects.toThrow("requires a password");
+  });
+
+  it("rejects local login when a password was configured", async () => {
+    const { backend } = await createBackend("ignore-password", {
+      network: { host: "127.0.0.1", port: null, password: randomUUID() },
+    });
+    await expect(backend.start()).rejects.toThrow("password authentication");
+  });
+
+  it("rejects an unexpected port before probing the server", async () => {
+    const { backend } = await createBackend("ignore-port", {
+      network: { host: "127.0.0.1", port: 1, password: null },
+    });
+    const fetch = vi.spyOn(globalThis, "fetch");
+    try {
+      await expect(backend.start()).rejects.toThrow("configured port 1");
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("identifies an occupied port without attaching to the existing backend", async () => {
+    const existing = await createBackend();
+    const origin = await existing.backend.start();
+    const port = Number(new URL(origin).port);
+    const { backend } = await createBackend("normal", {
+      network: { host: "127.0.0.1", port, password: null },
+    });
+    await expect(backend.start()).rejects.toThrow(`Port ${port} is already in use`);
+    expect((await fetch(`${origin}/api/auth/session`)).status).toBe(200);
+  });
+
+  it("keeps computer IPC and Browser Link active on a password-protected wildcard bind", async () => {
+    const onComputerThread = vi.fn();
+    const { backend, home } = await createBackend("browser-link", {
+      network: { host: "0.0.0.0", port: null, password: randomUUID() },
+      onComputerThread,
+      onComputerRequest: async (request) => ({
+        type: "cox:computer-reply",
+        id: request.id,
+        ok: true,
+        result: request.action,
+      }),
+    });
+    await backend.start();
+    const reply = await waitForJson(join(home, "computer-reply"), () => true);
+    expect(reply).toMatchObject({
+      id: "browser",
+      ok: true,
+      result: { kind: "browserLink", operation: { operation: "status" } },
+    });
+    expect(onComputerThread).toHaveBeenCalledWith({
+      type: "cox:computer-thread",
+      threadId: "thread",
+      state: "waiting-user",
+    });
+    const path = join(home, "computer-availability");
+    expect(await waitForJson(path, () => true)).toMatchObject({ enabled: true, ready: false });
+    backend.publishComputerAvailability({
+      enabled: true,
+      ready: true,
+      missing: [],
+      browserLink: true,
+    });
+    await waitForJson<{ browserLink?: boolean }>(path, (state) => state.browserLink === true);
   });
 
   it("round-trips computer requests and publishes availability through IPC", async () => {

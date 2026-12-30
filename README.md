@@ -782,6 +782,13 @@ The desktop shell and Cox backend have independent versions. Cox releases use ro
 versions and `v<VERSION>` tags; desktop releases use `apps/desktop/package.json` and
 `desktop-v<VERSION>` tags.
 
+Under **Connections → This computer**, the desktop backend defaults to `127.0.0.1` and an
+automatic port. Choose a fixed port or set a password independently. Listening on `0.0.0.0`
+requires a password and exposes **all IPv4 interfaces**. Changes apply at the next backend
+start. Signed-in users can run commands and use the host's enabled Computer Control tools
+subject to the existing approvals. Use HTTPS for nonlocal access; see
+[Password sign-in and remote access](#password-sign-in-and-remote-access).
+
 Choose **Connections** in the native menu to switch between this computer and a saved remote
 server. Remote entries require an HTTPS origin such as `https://cox.example.com`; the server must
 also be configured with `COX_AUTH_PASSWORD`. Credentials in URLs, plain HTTP and certificate-error

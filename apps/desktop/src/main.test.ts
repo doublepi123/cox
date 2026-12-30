@@ -228,6 +228,7 @@ const fixture = {
   messageBox: vi.fn(async () => ({ response: 1 })),
   logWrite: vi.fn(),
   quit: vi.fn(),
+  relaunch: vi.fn(),
   errors: vi.fn(),
   menu: [] as MenuItemConstructorOptions[],
   popup: vi.fn(),
@@ -240,7 +241,15 @@ const fixture = {
   appendSwitch: vi.fn(),
 };
 
-vi.mock("node:os", () => ({ homedir: () => userHome }));
+vi.mock("node:os", () => ({
+  homedir: () => userHome,
+  networkInterfaces: () => ({
+    ethernet: [
+      { address: "192.168.1.4", family: "IPv4", internal: false },
+      { address: "::1", family: "IPv6", internal: true },
+    ],
+  }),
+}));
 vi.mock("node:child_process", () => ({ execFileSync: fixture.execFileSync }));
 vi.mock("node:fs", () => ({
   mkdirSync: vi.fn(),
@@ -262,6 +271,12 @@ vi.mock("node:fs", () => ({
   createWriteStream: () => ({ on: vi.fn(), write: fixture.logWrite }),
 }));
 vi.mock("electron", () => ({
+  safeStorage: {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => "gnome_libsecret",
+    encryptString: (value: string) => Buffer.from(value).reverse(),
+    decryptString: (bytes: Buffer) => bytes.reverse().toString(),
+  },
   powerMonitor: Object.assign(fixture.power, { getSystemIdleTime: () => 0 }),
   app: {
     isPackaged: true,
@@ -280,6 +295,7 @@ vi.mock("electron", () => ({
     off: fixture.events.off.bind(fixture.events),
     getGPUInfo: fixture.gpuInfo,
     quit: fixture.quit,
+    relaunch: fixture.relaunch,
     whenReady: () => {
       const ready = Promise.resolve();
       vi.spyOn(ready, "then").mockImplementation((onFulfilled, onRejected) => {
@@ -337,6 +353,7 @@ vi.mock("./backend.ts", () => ({
 vi.mock("./backend-updates.ts", () => ({
   BackendUpdates: class {
     launch = fixture.launchBackend;
+    async close() {}
     getState() {
       return fixture.backendState;
     }
@@ -344,6 +361,7 @@ vi.mock("./backend-updates.ts", () => ({
 }));
 vi.mock("./client-updates.ts", () => ({
   ClientUpdates: class {
+    async close() {}
     check = fixture.clientCheck;
     apply = fixture.clientApply;
     getState() {
@@ -531,6 +549,62 @@ it("keeps running when the GPU process crashes in the last fallback mode", async
 });
 
 describe("desktop connection manager windows", () => {
+  it("only accepts network changes from the exact Connections main frame", async () => {
+    await start();
+    const target = manager();
+    const input = { host: "0.0.0.0", port: 3773, password: "test-credential" };
+    await invoke("cox:connections-connect", target, {
+      origin: inspection.origin,
+      openInNewWindow: true,
+    });
+    await expect(invoke("cox:network-save", satellites()[0]!, input)).rejects.toThrow("Untrusted");
+    await expect(
+      fixture.handlers.get("cox:network-save")!(
+        { sender: target.webContents, senderFrame: { url: target.webContents.getURL() } },
+        input,
+      ),
+    ).rejects.toThrow("Untrusted");
+    expect(fixture.files.has(join(home, "network.json"))).toBe(false);
+    await expect(invoke("cox:network-save", target, input)).resolves.toEqual({});
+    fixture.launchBackend.mockImplementationOnce((startBackend) => startBackend(resourcesPath));
+    await invoke("cox:connections-local", target);
+    await invoke("cox:connections-show", primary());
+    const page = decodeURIComponent(manager().webContents.getURL());
+    expect(page).toContain("http://192.168.1.4:3773");
+    expect(page).not.toContain(input.password);
+    expect(() => invoke("cox:network-copy", manager(), "http://0.0.0.0:3773")).toThrow();
+    await invoke("cox:network-copy", manager(), "http://192.168.1.4:3773");
+    expect(fixture.copyText).toHaveBeenCalledWith("http://192.168.1.4:3773");
+    fixture.messageBox.mockResolvedValueOnce({ response: 0 });
+    await invoke("cox:network-save", manager(), { host: "127.0.0.1", port: null, password: null });
+    expect(fixture.backendStop).not.toHaveBeenCalled();
+    expect(fixture.quit).not.toHaveBeenCalled();
+  });
+
+  it("can repair corrupt network settings before launching any server", async () => {
+    fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
+    fixture.files.set(join(home, "network.json"), "{");
+    fixture.messageBox.mockResolvedValueOnce({ response: 2 });
+    await start();
+    expect(fixture.launchBackend).not.toHaveBeenCalled();
+    await invoke("cox:network-save", manager(), { host: "127.0.0.1", port: null, password: null });
+    await invoke("cox:connections-local", manager());
+    expect(primary().webContents.getURL()).toBe(localOrigin);
+  });
+
+  it("stops the owned backend before a confirmed network restart", async () => {
+    fixture.files.set(backendMetadataFile, JSON.stringify({ coxVersion: "0.1.60" }));
+    fixture.launchBackend.mockImplementationOnce((startBackend) => startBackend(resourcesPath));
+    await start();
+    await invoke("cox:connections-show", primary());
+    fixture.messageBox.mockResolvedValueOnce({ response: 1 });
+    await expect(
+      invoke("cox:network-save", manager(), { host: "127.0.0.1", port: 45001, password: null }),
+    ).resolves.toEqual({ restarting: true });
+    expect(fixture.backendStop).toHaveBeenCalledBefore(fixture.relaunch);
+    expect(fixture.relaunch).toHaveBeenCalledBefore(fixture.quit);
+  });
+
   it("sets the Windows Chromium spellchecker to the OS languages", async () => {
     Object.defineProperty(process, "platform", { value: "win32" });
     fixture.locale = "en-GB";

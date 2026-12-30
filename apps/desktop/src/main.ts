@@ -10,17 +10,19 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
   app,
   BrowserWindow,
+  clipboard,
   desktopCapturer,
   dialog,
   ipcMain,
   Menu,
   net,
   powerMonitor,
+  safeStorage,
   screen,
   session,
   shell,
@@ -36,6 +38,7 @@ import { loadMacUpdateLaunch, macUpdateInProgress } from "./mac-update-transacti
 import { setTimeout as delay } from "node:timers/promises";
 import { createStartupPage } from "./startup-page.ts";
 import { createConnectionPage } from "./connection-page.ts";
+import { NetworkSettings, type NetworkConfig } from "./network-settings.ts";
 import {
   classifyGatewayLoadFailure,
   gatewayCompletionCandidate,
@@ -3197,10 +3200,45 @@ async function start() {
   });
   softwareUpdates = new SoftwareUpdates(updates, clientUpdates);
   syncUpdatePolicy();
+  const networkSettings = new NetworkSettings(join(home, "network.json"), {
+    isEncryptionAvailable: () =>
+      safeStorage.isEncryptionAvailable() &&
+      (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text"),
+    encryptString: (value) => safeStorage.encryptString(value),
+    decryptString: (value) => safeStorage.decryptString(value),
+  });
+  let sharing = false;
+  function runningAddresses() {
+    if (!localOrigin) return [];
+    if (!sharing) return [localOrigin];
+    const port = new URL(localOrigin).port || "80";
+    const addresses = new Set([localOrigin]);
+    for (const entries of Object.values(networkInterfaces()))
+      for (const entry of entries ?? [])
+        if (entry.family === "IPv4" && !entry.internal)
+          addresses.add(`http://${entry.address}:${port}`);
+    return [...addresses];
+  }
+  function networkSnapshot() {
+    const addresses = runningAddresses();
+    try {
+      return { ...networkSettings.snapshot(), addresses };
+    } catch (error) {
+      return {
+        host: "127.0.0.1" as const,
+        port: null,
+        hasPassword: false,
+        addresses,
+        error: desktopConnectionError(systemLocale(), error),
+      };
+    }
+  }
   let runningBackendDirectory: string | undefined;
-  const startBackend = async (directory: string) => {
+  const startBackend = async (directory: string, network: NetworkConfig) => {
     if (quitPending || approvedQuit) throw new Error("Cox startup was cancelled.");
+    sharing = network.host === "0.0.0.0";
     backend = new BackendProcess({
+      network,
       nodePath,
       entryPath: join(directory, "dist", "bin.mjs"),
       preloadPath,
@@ -3516,7 +3554,7 @@ async function start() {
       window && origin && isBackendNavigation(window.webContents.getURL(), origin)
         ? window.webContents.getURL().slice(origin.length)
         : "/";
-    origin = await startBackend(runningBackendDirectory);
+    origin = await startBackend(runningBackendDirectory, networkSettings.read());
     localOrigin = origin;
     connectionMode = "local";
     void startComputerEngine();
@@ -3597,6 +3635,7 @@ async function start() {
           error === undefined ? undefined : desktopConnectionError(systemLocale(), error),
           draft,
           connectedProfileIds,
+          networkSnapshot(),
         ),
       );
     if (!existing) {
@@ -3687,8 +3726,9 @@ async function start() {
       while (true) {
         if (generation !== connectionGeneration || approvedQuit || quitPending) return;
         try {
+          const network = networkSettings.read();
           const startedOrigin = await backendUpdates.launch(
-            startBackend,
+            (directory) => startBackend(directory, network),
             () => backend?.stop() ?? Promise.resolve(),
           );
           if (
@@ -3722,12 +3762,16 @@ async function start() {
                 "Cox could not start or finish its first installation. Check your connection and retry.",
               ) +
               "\n\n" +
-              String(error),
-            buttons: [text("Quit"), text("Retry")],
+              desktopConnectionError(systemLocale(), error),
+            buttons: [text("Quit"), text("Retry"), text("Network settings")],
             defaultId: 1,
             cancelId: 0,
             noLink: true,
           });
+          if (answer.response === 2) {
+            await showConnectionManager(error);
+            return;
+          }
           if (answer.response !== 1) {
             await backendUpdates.close();
             await backend?.stop();
@@ -4038,14 +4082,18 @@ async function start() {
     } else await showConnections();
   }
 
+  const connectionsPageSender = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
+    Boolean(
+      connectionsWindow &&
+      !connectionsWindow.isDestroyed() &&
+      event.sender === connectionsWindow.webContents &&
+      event.senderFrame === connectionsWindow.webContents.mainFrame &&
+      connectionsPageUrl &&
+      event.senderFrame.url === connectionsPageUrl,
+    );
   const connectionManagerSender = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
     Boolean(
-      (connectionsWindow &&
-        !connectionsWindow.isDestroyed() &&
-        event.sender === connectionsWindow.webContents &&
-        event.senderFrame === connectionsWindow.webContents.mainFrame &&
-        connectionsPageUrl &&
-        event.senderFrame.url === connectionsPageUrl) ||
+      connectionsPageSender(event) ||
       (window &&
         !window.isDestroyed() &&
         event.sender === window.webContents &&
@@ -4053,6 +4101,47 @@ async function start() {
         localPageUrl &&
         event.senderFrame.url === localPageUrl),
     );
+  ipcMain.handle("cox:network-copy", (event, address: unknown) => {
+    if (
+      !connectionsPageSender(event) ||
+      typeof address !== "string" ||
+      !runningAddresses().includes(address)
+    )
+      throw new Error("Invalid network address.");
+    clipboard.writeText(address);
+  });
+  let savingNetwork = false;
+  ipcMain.handle("cox:network-save", async (event, input: unknown) => {
+    if (!connectionsPageSender(event)) throw new Error("Untrusted network settings request.");
+    if (savingNetwork || switchingConnections || approvedQuit || quitPending)
+      return { error: text("Cox is busy. Try again shortly.") };
+    savingNetwork = true;
+    try {
+      networkSettings.save(input);
+      if (!localOrigin) return {};
+      const answer = await dialog.showMessageBox({
+        type: "warning",
+        title: text("Network settings"),
+        message: text("Network settings saved. Restart Cox now?"),
+        detail: text(
+          "Restarting interrupts local tasks and terminals. Until then, the current address and password remain active.",
+        ),
+        buttons: [text("Later"), text("Restart now")],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (answer.response !== 1 || approvedQuit || quitPending || switchingConnections) return {};
+      restartAfterQuit = true;
+      quitPending = true;
+      await finishQuit();
+      return { restarting: approvedQuit };
+    } catch (error) {
+      return { error: desktopConnectionError(systemLocale(), error) };
+    } finally {
+      savingNetwork = false;
+    }
+  });
   ipcMain.handle("cox:connections-show", (event) => {
     if (!isTrustedSender(event) && !connectionManagerSender(event))
       throw new Error("Untrusted connection request.");
