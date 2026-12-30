@@ -8,6 +8,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import type { ComposerThreadDraftState, KnowledgeExecution } from "~/composerDraftStore";
@@ -77,7 +78,14 @@ export function knowledgePrompt(
 
 export function appendKnowledgePrompt(current: string, prompt: string): string {
   if (!current) return prompt;
-  if (current === prompt || current.endsWith(`\n\n${prompt}`)) return current;
+  const hasPrompt = (text: string) => text === prompt || text.endsWith(`\n\n${prompt}`);
+  if (hasPrompt(current)) return current;
+  let end = current.length;
+  for (const ref of collectComposerContextReferences(current).reverse()) {
+    if (ref.kind !== "file" || current.slice(ref.end, end).trim()) break;
+    end = ref.start;
+  }
+  if (end < current.length && hasPrompt(current.slice(0, end).trimEnd())) return current;
   return `${current}\n\n${prompt}`;
 }
 

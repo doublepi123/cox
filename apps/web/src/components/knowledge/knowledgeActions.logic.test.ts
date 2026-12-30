@@ -6,6 +6,7 @@ import {
 import { threadLinkRefs } from "@t3tools/shared/threadLinks";
 import { describe, expect, it } from "vite-plus/test";
 import { translate } from "~/i18n/language";
+import { appendInlineContextReference } from "~/lib/composerContextReferences";
 import {
   appendKnowledgePrompt,
   knowledgeExecutionChange,
@@ -67,6 +68,29 @@ describe("Knowledge handoff", () => {
     expect(combined).toBe(`${draft}\n\n${prompt}`);
     expect(appendKnowledgePrompt(combined, prompt)).toBe(combined);
     expect(appendKnowledgePrompt(prompt, prompt)).toBe(prompt);
+  });
+
+  it("keeps the original task text when file chips follow it but respects later edits", () => {
+    const prompt = knowledgePrompt(
+      { ...plan, kind: "todo" },
+      "implement",
+      project.environmentId,
+      t,
+    ).text;
+    const draft = appendInlineContextReference(`Private context\n\n${prompt}`, {
+      kind: "file",
+      contextId: "file_task-brief",
+      label: "brief.txt",
+    });
+    expect(appendKnowledgePrompt(draft, prompt)).toBe(draft);
+    const twoFiles = appendInlineContextReference(draft, {
+      kind: "file",
+      contextId: "file_task-preview",
+      label: "preview.pdf",
+    });
+    expect(appendKnowledgePrompt(twoFiles, prompt)).toBe(twoFiles);
+    const edited = `${draft}One more question`;
+    expect(appendKnowledgePrompt(edited, prompt)).toBe(`${edited}\n\n${prompt}`);
   });
 
   it("never copies memory contents, titles or private source links into a tidy request", () => {
