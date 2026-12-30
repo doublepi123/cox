@@ -103,6 +103,47 @@ export const zh = {
   "'{name}' exceeds the 50 MB task file limit.": "单个任务文件不能超过 50 MB：{name}。",
   "Edit Agent": "编辑 Agent",
   "Add Agent": "添加 Agent",
+  Develop: "开发",
+  Developer: "开发工程师",
+  "Implement the requested change using the existing project patterns. Run relevant tests and report what changed and what remains unverified.":
+    "沿用项目现有做法完成需求，运行相关测试，说明改动内容和未验证的部分。",
+  "Fix a bug": "修复问题",
+  "Reproduce the problem, fix its cause and add a regression test.":
+    "先复现问题，找到并修复根因，再补充回归测试。",
+  "Code reviewer": "代码审查员",
+  "Review changes for bugs, regressions and missing tests. Rank findings by impact and cite files and lines. Do not edit files.":
+    "检查缺陷、回归风险和遗漏的测试。按影响程度列出问题，标明文件和行号，不修改代码。",
+  "Review changes": "审查改动",
+  "Review the current diff and identify the highest-risk changes first.":
+    "审查当前代码差异，优先指出风险最高的改动。",
+  "Test engineer": "测试工程师",
+  "Verify the main flow, edge cases and failure paths. Reproduce failures and report the steps, expected result and actual result.":
+    "验证主要流程、边界和异常情况。复现失败时，写明步骤、预期结果和实际结果。",
+  "Run regression checks": "回归测试",
+  "Run the relevant regression tests and list any failures or gaps in coverage.":
+    "运行相关回归测试，列出失败项和未覆盖的场景。",
+  Planner: "任务规划师",
+  "Clarify the goal and constraints. Break the work into ordered tasks with dependencies and acceptance criteria. Do not implement the plan.":
+    "明确目标和限制，按顺序拆分任务，列出依赖关系和验收条件。只做规划，不直接实施。",
+  "Break down a task": "拆分任务",
+  "Turn this task into a sequence of verifiable steps and flag unresolved decisions.":
+    "把任务拆成可逐项验证的步骤，标出尚需确认的决策。",
+  Design: "设计",
+  "UI designer": "界面设计师",
+  "Improve the interface using the project’s design system. Check hierarchy, keyboard access and mobile layouts in both themes.":
+    "沿用项目的设计规范优化界面。检查信息层次、键盘操作、手机布局和明暗主题。",
+  "Check the layout": "检查布局",
+  "Inspect the desktop and mobile layouts and propose specific fixes for usability issues.":
+    "检查桌面和手机布局，针对可用性问题给出具体修改建议。",
+  "Agent presets": "角色预设",
+  "Quick actions": "快捷操作",
+  "Use a whole number from 1 to 8 for concurrent requests.": "同时执行上限请填写 1 到 8 的整数。",
+  "Set a token reminder from 1 to 1,000,000,000 or leave it blank.":
+    "令牌用量提醒请填写 1 到 10 亿的整数，或留空关闭。",
+  "You can save now. Connect a provider in Settings before running this agent.":
+    "可以先保存。执行前，请在「设置 → 提供商」连接模型。",
+  "Give each quick action a name and a message.": "请填写每个快捷操作的名称和任务消息。",
+  "{count} pinned skills": "固定 {count} 项技能",
   "All skills": "全部技能",
   "Pick skills": "自选技能",
   "Search skills": "搜索技能",

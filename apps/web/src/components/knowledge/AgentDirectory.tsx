@@ -7,6 +7,7 @@ import {
   type ProjectId,
   type TaskRole,
 } from "@t3tools/contracts";
+import { createModelSelection } from "@t3tools/shared/model";
 import { FolderIcon, GlobeIcon, PencilIcon, Trash2Icon } from "lucide-react";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useTranslation } from "~/i18n";
@@ -36,12 +37,40 @@ export function useAgentOptions(
   const settings = useEnvironmentSettings(environmentId);
   const providers = useEnvironmentProvidersIgnoringCheckedAt().get(environmentId) ?? [];
   const entries = providerInstanceEntriesFor(providers, settings, projectId);
-  const agents = entries.filter(isProviderInstancePickerReady);
+  const agents = entries.filter(
+    (entry) =>
+      isProviderInstancePickerReady(entry) &&
+      entry.installed &&
+      entry.snapshot.auth.status !== "unauthenticated",
+  );
   const preferred = scheduledTaskDefaultModel({ settings, providers }, project);
   const git = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const choices = getCustomModelOptionsByInstance(settings, providers);
   const modelsFor = (id: ModelSelection["instanceId"]) =>
     (choices.get(id) ?? []).filter((m) => !m.isUnavailable);
+  const defaultFor = (id: ModelSelection["instanceId"]) => {
+    const models = modelsFor(id).filter((m) => !m.isLegacy);
+    if (preferred?.instanceId === id && models.some((m) => m.slug === preferred.model))
+      return preferred;
+    const model = models.find((m) => m.isDefault) ?? models[0];
+    return model ? createModelSelection(id, model.slug) : null;
+  };
+  const newAgentModel = () => {
+    const candidates = agents.flatMap(({ instanceId, driverKind, snapshot }) => {
+      const modes = snapshot.supportedRuntimeModes;
+      if (modes?.length && !modes.includes("approval-required")) return [];
+      const model = defaultFor(instanceId);
+      return model ? [{ driverKind, model }] : [];
+    });
+    const codex = candidates.filter((choice) => choice.driverKind === "codex");
+    const selected =
+      codex.find(({ model }) => model.instanceId === preferred?.instanceId) ?? codex[0];
+    if (selected) return selected.model;
+    const inherits = candidates.some(
+      ({ model }) => model.instanceId === preferred?.instanceId && model.model === preferred.model,
+    );
+    return inherits ? null : (candidates[0]?.model ?? null);
+  };
   const skillsFor = (id: ModelSelection["instanceId"]) => {
     const source = agents.find((a) => a.instanceId === id)?.snapshot;
     return (
@@ -94,6 +123,8 @@ export function useAgentOptions(
     resolve,
     skillsFor,
     modelsFor,
+    defaultFor,
+    newAgentModel,
     git,
     defaultLabel,
     modelLabel,
@@ -144,6 +175,11 @@ export function AgentDirectory({
                 </div>
                 <p className="text-xs text-muted-foreground wrap-anywhere">
                   {roster.modelLabel(role)}
+                  {role.skills === "all"
+                    ? ` · ${t("All skills")}`
+                    : role.skills.length
+                      ? ` · ${t("{count} pinned skills", { count: role.skills.length })}`
+                      : null}
                 </p>
                 {role.instructions.trim() && (
                   <p

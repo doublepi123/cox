@@ -1,11 +1,10 @@
 import type { TaskRole } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
+import { FolderIcon, GlobeIcon, InfoIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
 import { randomUUID } from "~/lib/utils";
-import { resolveCompatibleRuntimeMode, runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { Button } from "../ui/button";
-import { AgentSkills } from "./AgentSkills";
 import {
   Dialog,
   DialogFooter,
@@ -16,12 +15,14 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import type { AgentGroup, useAgentOptions } from "./AgentDirectory";
+import { AgentOptions, taskSelect } from "./AgentOptions";
+import { AgentPresets, presetProfile, type AgentPreset, type AgentProfile } from "./AgentPresets";
+import { AgentSkills } from "./AgentSkills";
 
-export const taskSelect =
-  "h-9 min-w-0 max-w-full truncate rounded-md border bg-background px-2 text-sm max-sm:h-11";
-const field = "grid min-w-0 gap-1 text-sm";
-const grid = "grid min-w-0 gap-3 sm:grid-cols-2";
+export { taskSelect };
+const field = "grid min-w-0 gap-1.5 text-sm font-medium";
 
 export function canAddAgent(group: AgentGroup) {
   return group.canWrite && group.roles.length < 32;
@@ -45,32 +46,35 @@ export function AgentEditor({
   save: (role: TaskRole, scope: AgentGroup["scope"]) => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const [scope, setScope] = useState(initialScope);
+  const group = groups.find((g) => g.scope === scope);
+  const [preset, setPreset] = useState<AgentPreset>("Develop");
+  const [drafts, setDrafts] = useState(new Map<AgentPreset, AgentProfile>());
   const [role, set] = useState<TaskRole>(
     () =>
       initial ?? {
         id: randomUUID(),
-        name: "",
-        model: null,
-        instructions: "",
+        ...presetProfile(preset, group?.roles ?? [], t),
+        model: roster.newAgentModel(),
         skills: "all",
         worktree: false,
         runtimeMode: "approval-required",
         concurrency: 1,
         budget: null,
-        shortcuts: [],
       },
   );
-  const [scope, setScope] = useState(initialScope);
   const [error, setError] = useState("");
-  const group = groups.find((g) => g.scope === scope);
   const { agents, skillsFor, modelsFor, preferred, defaultLabel } = roster;
   const patch = (change: Partial<TaskRole>) => set({ ...role, ...change });
+  const choose = (next: AgentPreset) => {
+    if (next === preset) return;
+    const { name, instructions, shortcuts } = role;
+    setDrafts(new Map(drafts).set(preset, { name, instructions, shortcuts }));
+    patch(drafts.get(next) ?? presetProfile(next, group?.roles ?? [], t));
+    setPreset(next);
+  };
   const model = role.model ?? preferred;
   const agent = agents.find((a) => a.instanceId === model?.instanceId);
-  const modes = resolveCompatibleRuntimeMode(
-    role.runtimeMode,
-    agent?.snapshot.supportedRuntimeModes,
-  ).modes;
   const models = agent ? modelsFor(agent.instanceId) : [];
   const skills = model ? skillsFor(model.instanceId) : [];
   const issue = roster.issueFor(role);
@@ -78,19 +82,25 @@ export function AgentEditor({
   const duplicate = group?.roles.some(
     (r) => r.id !== role.id && r.name.trim().toLowerCase() === name.toLowerCase(),
   );
-  const actionNames = new Set(role.shortcuts.map((a) => a.name.trim()));
-  const valid =
-    group?.canWrite &&
-    (initial || canAddAgent(group)) &&
-    name &&
-    !duplicate &&
-    role.concurrency >= 1 &&
-    role.concurrency <= 8 &&
-    Number.isInteger(role.concurrency) &&
-    (role.budget === null ||
-      (Number.isSafeInteger(role.budget) && role.budget > 0 && role.budget <= 1e9)) &&
-    role.shortcuts.every((a) => a.name.trim() && a.text.trim()) &&
-    actionNames.size === role.shortcuts.length;
+  const duplicateAction =
+    new Set(role.shortcuts.map((a) => a.name.trim())).size !== role.shortcuts.length;
+  const incompleteAction = role.shortcuts.some((a) => !a.name.trim() || !a.text.trim());
+  const validationError = () => {
+    if (duplicate) return t("An Agent with this name already exists in this scope.");
+    if (!Number.isInteger(role.concurrency) || role.concurrency < 1 || role.concurrency > 8)
+      return t("Use a whole number from 1 to 8 for concurrent requests.");
+    if (
+      role.budget !== null &&
+      (!Number.isSafeInteger(role.budget) || role.budget < 1 || role.budget > 1e9)
+    )
+      return t("Set a token reminder from 1 to 1,000,000,000 or leave it blank.");
+    if (duplicateAction) return t("Quick action names must be unique.");
+    if (incompleteAction) return t("Give each quick action a name and a message.");
+    return "";
+  };
+  const invalid = validationError();
+  const valid = group?.canWrite && (initial || canAddAgent(group)) && name && !invalid;
+  const noProvider = !agents.length && !role.model;
   const submit = async () => {
     setError("");
     try {
@@ -107,13 +117,14 @@ export function AgentEditor({
         if (!open && !saving) close();
       }}
     >
-      <DialogPopup width="xl" clipped showCloseButton={!saving}>
+      <DialogPopup width="2xl" clipped showCloseButton={!saving}>
         <DialogHeader>
           <DialogTitle>{initial ? t("Edit Agent") : t("Add Agent")}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
-          <fieldset disabled={saving} className="grid min-w-0 gap-3">
-            <div className={grid}>
+          <fieldset disabled={saving} className="grid min-w-0 gap-4">
+            {!initial && <AgentPresets selected={preset} choose={choose} />}
+            <div className="grid min-w-0 items-end gap-3 sm:grid-cols-[1fr_auto]">
               <label className={field}>
                 {t("Name")}
                 <Input
@@ -124,30 +135,27 @@ export function AgentEditor({
                   onChange={(e) => patch({ name: e.target.value })}
                 />
               </label>
-              <label className={field}>
+              <div className="flex items-center justify-between gap-1.5 text-sm font-medium sm:grid">
                 {t("Scope")}
-                <select
-                  className={taskSelect}
-                  value={scope}
-                  disabled={initial !== null || groups.length === 1}
-                  onChange={(e) => {
-                    const next = groups.find((g) => g.scope === e.target.value);
+                <ToggleGroup
+                  size="default"
+                  aria-label={t("Scope")}
+                  value={[scope]}
+                  disabled={saving || initial !== null || groups.length === 1}
+                  onValueChange={([value]) => {
+                    const next = groups.find((g) => g.scope === value);
                     if (next && canAddAgent(next)) setScope(next.scope);
                   }}
                 >
                   {groups.map((g) => (
-                    <option key={g.scope} value={g.scope} disabled={!initial && !canAddAgent(g)}>
+                    <Toggle key={g.scope} value={g.scope} disabled={!initial && !canAddAgent(g)}>
+                      {g.scope === "project" ? <FolderIcon /> : <GlobeIcon />}
                       {g.label}
-                    </option>
+                    </Toggle>
                   ))}
-                </select>
-              </label>
+                </ToggleGroup>
+              </div>
             </div>
-            {duplicate && (
-              <p role="alert" className="text-sm text-destructive-foreground">
-                {t("An Agent with this name already exists in this scope.")}
-              </p>
-            )}
             <label className={field}>
               {t("Role instructions")}
               <Textarea
@@ -157,120 +165,65 @@ export function AgentEditor({
                 onChange={(e) => patch({ instructions: e.target.value })}
               />
             </label>
-            <div className={grid}>
-              <label className={field}>
-                {t("Provider")}
-                <select
-                  className={taskSelect}
-                  value={role.model?.instanceId ?? ""}
-                  onChange={(e) => {
-                    const next = agents.find((a) => a.instanceId === e.target.value);
-                    const first = next && modelsFor(next.instanceId)[0];
-                    patch({
-                      model:
-                        next && first ? createModelSelection(next.instanceId, first.slug) : null,
-                    });
-                  }}
-                >
-                  <option value="">{defaultLabel}</option>
-                  {role.model && !agent && (
-                    <option disabled value={role.model.instanceId}>
-                      {role.model.instanceId}
-                    </option>
-                  )}
-                  {agents.map((a) => (
-                    <option
-                      disabled={!modelsFor(a.instanceId).length}
-                      key={a.instanceId}
-                      value={a.instanceId}
-                    >
-                      {a.displayName}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className={field}>
-                {t("Model")}
-                <select
-                  className={taskSelect}
-                  disabled={!agent || !models.length}
-                  value={model?.model ?? ""}
-                  onChange={(e) =>
-                    agent &&
-                    patch({ model: createModelSelection(agent.instanceId, e.target.value) })
-                  }
-                >
-                  {(!model || !models.some((m) => m.slug === model.model)) && (
-                    <option disabled value={model?.model ?? ""}>
-                      {model?.model ?? defaultLabel}
-                    </option>
-                  )}
-                  {models.map((m) => (
-                    <option key={m.slug} value={m.slug}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className={field}>
-                {t("Permissions")}
-                <select
-                  className={taskSelect}
-                  value={role.runtimeMode}
-                  onChange={(e) => {
-                    const mode = modes.find((m) => m === e.target.value);
-                    if (mode) patch({ runtimeMode: mode });
-                  }}
-                >
-                  {!modes.includes(role.runtimeMode) && (
-                    <option disabled value={role.runtimeMode}>
-                      {role.runtimeMode}
-                    </option>
-                  )}
-                  {modes.map((m) => (
-                    <option key={m} value={m}>
-                      {t(runtimeModeConfig[m].label)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className={field}>
-                {t("Workspace")}
-                <select
-                  className={taskSelect}
-                  value={role.worktree ? "worktree" : "local"}
-                  onChange={(e) => patch({ worktree: e.target.value === "worktree" })}
-                >
-                  <option value="local">{t("Current checkout")}</option>
-                  <option value="worktree" disabled={!roster.git}>
-                    {t("New worktree")}
-                  </option>
-                </select>
-              </label>
-              <label className={field}>
-                {t("Concurrent requests")}
-                <Input
-                  type="number"
-                  min={1}
-                  max={8}
-                  value={role.concurrency || ""}
-                  onChange={(e) => patch({ concurrency: Number(e.target.value) })}
-                />
-              </label>
-              <label className={field}>
-                {t("Token reminder")}
-                <Input
-                  type="number"
-                  placeholder={t("Off")}
-                  min={1}
-                  max={1e9}
-                  value={role.budget ?? ""}
-                  onChange={(e) =>
-                    patch({ budget: e.target.value === "" ? null : Number(e.target.value) })
-                  }
-                />
-              </label>
-            </div>
+            {noProvider ? (
+              <p className="flex items-start gap-2 text-sm text-muted-foreground">
+                <InfoIcon className="mt-0.5 size-4 shrink-0" />
+                {t("You can save now. Connect a provider in Settings before running this agent.")}
+              </p>
+            ) : (
+              <div className="grid min-w-0 grid-cols-2 gap-3">
+                <label className={field}>
+                  {t("Provider")}
+                  <select
+                    className={taskSelect}
+                    value={role.model?.instanceId ?? ""}
+                    onChange={(e) => {
+                      const next = agents.find((a) => a.instanceId === e.target.value);
+                      patch({ model: next ? roster.defaultFor(next.instanceId) : null });
+                    }}
+                  >
+                    <option value="">{defaultLabel}</option>
+                    {role.model && !agent && (
+                      <option disabled value={role.model.instanceId}>
+                        {role.model.instanceId}
+                      </option>
+                    )}
+                    {agents.map((a) => (
+                      <option
+                        disabled={!roster.defaultFor(a.instanceId)}
+                        key={a.instanceId}
+                        value={a.instanceId}
+                      >
+                        {a.displayName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className={field}>
+                  {t("Model")}
+                  <select
+                    className={taskSelect}
+                    disabled={!agent || !models.length}
+                    value={model?.model ?? ""}
+                    onChange={(e) =>
+                      agent &&
+                      patch({ model: createModelSelection(agent.instanceId, e.target.value) })
+                    }
+                  >
+                    {(!model || !models.some((m) => m.slug === model.model)) && (
+                      <option disabled value={model?.model ?? ""}>
+                        {model?.model ?? defaultLabel}
+                      </option>
+                    )}
+                    {models.map((m) => (
+                      <option key={m.slug} value={m.slug}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
 
             <AgentSkills
               available={skills}
@@ -278,80 +231,36 @@ export function AgentEditor({
               disabled={saving}
               change={(skills) => patch({ skills })}
             />
-            {role.shortcuts.map((a) => {
-              const update = (next: typeof a) =>
-                patch({ shortcuts: role.shortcuts.map((v) => (v === a ? next : v)) });
-              return (
-                <div key={a.id} className="grid min-w-0 gap-2 border-t pt-3">
-                  <label className={field}>
-                    {t("Quick action")}
-                    <Input
-                      maxLength={60}
-                      value={a.name}
-                      required
-                      onChange={(e) => update({ ...a, name: e.target.value })}
-                    />
-                  </label>
-                  <label className={field}>
-                    {t("Task message")}
-                    <Textarea
-                      value={a.text}
-                      required
-                      maxLength={4000}
-                      onChange={(e) => update({ ...a, text: e.target.value })}
-                    />
-                  </label>
-                  <Button
-                    variant="ghost"
-                    size="sm-touch"
-                    onClick={() => patch({ shortcuts: role.shortcuts.filter((v) => v !== a) })}
-                  >
-                    {t("Remove")}
-                  </Button>
-                </div>
-              );
-            })}
-            {role.shortcuts.length < 12 && (
-              <Button
-                size="sm-touch"
-                variant="outline"
-                onClick={() =>
-                  patch({
-                    shortcuts: [...role.shortcuts, { id: randomUUID(), name: "", text: "" }],
-                  })
-                }
-              >
-                {t("Add action")}
-              </Button>
-            )}
-
-            {actionNames.size !== role.shortcuts.length && (
-              <p className="text-sm text-destructive-foreground" role="alert">
-                {t("Quick action names must be unique.")}
-              </p>
-            )}
-            {issue && (
+            <AgentOptions
+              role={role}
+              patch={patch}
+              git={roster.git}
+              supportedModes={agent?.snapshot.supportedRuntimeModes}
+            />
+            {issue && !noProvider && (
               <p className="text-sm text-warning-foreground wrap-anywhere">
                 {issue} · {t("You can save this Agent, but it can't run yet.")}
               </p>
             )}
           </fieldset>
         </DialogPanel>
-        {error && (
+        {(invalid || error) && (
           <p
             role="alert"
             className="max-h-24 overflow-auto px-6 pb-3 text-sm text-destructive-foreground wrap-anywhere"
           >
-            {error}
+            {invalid || error}
           </p>
         )}
         <DialogFooter>
-          <Button variant="outline" disabled={saving} onClick={close}>
-            {t("Cancel")}
-          </Button>
-          <Button disabled={saving || !valid} onClick={() => void submit()}>
-            {saving ? t("Saving…") : t("Save")}
-          </Button>
+          <div className="grid grid-cols-2 gap-2">
+            <Button size="touch" variant="outline" disabled={saving} onClick={close}>
+              {t("Cancel")}
+            </Button>
+            <Button size="touch" disabled={saving || !valid} onClick={() => void submit()}>
+              {saving ? t("Saving…") : t("Save")}
+            </Button>
+          </div>
         </DialogFooter>
       </DialogPopup>
     </Dialog>

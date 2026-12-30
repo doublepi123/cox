@@ -106,6 +106,48 @@ export const en = {
   "'{name}' exceeds the 50 MB task file limit.": "'{name}' exceeds the 50 MB task file limit.",
   "Edit Agent": "Edit Agent",
   "Add Agent": "Add Agent",
+  Develop: "Develop",
+  Developer: "Developer",
+  "Implement the requested change using the existing project patterns. Run relevant tests and report what changed and what remains unverified.":
+    "Implement the requested change using the existing project patterns. Run relevant tests and report what changed and what remains unverified.",
+  "Fix a bug": "Fix a bug",
+  "Reproduce the problem, fix its cause and add a regression test.":
+    "Reproduce the problem, fix its cause and add a regression test.",
+  "Code reviewer": "Code reviewer",
+  "Review changes for bugs, regressions and missing tests. Rank findings by impact and cite files and lines. Do not edit files.":
+    "Review changes for bugs, regressions and missing tests. Rank findings by impact and cite files and lines. Do not edit files.",
+  "Review changes": "Review changes",
+  "Review the current diff and identify the highest-risk changes first.":
+    "Review the current diff and identify the highest-risk changes first.",
+  "Test engineer": "Test engineer",
+  "Verify the main flow, edge cases and failure paths. Reproduce failures and report the steps, expected result and actual result.":
+    "Verify the main flow, edge cases and failure paths. Reproduce failures and report the steps, expected result and actual result.",
+  "Run regression checks": "Run regression checks",
+  "Run the relevant regression tests and list any failures or gaps in coverage.":
+    "Run the relevant regression tests and list any failures or gaps in coverage.",
+  Planner: "Planner",
+  "Clarify the goal and constraints. Break the work into ordered tasks with dependencies and acceptance criteria. Do not implement the plan.":
+    "Clarify the goal and constraints. Break the work into ordered tasks with dependencies and acceptance criteria. Do not implement the plan.",
+  "Break down a task": "Break down a task",
+  "Turn this task into a sequence of verifiable steps and flag unresolved decisions.":
+    "Turn this task into a sequence of verifiable steps and flag unresolved decisions.",
+  Design: "Design",
+  "UI designer": "UI designer",
+  "Improve the interface using the project’s design system. Check hierarchy, keyboard access and mobile layouts in both themes.":
+    "Improve the interface using the project’s design system. Check hierarchy, keyboard access and mobile layouts in both themes.",
+  "Check the layout": "Check the layout",
+  "Inspect the desktop and mobile layouts and propose specific fixes for usability issues.":
+    "Inspect the desktop and mobile layouts and propose specific fixes for usability issues.",
+  "Agent presets": "Agent presets",
+  "Quick actions": "Quick actions",
+  "Use a whole number from 1 to 8 for concurrent requests.":
+    "Use a whole number from 1 to 8 for concurrent requests.",
+  "Set a token reminder from 1 to 1,000,000,000 or leave it blank.":
+    "Set a token reminder from 1 to 1,000,000,000 or leave it blank.",
+  "You can save now. Connect a provider in Settings before running this agent.":
+    "You can save now. Connect a provider in Settings before running this agent.",
+  "Give each quick action a name and a message.": "Give each quick action a name and a message.",
+  "{count} pinned skills": "{count} pinned skills",
   "All skills": "All skills",
   "Pick skills": "Pick skills",
   "Search skills": "Search skills",

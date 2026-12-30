@@ -279,6 +279,15 @@ available across projects on this server; project agents belong to one project. 
 connection is still configured in **Settings → Providers**. Pick a saved owner when creating
 a task, address a team member in **Activity**, or select a drafting agent in the workflow editor.
 
+In **Add agent**, choose Develop, Review, Test, Plan or Design to fill in the name, instructions
+and quick action, or choose **Custom** to start blank. New agents prefer an available Codex
+instance and start supervised. Switching presets preserves your model choice. **Save** adds
+the agent without starting a task.
+
+**All skills** uses the current workspace and provider's enabled skills as needed, including
+new skills. **Pick skills** pins up to 12 explicit requests per turn. Existing agents keep their
+selections. Expand **Run settings** for permissions, workspace, concurrency and the token reminder.
+
 Open **Tasks** in the sidebar or **Tools → Project tasks** on a compact phone. Choose a project
 or **All projects** on the current server. In the combined view, choose a project before creating
 a task. **Save only** does not start an agent. Open a title in either the list or board to see
