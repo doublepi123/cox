@@ -281,8 +281,11 @@ a task, address a team member in **Activity**, or select a drafting agent in the
 
 In **Add agent**, choose Develop, Review, Test, Plan or Design to fill in the name, instructions
 and quick action, or choose **Custom** to start blank. New agents prefer an available Codex
-instance and start supervised. Switching presets preserves your model choice. **Save** adds
-the agent without starting a task.
+instance and default to **Full access**, allowing commands and file edits without prompting.
+If unavailable, the first supported alternative is **Auto**, **Auto-accept edits**, then
+**Supervised**. Choose a lower level in **Run settings → Permissions**. Switching presets
+preserves your model and permission choices. Existing agents keep their settings.
+**Save** adds the agent without starting a task.
 
 **All skills** uses the current workspace and provider's enabled skills as needed, including
 new skills. **Pick skills** pins up to 12 explicit requests per turn. Existing agents keep their

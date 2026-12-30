@@ -1,9 +1,11 @@
-import type { TaskRole } from "@t3tools/contracts";
+import { DEFAULT_RUNTIME_MODE, type RuntimeMode, type TaskRole } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { FolderIcon, GlobeIcon, InfoIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
 import { randomUUID } from "~/lib/utils";
+import { runtimeModeLimitsTarget, useProviderRuntimeModeLimits } from "~/state/runtimeModeLimits";
+import { resolveCompatibleRuntimeMode, resolveRuntimeModeOptions } from "../chat/runtimeModeConfig";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -23,6 +25,13 @@ import { AgentSkills } from "./AgentSkills";
 
 export { taskSelect };
 const field = "grid min-w-0 gap-1.5 text-sm font-medium";
+type AgentDraft = Omit<TaskRole, "runtimeMode"> & { runtimeMode: RuntimeMode | null };
+const defaultModes = [
+  DEFAULT_RUNTIME_MODE,
+  "auto",
+  "auto-accept-edits",
+  "approval-required",
+] as const;
 
 export function canAddAgent(group: AgentGroup) {
   return group.canWrite && group.roles.length < 32;
@@ -50,7 +59,7 @@ export function AgentEditor({
   const group = groups.find((g) => g.scope === scope);
   const [preset, setPreset] = useState<AgentPreset>("Develop");
   const [drafts, setDrafts] = useState(new Map<AgentPreset, AgentProfile>());
-  const [role, set] = useState<TaskRole>(
+  const [draft, set] = useState<AgentDraft>(
     () =>
       initial ?? {
         id: randomUUID(),
@@ -58,26 +67,44 @@ export function AgentEditor({
         model: roster.newAgentModel(),
         skills: "all",
         worktree: false,
-        runtimeMode: "approval-required",
+        runtimeMode: null,
         concurrency: 1,
         budget: null,
       },
   );
   const [error, setError] = useState("");
   const { agents, skillsFor, modelsFor, preferred, defaultLabel } = roster;
-  const patch = (change: Partial<TaskRole>) => set({ ...role, ...change });
+  const patch = (change: Partial<AgentDraft>) => set({ ...draft, ...change });
   const choose = (next: AgentPreset) => {
     if (next === preset) return;
-    const { name, instructions, shortcuts } = role;
+    const { name, instructions, shortcuts } = draft;
     setDrafts(new Map(drafts).set(preset, { name, instructions, shortcuts }));
     patch(drafts.get(next) ?? presetProfile(next, group?.roles ?? [], t));
     setPreset(next);
   };
-  const model = role.model ?? preferred;
+  const model = draft.model ?? preferred;
   const agent = agents.find((a) => a.instanceId === model?.instanceId);
+  const project = scope === "project" ? roster.project : null;
+  const limits = useProviderRuntimeModeLimits(
+    runtimeModeLimitsTarget(
+      project?.environmentId ?? null,
+      agent?.instanceId,
+      project?.workspaceRoot ?? null,
+    ),
+    "picker",
+  );
+  const { modes } = resolveCompatibleRuntimeMode(
+    DEFAULT_RUNTIME_MODE,
+    agent?.snapshot.supportedRuntimeModes,
+  );
+  const options = resolveRuntimeModeOptions(modes, limits);
+  const available = options.filter((option) => !option.disabledReason).map((option) => option.mode);
+  const runtimeMode = draft.runtimeMode ?? defaultModes.find((mode) => available.includes(mode));
+  const role: TaskRole = { ...draft, runtimeMode: runtimeMode ?? "approval-required" };
   const models = agent ? modelsFor(agent.instanceId) : [];
   const skills = model ? skillsFor(model.instanceId) : [];
-  const issue = roster.issueFor(role);
+  const blocked = options.find((option) => option.mode === role.runtimeMode)?.disabledReason;
+  const issue = blocked ? t(blocked) : roster.issueFor(role);
   const name = role.name.trim();
   const duplicate = group?.roles.some(
     (r) => r.id !== role.id && r.name.trim().toLowerCase() === name.toLowerCase(),
@@ -86,6 +113,10 @@ export function AgentEditor({
     new Set(role.shortcuts.map((a) => a.name.trim())).size !== role.shortcuts.length;
   const incompleteAction = role.shortcuts.some((a) => !a.name.trim() || !a.text.trim());
   const validationError = () => {
+    if (!runtimeMode || (!initial && !available.includes(runtimeMode)))
+      return blocked
+        ? t(blocked)
+        : t("This provider does not support the selected permission mode.");
     if (duplicate) return t("An Agent with this name already exists in this scope.");
     if (!Number.isInteger(role.concurrency) || role.concurrency < 1 || role.concurrency > 8)
       return t("Use a whole number from 1 to 8 for concurrent requests.");
@@ -102,6 +133,7 @@ export function AgentEditor({
   const valid = group?.canWrite && (initial || canAddAgent(group)) && name && !invalid;
   const noProvider = !agents.length && !role.model;
   const submit = async () => {
+    if (!valid || saving) return;
     setError("");
     try {
       await save({ ...role, name }, scope);
@@ -231,13 +263,8 @@ export function AgentEditor({
               disabled={saving}
               change={(skills) => patch({ skills })}
             />
-            <AgentOptions
-              role={role}
-              patch={patch}
-              git={roster.git}
-              supportedModes={agent?.snapshot.supportedRuntimeModes}
-            />
-            {issue && !noProvider && (
+            <AgentOptions role={role} patch={patch} git={roster.git} options={options} />
+            {issue && !invalid && !noProvider && (
               <p className="text-sm text-warning-foreground wrap-anywhere">
                 {issue} · {t("You can save this Agent, but it can't run yet.")}
               </p>

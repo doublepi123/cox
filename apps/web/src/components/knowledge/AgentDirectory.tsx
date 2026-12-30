@@ -56,9 +56,7 @@ export function useAgentOptions(
     return model ? createModelSelection(id, model.slug) : null;
   };
   const newAgentModel = () => {
-    const candidates = agents.flatMap(({ instanceId, driverKind, snapshot }) => {
-      const modes = snapshot.supportedRuntimeModes;
-      if (modes?.length && !modes.includes("approval-required")) return [];
+    const candidates = agents.flatMap(({ instanceId, driverKind }) => {
       const model = defaultFor(instanceId);
       return model ? [{ driverKind, model }] : [];
     });

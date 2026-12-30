@@ -8,6 +8,8 @@ import { setLanguagePreference } from "../../i18n";
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const textbox = (name: string) => page.getByRole("textbox", { name, exact: true });
+const permissions = () => page.getByRole("combobox", { name: "Permissions" });
+const openSettings = () => page.getByText(/^Run settings/).click();
 const route = `/agents?project=${PROJECT_ID}`;
 const skill = (name: string) => ({ name, enabled: true, path: `/skills/${name}` });
 const alternate = {
@@ -48,7 +50,7 @@ function directory(initial: readonly TaskRole[] = []) {
   };
 }
 
-it("applies a runnable supervised preset with the Codex driver before another default", async () => {
+it("applies a full-access preset with the Codex driver before another default", async () => {
   using team = directory();
   await using _app = await openWorkflowApp({
     route,
@@ -64,7 +66,7 @@ it("applies a runnable supervised preset with the Codex driver before another de
   expect(saved.role).toMatchObject({
     name: "Code reviewer",
     model: { instanceId: "office-codex", model: "preferred" },
-    runtimeMode: "approval-required",
+    runtimeMode: "full-access",
     worktree: false,
     skills: "all",
   });
@@ -117,8 +119,98 @@ it("inherits the project default rather than selecting a signed-out Codex", asyn
   await button("Save").click();
   await expect.poll(() => team.writes.length).toBe(1);
   expect(team.writes[0]?.change).toMatchObject({
-    role: { name: "Developer", model: null, runtimeMode: "approval-required" },
+    role: { name: "Developer", model: null, runtimeMode: "full-access" },
   });
+});
+
+it("defaults every preset to full access but keeps a manual downgrade across presets and edits", async () => {
+  using team = directory();
+  await using _app = await openWorkflowApp({ route });
+  await button("Add agent").click();
+  await openSettings();
+  expect(permissions().element()).toHaveValue("full-access");
+  for (const preset of ["Review", "Plan", "Design", "Custom", "Test"]) {
+    await button(preset).click();
+    expect(permissions().element()).toHaveValue("full-access");
+  }
+  await permissions().selectOptions("approval-required");
+  await button("Develop").click();
+  await expect.element(permissions()).toHaveValue("approval-required");
+  await button("Save").click();
+  await expect.poll(() => team.writes.length).toBe(1);
+  expect(team.writes[0]?.change).toMatchObject({ role: { runtimeMode: "approval-required" } });
+  await button("Edit Developer").click();
+  await openSettings();
+  await expect.element(permissions()).toHaveValue("approval-required");
+});
+
+it("keeps a workspace-write Codex even when it cannot run supervised", async () => {
+  using team = directory();
+  await using _app = await openWorkflowApp({
+    route,
+    settings,
+    providers: [
+      CLAUDE_PROVIDER,
+      { ...alternate, supportedRuntimeModes: ["auto-accept-edits", "auto"] },
+    ],
+  });
+  await button("Add agent").click();
+  await button("Save").click();
+  await expect.poll(() => team.writes.length).toBe(1);
+  expect(team.writes[0]?.change).toMatchObject({
+    role: { model: { instanceId: "office-codex" }, runtimeMode: "auto" },
+  });
+});
+
+it("uses the best available fallback for the selected provider and project", async () => {
+  using team = directory();
+  using _limits = answerRpc(WS_METHODS.serverGetProviderRuntimeModeLimits, () =>
+    Effect.succeed({ limits: [{ mode: "auto", reason: "project-settings" }] }),
+  );
+  await using _app = await openWorkflowApp({
+    route,
+    settings,
+    providers: [
+      {
+        ...CLAUDE_PROVIDER,
+        supportedRuntimeModes: ["approval-required", "auto", "auto-accept-edits"],
+      },
+      { ...alternate, supportedRuntimeModes: ["approval-required"] },
+    ],
+  });
+  await button("Add agent").click();
+  await openSettings();
+  await expect.element(permissions()).toHaveValue("approval-required");
+  await page.getByRole("combobox", { name: "Provider" }).selectOptions("claudeAgent");
+  await expect.element(permissions()).toHaveValue("auto-accept-edits");
+  await expect.element(page.getByRole("option", { name: "Auto", exact: true })).toBeDisabled();
+  await button("Save").click();
+  await expect.poll(() => team.writes.length).toBe(1);
+  expect(team.writes[0]?.change).toMatchObject({ role: { runtimeMode: "auto-accept-edits" } });
+});
+
+it("never upgrades an explicit downgrade when switching to a full-access-only provider", async () => {
+  using team = directory();
+  await using _app = await openWorkflowApp({
+    route,
+    settings,
+    providers: [CLAUDE_PROVIDER, { ...alternate, supportedRuntimeModes: ["full-access"] }],
+  });
+  await button("Add agent").click();
+  await openSettings();
+  const provider = page.getByRole("combobox", { name: "Provider" });
+  expect(provider.element()).toHaveValue("office-codex");
+  expect(permissions().element()).toHaveValue("full-access");
+  await provider.selectOptions("claudeAgent");
+  await permissions().selectOptions("auto");
+  await provider.selectOptions("office-codex");
+  expect(permissions().element()).toHaveValue("auto");
+  expect(button("Save").element()).toBeDisabled();
+  expect(team.writes).toHaveLength(0);
+  await permissions().selectOptions("full-access");
+  await button("Save").click();
+  await expect.poll(() => team.writes.length).toBe(1);
+  expect(team.writes[0]?.change).toMatchObject({ role: { runtimeMode: "full-access" } });
 });
 
 it("follows new usable skills across reloads without saving a snapshot or forcing every skill", async () => {

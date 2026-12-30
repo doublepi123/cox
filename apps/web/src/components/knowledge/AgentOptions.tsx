@@ -1,4 +1,4 @@
-import type { RuntimeMode, TaskRole } from "@t3tools/contracts";
+import type { TaskRole } from "@t3tools/contracts";
 import {
   ChevronDownIcon,
   PlusIcon,
@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "~/i18n";
 import { randomUUID } from "~/lib/utils";
-import { resolveCompatibleRuntimeMode, runtimeModeConfig } from "../chat/runtimeModeConfig";
+import { type resolveRuntimeModeOptions, runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -23,15 +23,15 @@ export function AgentOptions({
   role,
   patch,
   git,
-  supportedModes,
+  options,
 }: {
   role: TaskRole;
   patch: (change: Partial<TaskRole>) => void;
   git: boolean;
-  supportedModes: readonly RuntimeMode[] | undefined;
+  options: ReturnType<typeof resolveRuntimeModeOptions>;
 }) {
   const { t } = useTranslation();
-  const { modes } = resolveCompatibleRuntimeMode(role.runtimeMode, supportedModes);
+  const current = options.find((option) => option.mode === role.runtimeMode);
   return (
     <div className="min-w-0 divide-y border-t">
       <details className="group min-w-0">
@@ -51,18 +51,18 @@ export function AgentOptions({
               className={taskSelect}
               value={role.runtimeMode}
               onChange={(e) => {
-                const mode = modes.find((m) => m === e.target.value);
-                if (mode) patch({ runtimeMode: mode });
+                const option = options.find((o) => o.mode === e.target.value);
+                if (option && !option.disabledReason) patch({ runtimeMode: option.mode });
               }}
             >
-              {!modes.includes(role.runtimeMode) && (
+              {!current && (
                 <option disabled value={role.runtimeMode}>
-                  {role.runtimeMode}
+                  {t(runtimeModeConfig[role.runtimeMode].label)}
                 </option>
               )}
-              {modes.map((m) => (
-                <option key={m} value={m}>
-                  {t(runtimeModeConfig[m].label)}
+              {options.map(({ mode, label, disabledReason }) => (
+                <option key={mode} value={mode} disabled={Boolean(disabledReason)}>
+                  {t(label)}
                 </option>
               ))}
             </select>
