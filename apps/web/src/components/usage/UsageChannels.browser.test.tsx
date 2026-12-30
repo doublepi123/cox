@@ -1,13 +1,26 @@
 import { expect, it } from "vite-plus/test";
-import { UsageDay } from "@t3tools/contracts";
+import { EMPTY_CHANNEL_FAILURES as noFailures, UsageDay } from "@t3tools/contracts";
 import { channelSeries } from "./channelSeries";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { LANGUAGE_STORAGE_KEY, setLanguagePreference } from "../../i18n";
+import { parseLanguagePreference } from "../../i18n/language";
 import { UsageChannels } from "./UsageChannels";
 import type { ChannelRow } from "./usageChannelMetrics";
 import "../../index.css";
 
-function channel(index: number): ChannelRow {
+function englishLanguage() {
+  const previous = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+  setLanguagePreference("en");
+  return {
+    [Symbol.dispose]() {
+      setLanguagePreference(parseLanguagePreference(previous));
+      if (previous === null) localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+    },
+  };
+}
+
+function channel(index: number, overrides: Partial<ChannelRow["channel"]> = {}): ChannelRow {
   return {
     environment: { environmentId: "local", label: "Local" },
     channel: {
@@ -26,6 +39,7 @@ function channel(index: number): ChannelRow {
       pricedAttempts: 1,
       totalTokens: 100 - index,
       costUsd: index,
+      ...overrides,
     },
   };
 }
@@ -35,7 +49,104 @@ async function viewport(width: number) {
   return { [Symbol.asyncDispose]: () => page.viewport(414, 896) };
 }
 
+function reasonCounts(scope: Element) {
+  const labels = scope.querySelector("dl")!.querySelectorAll("dt");
+  return Object.fromEntries(
+    Array.from(labels, (label) => [
+      label.textContent,
+      Number(label.nextElementSibling?.textContent),
+    ]),
+  );
+}
+
+it("keeps post-completion interruptions out of strict successes without implying upstream errors", async () => {
+  using _language = englishLanguage();
+  await using _viewport = await viewport(390);
+  const row = channel(1, {
+    attempts: 24,
+    successes: 5,
+    failures: { ...noFailures, incomplete: 7, interrupted: 6, interruptedAfterCompletion: 6 },
+  });
+  await using _screen = await render(
+    <UsageChannels rows={[row]} metric="tokens" multipleEnvironments={false} />,
+  );
+  await page.getByRole("button", { name: "Success below 95%" }).click();
+  const body = document.querySelector("tbody")!;
+  expect(body.textContent).toContain("20.8%");
+  expect(body.textContent).toContain("5 / 24");
+  expect(body.textContent).toContain("Upstream errors: 0");
+  await page.getByRole("button", { name: /Pool 1/ }).click();
+  expect(reasonCounts(body)).toEqual({
+    "Incomplete responses": 7,
+    "Downstream interruptions": 6,
+    "Interrupted after response completed": 6,
+  });
+});
+
+it("shows the entire gap in legacy counts as unknown, not as upstream errors", async () => {
+  using _language = englishLanguage();
+  await using _screen = await render(
+    <UsageChannels rows={[channel(1)]} metric="tokens" multipleEnvironments={false} />,
+  );
+  await page.getByRole("button", { name: /Pool 1/ }).click();
+  const body = document.querySelector("tbody")!;
+  expect(body.textContent).not.toContain("Upstream errors");
+  expect(reasonCounts(body)).toEqual({ "Unknown reason": 2 });
+});
+
+it("sums disjoint reasons by channel and by model while keeping route details separate", async () => {
+  using _language = englishLanguage();
+  await using _viewport = await viewport(1200);
+  const rows = [
+    channel(1, {
+      model: "budget",
+      attempts: 6,
+      successes: 1,
+      failures: { ...noFailures, outputLimit: 3, incomplete: 2 },
+    }),
+    channel(1, {
+      model: "fallback",
+      attempts: 5,
+      successes: 1,
+      failures: { ...noFailures, outputLimit: 1, cancelled: 3 },
+    }),
+    channel(1),
+    channel(2, {
+      attempts: 5,
+      successes: 1,
+      failures: { ...noFailures, upstreamError: 1, gatewayError: 2, incomplete: 1 },
+    }),
+  ];
+  await using _screen = await render(
+    <UsageChannels rows={rows} metric="tokens" multipleEnvironments={false} />,
+  );
+  await page.getByRole("button", { name: /Pool 1/ }).click();
+  const grouped = {
+    "Output limit reached": 4,
+    "Incomplete responses": 2,
+    Cancelled: 3,
+    "Unknown reason": 2,
+  };
+  expect(reasonCounts(document.querySelector("tbody")!)).toEqual(grouped);
+  await page.getByText("alias → budget", { exact: true }).click();
+  expect(reasonCounts(document.querySelector("details[open]")!)).toEqual({
+    "Output limit reached": 3,
+    "Incomplete responses": 2,
+  });
+  await page.getByRole("button", { name: "By model" }).click();
+  await page.getByRole("button", { name: /alias · 4 routes/ }).click();
+  const body = document.querySelector("tbody")!;
+  expect(body.textContent).toContain("Upstream errors: 1");
+  expect(reasonCounts(body)).toEqual({
+    ...grouped,
+    "Upstream errors": 1,
+    "Incomplete responses": 3,
+    "Gateway errors": 2,
+  });
+});
+
 it("compares the top five channels and keeps filtered group totals independent of the chart", async () => {
+  using _language = englishLanguage();
   await using _viewport = await viewport(1200);
   const day = UsageDay.make("2026-12-26");
   const rows = Array.from({ length: 7 }, (_, i) => {
@@ -72,6 +183,7 @@ it("compares the top five channels and keeps filtered group totals independent o
 });
 
 it("sorts all matches before paging, scopes totals to the filter and recovers from empty search", async () => {
+  using _language = englishLanguage();
   await using _viewport = await viewport(1200);
   await using _screen = await render(
     <UsageChannels
@@ -108,6 +220,7 @@ it("sorts all matches before paging, scopes totals to the filter and recovers fr
 });
 
 it("keeps unknown values last even in ascending order and distinguishes zero from missing", async () => {
+  using _language = englishLanguage();
   await using _viewport = await viewport(390);
   const base = channel(1);
   const missing = {

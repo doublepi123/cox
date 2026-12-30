@@ -159,10 +159,37 @@ export const UsageAccessRequest = Schema.Struct({
 });
 export type UsageAccessRequest = typeof UsageAccessRequest.Type;
 
+export const UsageChannelFailure = Schema.Literals([
+  "upstreamError",
+  "outputLimit",
+  "incomplete",
+  "interrupted",
+  "interruptedAfterCompletion",
+  "cancelled",
+  "gatewayError",
+  "unknown",
+]);
+export type UsageChannelFailure = typeof UsageChannelFailure.Type;
+
+export const UsageChannelFailures = Schema.Record(UsageChannelFailure, NonNegativeInt);
+export type UsageChannelFailures = typeof UsageChannelFailures.Type;
+
+export const EMPTY_CHANNEL_FAILURES: UsageChannelFailures = {
+  upstreamError: 0,
+  outputLimit: 0,
+  incomplete: 0,
+  interrupted: 0,
+  interruptedAfterCompletion: 0,
+  cancelled: 0,
+  gatewayError: 0,
+  unknown: 0,
+};
+
 export const UsageChannelBucket = Schema.Struct({
   period: TrimmedNonEmptyString,
   attempts: NonNegativeInt,
   successes: NonNegativeInt,
+  failures: Schema.optionalKey(UsageChannelFailures),
   firstOutputMs: NonNegativeInt,
   outputs: NonNegativeInt,
   totalTokens: NonNegativeInt,
@@ -186,6 +213,7 @@ export const UsageModelChannel = Schema.Struct({
   model: TrimmedNonEmptyString,
   attempts: NonNegativeInt,
   successes: NonNegativeInt,
+  failures: Schema.optionalKey(UsageChannelFailures),
   failovers: NonNegativeInt,
   successfulFailovers: Schema.optionalKey(NonNegativeInt),
   firstOutputMs: Schema.optionalKey(NonNegativeInt),

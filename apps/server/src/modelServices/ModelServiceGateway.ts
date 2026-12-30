@@ -10,6 +10,7 @@ import {
   ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
   type ServerSettings,
+  type UsageChannelFailure,
 } from "@t3tools/contracts";
 import {
   isModelServiceTargetAvailable,
@@ -2235,6 +2236,7 @@ export const make = Effect.gen(function* () {
             Effect.provideService(Path.Path, path),
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           );
+    const closedAttempts = new Map<number, "cancelled" | "interrupted">();
     const attempt = Effect.fn("ModelServiceGateway.attempt")(
       function* (attemptId: number) {
         const protocol = currentProtocol;
@@ -2376,7 +2378,21 @@ export const make = Effect.gen(function* () {
               })
             : undefined;
         let completed = false;
-        if (usage) yield* Effect.addFinalizer(() => usage.finish(completed, usageWrites));
+        let pendingFailure: UsageChannelFailure = "gatewayError";
+        let usageFailure: UsageChannelFailure | undefined;
+        if (usage)
+          yield* Effect.addFinalizer((exit) =>
+            Effect.gen(function* () {
+              const closed = closedAttempts.get(attemptId);
+              if (closed === "cancelled" || (yield* tracking.cancelled)) usageFailure = "cancelled";
+              else if (
+                closed === "interrupted" ||
+                (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause))
+              )
+                usageFailure ??= "interrupted";
+              yield* usage.finish(completed, usageWrites, usageFailure ?? pendingFailure);
+            }),
+          );
         const response = yield* Effect.gen(function* () {
           if (!(yield* enabled) || (yield* tracking.cancelled))
             return yield* new ModelServiceRequestFailure({
@@ -2424,6 +2440,7 @@ export const make = Effect.gen(function* () {
             );
             const headersStarted = yield* Clock.currentTimeMillis;
             const requestScope = yield* Scope.fork(yield* Effect.scope);
+            pendingFailure = "upstreamError";
             const candidate = yield* HttpClient.withScope(http)
               .execute(outgoing)
               .pipe(
@@ -2453,6 +2470,7 @@ export const make = Effect.gen(function* () {
             if (candidate.status !== 401 || !dynamicRoute || credentialPool || routeReplayClaimed)
               return candidate;
             routeReplayClaimed = true;
+            pendingFailure = "gatewayError";
             yield* Scope.close(requestScope, Exit.void);
             if (!(yield* enabled))
               return yield* new ModelServiceError({
@@ -2608,6 +2626,34 @@ export const make = Effect.gen(function* () {
                 outcome = selectedResponse ? "downstream_interrupted" : "attempt_interrupted";
               if (selectedResponse && outcome === "not_consumed") outcome = "downstream_stopped";
               if (outcome === "not_consumed") outcome = "attempt_stopped_before_selection";
+              const upstreamState = selectedResponse ? upstream.snapshot() : preview.snapshot();
+              const downstreamState = downstream.snapshot();
+              const { terminal } = downstreamState;
+              if (outcome === "request_cancelled") usageFailure = "cancelled";
+              else if (terminal === "incomplete") {
+                const reasons = upstreamState.finishReasons.length
+                  ? upstreamState.finishReasons
+                  : downstreamState.finishReasons;
+                usageFailure = reasons.some((reason) =>
+                  ["length", "max_tokens", "max_output_tokens", "MAX_TOKENS"].includes(reason),
+                )
+                  ? "outputLimit"
+                  : "incomplete";
+              } else if (terminal === "failed" || terminal === "error")
+                usageFailure = "upstreamError";
+              else if (
+                outcome === "downstream_interrupted" ||
+                outcome === "downstream_stopped" ||
+                outcome === "downstream_failed"
+              )
+                usageFailure =
+                  terminal === "completed" ? "interruptedAfterCompletion" : "interrupted";
+              else if (outcome === "attempt_interrupted") usageFailure = "interrupted";
+              else if (failureStage || outcome === "service_disabled")
+                usageFailure =
+                  failureStage === "upstream" && outcome !== "preview_limit"
+                    ? "upstreamError"
+                    : "gatewayError";
               yield* diagnostic({
                 event: "stream_terminal",
                 attempt: attemptId,
@@ -2616,14 +2662,14 @@ export const make = Effect.gen(function* () {
                 failureStage,
                 upstreamRequestId,
                 upstreamEof,
-                upstream: selectedResponse ? upstream.snapshot() : preview.snapshot(),
+                upstream: upstreamState,
                 converted: bridge !== undefined,
                 bridgeFrames,
                 bridgeFinishAttempted,
                 convertedFinalized,
                 bridge: convertedMonitor?.snapshot(),
                 bridgeState: bridge?.snapshot(),
-                downstream: downstream.snapshot(),
+                downstream: downstreamState,
                 downstreamBytes,
                 downstreamEnded,
                 errorEmitted,
@@ -3057,6 +3103,7 @@ export const make = Effect.gen(function* () {
             });
         }
         if (protocol === "openai-responses" && !bridge) rememberState(result);
+        pendingFailure = "gatewayError";
         const responseBody = bridge ? yield* bridge.response(result) : result;
         usage?.ready();
         completed = true;
@@ -3345,7 +3392,19 @@ export const make = Effect.gen(function* () {
             : {}),
         });
       },
-      diagnostic: (event) => diagnostic({ ...event }),
+      diagnostic: (event) => {
+        if (event.event === "attempt_closed" && event.attempt !== undefined) {
+          if (event.reason === "client_disconnected")
+            closedAttempts.set(event.attempt, "interrupted");
+          else if (
+            ["winner_selected", "request_repaired", "protocol_fallback"].includes(
+              event.reason ?? "",
+            )
+          )
+            closedAttempts.set(event.attempt, "cancelled");
+        }
+        return diagnostic({ ...event });
+      },
     }).pipe(
       Effect.catchTags({
         ModelServiceRequestCancelled: (error) =>

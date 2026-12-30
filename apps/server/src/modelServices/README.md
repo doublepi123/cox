@@ -36,6 +36,14 @@ channel within it. Adding keys doesn't give a service more turns. Usage
 attempts can include `channelId` and `channelName`, so keep both nonsecret.
 Use stable IDs unique within the service, matching `/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/`.
 
+The channel success rate counts normally completed attempts, not service
+availability. Expand a row to see why other attempts did not count. For
+streams, receiving a completion event and then losing the consumer before
+finalization is distinct from an interruption during generation. Neither
+proves a service outage. An output limit requires an explicit finish reason,
+not a guess based on token counts. Older failures without a recorded reason
+remain unknown. Reported tokens and costs count even for unsuccessful attempts.
+
 ### Static keys
 
 Keep `apiKey` for a single key. To rotate keys on the same endpoint and model

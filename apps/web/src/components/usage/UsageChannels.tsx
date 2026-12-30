@@ -1,5 +1,5 @@
 import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useFormattingLocale, useTranslation } from "../../i18n";
 import { cn } from "../../lib/utils";
@@ -229,7 +229,7 @@ export function UsageChannels({
             setIssues(!issues);
             setPage(0);
           }}
-          className="h-9 rounded-md border px-2 text-xs hover:bg-muted aria-pressed:bg-red-500/10 aria-pressed:text-red-700 dark:aria-pressed:text-red-300"
+          className="h-9 rounded-md border px-2 text-xs hover:bg-muted aria-pressed:border-foreground/40 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
         >
           {t("Success below 95%")}
         </button>
@@ -262,6 +262,12 @@ export function UsageChannels({
       </div>
       {pending && <p role="status">{t("Refreshing channel usage…")}</p>}
       {incomplete && <p role="status">{t("Some environments could not report channel usage.")}</p>}
+      <p className="mb-3 flex items-start gap-1.5 text-xs text-muted-foreground">
+        <InfoIcon aria-hidden className="size-4 shrink-0" />
+        {t(
+          "Success rate measures how often attempts finish normally, not service availability. Cancellations and interruptions lower it too.",
+        )}
+      </p>
       {window && view.length > 0 && (
         <ChannelOverview rows={matches} window={window} hour12={hour12} />
       )}
