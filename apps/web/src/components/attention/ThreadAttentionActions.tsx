@@ -51,7 +51,7 @@ export function ThreadAttentionActions({ threadRef, onResolved }: Props) {
     locked.current = true;
     setBusy(true);
     setError("");
-    try {
+    const perform = async () => {
       if (confirm && !(await requestConfirmDialog(confirm))) return;
       const current = readThreadStructure(threadRef);
       if (
@@ -71,10 +71,11 @@ export function ThreadAttentionActions({ threadRef, onResolved }: Props) {
         return;
       }
       if (count === 1) onResolved();
-    } finally {
+    };
+    await perform().finally(() => {
       locked.current = false;
       setBusy(false);
-    }
+    });
   };
   return (
     <div className="grid gap-3">

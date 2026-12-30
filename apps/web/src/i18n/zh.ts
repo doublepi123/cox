@@ -82,7 +82,6 @@ export const zh = {
   "Open the conversation to load its history.": "请先打开对话以加载历史记录。",
   "Assign turn": "计入本任务",
   "Charge this turn to": "本轮计入",
-  "Task board running": "执行中",
   "Awaiting acceptance": "待验收",
   "Review result": "验收结果",
   "Save current thread as task": "将当前对话存为任务",

@@ -161,7 +161,7 @@ export function TaskDispatchDialog({
     setBusy(true);
     setError("");
     let launched = false;
-    try {
+    const perform = async () => {
       let task = saved;
       if (!task) {
         const next = await mutate(
@@ -267,13 +267,16 @@ export function TaskDispatchDialog({
         params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
       });
       section.onClose();
-    } catch (cause) {
-      if (launched) setUncertain(true);
-      setError(cause instanceof Error ? cause.message : t("Could not update todo."));
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
+    };
+    await perform()
+      .catch((cause: unknown) => {
+        if (launched) setUncertain(true);
+        setError(cause instanceof Error ? cause.message : t("Could not update todo."));
+      })
+      .finally(() => {
+        lock.current = false;
+        setBusy(false);
+      });
   }
   return (
     <Dialog

@@ -164,7 +164,7 @@ function TodoCard({
                 {t("Blocked by {todos}", { todos: blocked.join(", ") })}
               </span>
             )}
-            {column === "running" && <span>{t("Task board running")}</span>}
+            {column === "running" && <span>{t("Running")}</span>}
             {column === "needsYou" && (
               <span>{todo.task?.submittedAt ? t("Awaiting acceptance") : t("Needs you")}</span>
             )}
@@ -190,7 +190,7 @@ function TodoCard({
 function boardLabels(t: ReturnType<typeof useTranslation>["t"]): Record<TodoBoardColumnId, string> {
   return {
     todo: t("To do"),
-    running: t("Task board running"),
+    running: t("Running"),
     needsYou: t("Pending"),
     done: t("Completed"),
   };

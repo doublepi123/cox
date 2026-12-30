@@ -81,17 +81,20 @@ export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
     if (busy) return;
     setPending(true);
     setError("");
-    try {
+    const perform = async () => {
       await mutate(change, data.revision);
       setReturning(false);
       setReason("");
       setCorrection(null);
       setCandidate("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("Could not update todo."));
-    } finally {
-      setPending(false);
-    }
+    };
+    await perform()
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : t("Could not update todo."));
+      })
+      .finally(() => {
+        setPending(false);
+      });
   };
   const setMain = (threadId: ThreadId | null) =>
     save({

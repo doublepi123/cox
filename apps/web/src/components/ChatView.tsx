@@ -1903,7 +1903,7 @@ export default function ChatView(props: ChatViewProps) {
       toastManager.add({ type: "error", title: t("The environment is not connected.") });
       return;
     }
-    try {
+    const perform = async () => {
       const url = await resolveFileAttachmentUrl({
         attachment,
         environmentId,
@@ -1913,13 +1913,14 @@ export default function ChatView(props: ChatViewProps) {
       const response = await fetch(url, { redirect: "error" });
       if (!response.ok) throw new Error(t("The attachment is unavailable."));
       downloadBlob(await response.blob(), attachment.name);
-    } catch (error) {
+    };
+    await perform().catch((error: unknown) => {
       toastManager.add({
         type: "error",
         title: t("Could not download {name}", { name: attachment.name }),
         description: error instanceof Error ? error.message : t("The attachment is unavailable."),
       });
-    }
+    });
   };
   const downloadFileAttachmentStable = useStableCallback(downloadFileAttachment);
   const openFileAttachment = (attachment: ChatFileAttachment) => {

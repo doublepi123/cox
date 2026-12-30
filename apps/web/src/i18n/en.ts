@@ -85,7 +85,6 @@ export const en = {
   "Open the conversation to load its history.": "Open the conversation to load its history.",
   "Assign turn": "Assign turn",
   "Charge this turn to": "Charge this turn to",
-  "Task board running": "Running",
   "Awaiting acceptance": "Awaiting acceptance",
   "Review result": "Review result",
   "Save current thread as task": "Save current thread as task",

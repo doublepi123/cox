@@ -517,7 +517,7 @@ function TodoRow({
               ) : todo.task?.submittedAt ? (
                 <span>{t("Awaiting acceptance")}</span>
               ) : inFlight ? (
-                <span>{t("Task board running")}</span>
+                <span>{t("Running")}</span>
               ) : !todo.done ? (
                 <span>{t("Ready")}</span>
               ) : null}
