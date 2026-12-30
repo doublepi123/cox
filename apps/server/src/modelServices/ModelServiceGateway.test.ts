@@ -250,6 +250,22 @@ const sentBody = (request: import("effect/http/HttpClientRequest").HttpClientReq
   return JSON.parse(new TextDecoder().decode(request.body.body));
 };
 const sseFrame = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
+const usageAttempts = Effect.fn("ModelGateway.test.usageAttempts")(function* (
+  instanceId: ProviderInstanceId,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const dir = `${(yield* ServerConfig.ServerConfig).baseDir}/model-services/usage`;
+  const files = yield* fs.readDirectory(dir);
+  const attempts = [];
+  for (const file of files) {
+    const text = yield* fs.readFileString(`${dir}/${file}`);
+    for (const line of text.trim().split("\n")) {
+      const entry = record(JSON.parse(line));
+      if (entry.instanceId === instanceId) attempts.push(entry);
+    }
+  }
+  return attempts;
+});
 const chatStreamFrame = (delta: unknown, finish_reason: string | null = null) =>
   sseFrame({ id: "chat-integrity", choices: [{ index: 0, delta, finish_reason }] });
 const withGatewayDiagnostics = <A, E, R>(
@@ -871,17 +887,8 @@ it.layer(layer)("model routing", (it) => {
       expect((yield* h.invoke("/v1/models")).status).toBe(200);
       expect((yield* h.invoke(routingPath, { ...body, model: "hidden" })).status).toBe(403);
       expect((yield* h.invoke(routingPath, body)).status).toBe(200);
-      const fs = yield* FileSystem.FileSystem;
-      const dir = `${(yield* ServerConfig.ServerConfig).baseDir}/model-services/usage`;
-      const files = yield* fs.readDirectory(dir);
-      const attempts = [];
-      for (const file of files) {
-        const text = yield* fs.readFileString(`${dir}/${file}`);
-        for (const line of text.trim().split("\n")) {
-          const entry = record(JSON.parse(line));
-          if (entry.instanceId === instanceId) attempts.push(entry);
-        }
-      }
+      const attempts = yield* usageAttempts(instanceId);
+      expect(attempts[0]).not.toHaveProperty("failure");
       expect(attempts).toEqual([
         expect.objectContaining({
           serviceId,
@@ -4241,7 +4248,9 @@ it.layer(layer)("model service gateway", (it) => {
     withGatewayDiagnostics((messages) =>
       Effect.gen(function* () {
         let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+        const instanceId = ProviderInstanceId.make("usage-bridge-error");
         const h = yield* harness({
+          instanceId,
           recovery: { retryEnabled: true, hedgeEnabled: true, maxAttempts: 10 },
           respond: () =>
             new Response(
@@ -4311,6 +4320,9 @@ it.layer(layer)("model service gateway", (it) => {
           }),
         );
         expect(JSON.stringify(messages)).not.toMatch(/secret-path|call_fixture/);
+        expect(yield* usageAttempts(instanceId)).toMatchObject([
+          { success: false, failure: "gatewayError" },
+        ]);
       }),
     ),
   );
@@ -4319,7 +4331,9 @@ it.layer(layer)("model service gateway", (it) => {
     withGatewayDiagnostics((messages) =>
       Effect.gen(function* () {
         let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+        const instanceId = ProviderInstanceId.make("usage-upstream-error");
         const h = yield* harness({
+          instanceId,
           driver: "pi",
           recovery: { retryEnabled: true, hedgeEnabled: true, maxAttempts: 10 },
           respond: () =>
@@ -4343,6 +4357,9 @@ it.layer(layer)("model service gateway", (it) => {
         expect(result.text).toContain("cox_model_service_stream_interrupted");
         expect(result.text).toContain("Connection lost");
         expect(result.text).not.toContain("private-transport-error");
+        expect(yield* usageAttempts(instanceId)).toMatchObject([
+          { success: false, failure: "upstreamError" },
+        ]);
         expect(h.calls).toHaveLength(1);
         expect(messages).toContainEqual(
           expect.objectContaining({
@@ -4576,7 +4593,9 @@ it.layer(layer)("model service gateway", (it) => {
     () =>
       withGatewayDiagnostics((messages) =>
         Effect.gen(function* () {
+          const instanceId = ProviderInstanceId.make("usage-incomplete");
           const h = yield* harness({
+            instanceId,
             protocol: "openai-responses",
             recovery: { retryEnabled: true, retryNonTransientErrors: true, maxAttempts: 10 },
             respond: () =>
@@ -4600,6 +4619,9 @@ it.layer(layer)("model service gateway", (it) => {
           expect(result.status).toBe(200);
           expect(result.text).toContain("response.incomplete");
           expect(result.text).not.toContain("response.completed");
+          expect(yield* usageAttempts(instanceId)).toMatchObject([
+            { success: false, failure: "outputLimit" },
+          ]);
           expect(h.calls).toHaveLength(1);
           expect(messages).toContainEqual(
             expect.objectContaining({
@@ -4617,13 +4639,27 @@ it.layer(layer)("model service gateway", (it) => {
     "cancel",
     "disable",
     "consumer_stop",
+    "stop_after_completed",
+    "stop_after_incomplete",
+    "stop_after_limit",
     "consumer_interrupt",
     "consumer_failure",
   ] as const)("keeps $0 distinct from protocol EOF and never replays output", (action) =>
     withGatewayDiagnostics((messages) =>
       Effect.gen(function* () {
         let cancelled = false;
+        const instanceId = ProviderInstanceId.make(`usage-${action.replaceAll("_", "-")}`);
+        const finishReason =
+          action === "stop_after_completed"
+            ? "stop"
+            : action === "stop_after_incomplete"
+              ? "content_filter"
+              : action === "stop_after_limit"
+                ? "length"
+                : null;
+        const terminal = finishReason ? chatStreamFrame({}, finishReason) + "data: [DONE]\n\n" : "";
         const h = yield* harness({
+          instanceId,
           driver: "pi",
           recovery: { retryEnabled: true, hedgeEnabled: true, maxAttempts: 10 },
           respond: () =>
@@ -4631,7 +4667,9 @@ it.layer(layer)("model service gateway", (it) => {
               new ReadableStream<Uint8Array>({
                 start(output) {
                   output.enqueue(
-                    new TextEncoder().encode(chatStreamFrame({ content: "initial output" })),
+                    new TextEncoder().encode(
+                      chatStreamFrame({ content: "initial output" }) + terminal,
+                    ),
                   );
                 },
                 cancel() {
@@ -4669,7 +4707,7 @@ it.layer(layer)("model service gateway", (it) => {
               Effect.exit,
             );
             expect(failed._tag).toBe("Failure");
-          } else if (action === "consumer_stop") {
+          } else if (action === "consumer_stop" || terminal) {
             const first = yield* response.body.stream.pipe(
               Stream.take(1),
               Stream.runCollect,
@@ -4706,6 +4744,19 @@ it.layer(layer)("model service gateway", (it) => {
         }).pipe(Effect.scoped);
         expect(cancelled).toBe(true);
         expect(h.calls).toHaveLength(1);
+        const failures = {
+          cancel: "cancelled",
+          disable: "gatewayError",
+          consumer_stop: "interrupted",
+          stop_after_completed: "interruptedAfterCompletion",
+          stop_after_incomplete: "incomplete",
+          stop_after_limit: "outputLimit",
+          consumer_interrupt: "interrupted",
+          consumer_failure: "interrupted",
+        };
+        expect(yield* usageAttempts(instanceId)).toMatchObject([
+          { success: false, failure: failures[action] },
+        ]);
         expect(messages).toContainEqual(
           expect.objectContaining({
             event: "stream_terminal",
@@ -4730,6 +4781,7 @@ it.layer(layer)("model service gateway", (it) => {
 
   it.effect.each(["\n", "\r\n"])("converts byte-split Chat terminal frames with %j", (newline) =>
     Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make(`usage-complete-${newline.length}`);
       const text = (
         chatStreamFrame({ content: "你好" }) +
         chatStreamFrame({}, "stop") +
@@ -4740,6 +4792,7 @@ it.layer(layer)("model service gateway", (it) => {
         "data: [DONE]\n\n"
       ).replaceAll("\n", newline);
       const h = yield* harness({
+        instanceId,
         respond: () =>
           new Response(
             new ReadableStream<Uint8Array>({
@@ -4759,6 +4812,9 @@ it.layer(layer)("model service gateway", (it) => {
       });
       expect(result.text).toContain("你好");
       expect(result.text.match(/event: response.completed/g)).toHaveLength(1);
+      const attempts = yield* usageAttempts(instanceId);
+      expect(attempts).toMatchObject([{ success: true }]);
+      expect(attempts[0]).not.toHaveProperty("failure");
       expect(result.text).not.toContain("cox_model_service_incomplete_stream");
       expect(h.calls).toHaveLength(1);
     }).pipe(Effect.scoped),
@@ -5021,7 +5077,9 @@ it.layer(layer)("model service gateway", (it) => {
   it.effect("cancels old encrypted hedges and sends only one repaired body", () =>
     Effect.gen(function* () {
       let responses = 0;
+      const instanceId = ProviderInstanceId.make("usage-repaired-hedge");
       const h = yield* harness({
+        instanceId,
         driver: "pi",
         protocol: "openai-responses",
         headersDelayMs: (attempt) => (attempt === 2 ? 10000 : 150),
@@ -5059,6 +5117,16 @@ it.layer(layer)("model service gateway", (it) => {
       expect(sentBody(h.calls[1]!)).toEqual(encryptedReasoningInput);
       expect(JSON.stringify(sentBody(h.calls[2]!))).not.toContain('"encrypted_content"');
       expect(responses).toBe(2);
+      const attempts = yield* usageAttempts(instanceId);
+      expect(attempts).toHaveLength(3);
+      expect(attempts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ attempt: 1, success: false, failure: "upstreamError" }),
+          expect.objectContaining({ attempt: 2, success: false, failure: "cancelled" }),
+          expect.objectContaining({ attempt: 3, success: true }),
+        ]),
+      );
+      expect(JSON.stringify(attempts)).not.toContain("opaque-private-ciphertext");
     }).pipe(Effect.scoped),
   );
 
@@ -6376,6 +6444,22 @@ it.layer(layer)("model service gateway", (it) => {
         expect(repeated.headers["x-should-retry"]).toBe("false");
         expect(test.calls.length).toBeGreaterThan(count);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("records client disconnection before response headers as interrupted", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("usage-before-headers");
+      const h = yield* harness({ instanceId, headersDelayMs: 10000 });
+      const fiber = yield* h
+        .invoke("/v1/chat/completions", { model: "Vendor/Exact", messages: [] })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      expect(h.calls).toHaveLength(1);
+      yield* Fiber.interrupt(fiber);
+      expect(yield* usageAttempts(instanceId)).toMatchObject([
+        { success: false, failure: "interrupted" },
+      ]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("allows response headers beyond the old 120 second limit when configured", () =>

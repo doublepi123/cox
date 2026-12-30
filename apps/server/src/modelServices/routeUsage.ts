@@ -2,6 +2,7 @@ import {
   type ModelServiceModel,
   type ModelServiceProtocol,
   ModelTokenPrice,
+  type UsageChannelFailure,
   UsageTokenTotals,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -30,7 +31,11 @@ export interface RouteUsageRecorder {
   readonly ready: () => void;
   readonly observe: (result: unknown) => void;
   readonly observeFrame: (frame: string) => void;
-  readonly finish: (success: boolean, pending?: Effect.Effect<void>[]) => Effect.Effect<void>;
+  readonly finish: (
+    success: boolean,
+    pending?: Effect.Effect<void>[],
+    failure?: UsageChannelFailure,
+  ) => Effect.Effect<void>;
 }
 
 export const makeRouteUsage = Effect.fnUntraced(function* (baseDir: string) {
@@ -58,6 +63,7 @@ export const RouteUsageEntry = Schema.Struct({
   elapsedMs: Schema.Int,
   firstOutputMs: Schema.optionalKey(Schema.Int),
   success: Schema.Boolean,
+  failure: Schema.optionalKey(Schema.String),
   failover: Schema.Boolean,
   totals: Schema.NullOr(UsageTokenTotals),
 });
@@ -158,6 +164,7 @@ function startAttempt(
     finish: Effect.fn("ModelServiceGateway.finishUsage")(function* (
       success: boolean,
       pending?: Effect.Effect<void>[],
+      failure?: UsageChannelFailure,
     ) {
       if (finished) return;
       finished = true;
@@ -181,6 +188,7 @@ function startAttempt(
         elapsedMs,
         ...(firstOutputMs === undefined ? {} : { firstOutputMs }),
         success,
+        ...(success ? {} : { failure: failure ?? "unknown" }),
         failover: input.failover,
         totals: usageTotals(input.protocol, usage),
       } satisfies typeof RouteUsageEntry.Type;

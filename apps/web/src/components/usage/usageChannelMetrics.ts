@@ -1,4 +1,8 @@
-import type { UsageModelChannel } from "@t3tools/contracts";
+import {
+  EMPTY_CHANNEL_FAILURES,
+  UsageChannelFailure,
+  type UsageModelChannel,
+} from "@t3tools/contracts";
 
 export interface ChannelRow {
   readonly environment: { readonly environmentId: string; readonly label: string };
@@ -74,10 +78,17 @@ export function meanLatency(channel: UsageModelChannel) {
   return channel.attempts ? channel.elapsedMs / channel.attempts : null;
 }
 
+export function channelFailures(channel: UsageModelChannel) {
+  return (
+    channel.failures ?? { ...EMPTY_CHANNEL_FAILURES, unknown: channel.attempts - channel.successes }
+  );
+}
+
 export function channelTotals(rows: readonly ChannelRow[]) {
   const totals = {
     attempts: 0,
     successes: 0,
+    failures: { ...EMPTY_CHANNEL_FAILURES },
     totalTokens: 0,
     costUsd: 0,
     reportedAttempts: 0,
@@ -90,6 +101,8 @@ export function channelTotals(rows: readonly ChannelRow[]) {
   for (const { channel } of rows) {
     totals.attempts += channel.attempts;
     totals.successes += channel.successes;
+    const failures = channelFailures(channel);
+    for (const key of UsageChannelFailure.literals) totals.failures[key] += failures[key];
     totals.totalTokens += channel.totalTokens;
     totals.costUsd += channel.costUsd;
     totals.reportedAttempts += channel.reportedAttempts;

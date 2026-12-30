@@ -1,9 +1,51 @@
-import type { UsageModelChannel } from "@t3tools/contracts";
+import { UsageChannelFailure, type UsageModelChannel } from "@t3tools/contracts";
 import { formatCount, formatPercent } from "@t3tools/shared/usageFormat";
 import { useState } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { useFormattingLocale, useTranslation } from "../../i18n";
-import { firstOutput, meanLatency } from "./usageChannelMetrics";
+import { useFormattingLocale, useTranslation, type TranslationKey } from "../../i18n";
+import { channelFailures, firstOutput, meanLatency } from "./usageChannelMetrics";
+
+const failureLabels = {
+  upstreamError: "Upstream errors",
+  outputLimit: "Output limit reached",
+  incomplete: "Incomplete responses",
+  interrupted: "Downstream interruptions",
+  interruptedAfterCompletion: "Interrupted after response completed",
+  cancelled: "Cancelled",
+  gatewayError: "Gateway errors",
+  unknown: "Unknown reason",
+} satisfies Record<UsageChannelFailure, TranslationKey>;
+
+export function ChannelFailureBreakdown({ channel }: { readonly channel: UsageModelChannel }) {
+  const { t } = useTranslation();
+  const locale = useFormattingLocale();
+  const failures = channelFailures(channel);
+  const reasons = UsageChannelFailure.literals.filter((key) => failures[key] > 0);
+  if (!reasons.length) return null;
+  return (
+    <div className="space-y-1 text-xs wrap-anywhere">
+      <p className="font-medium">
+        {t("Not counted as successful: {count}", {
+          count: formatCount(channel.attempts - channel.successes, locale),
+        })}
+      </p>
+      <dl className="flex flex-wrap gap-x-4 gap-y-1">
+        {reasons.map((key) => (
+          <div key={key} className="flex items-baseline gap-1.5">
+            <dt
+              className={
+                key === "upstreamError" ? "text-destructive-foreground" : "text-muted-foreground"
+              }
+            >
+              {t(failureLabels[key])}
+            </dt>
+            <dd className="font-semibold">{formatCount(failures[key], locale)}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
 
 export function ChannelDetails({ channel: c }: { readonly channel: UsageModelChannel }) {
   const { t } = useTranslation();
@@ -46,6 +88,7 @@ export function ChannelDetails({ channel: c }: { readonly channel: UsageModelCha
           </button>
         )}
       </div>
+      <ChannelFailureBreakdown channel={c} />
       <dl className="grid grid-cols-2 gap-3 @3xl/channels:grid-cols-4">
         {[
           [t("Attempts"), count(c.attempts)],

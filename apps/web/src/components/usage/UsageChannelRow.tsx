@@ -1,11 +1,12 @@
 import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
-import { ChevronDownIcon, TriangleAlertIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 import { useFormattingLocale, useTranslation } from "../../i18n";
 import { cn } from "../../lib/utils";
+import { Badge } from "../ui/badge";
 import { channelName, firstOutput, meanLatency, type ChannelGroup } from "./usageChannelMetrics";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
-import { ChannelDetails } from "./ChannelDetails";
+import { ChannelDetails, ChannelFailureBreakdown } from "./ChannelDetails";
 
 function duration(value: number | null) {
   if (value === null) return "—";
@@ -28,6 +29,10 @@ export function UsageChannelRow({
   const share = totalTokens && c.reportedAttempts ? c.totalTokens / totalTokens : null;
   const unpriced = c.reportedAttempts - c.pricedAttempts;
   const rate = c.attempts ? c.successes / c.attempts : null;
+  const upstream =
+    c.failures && c.attempts > c.successes && (c.failures.upstreamError || !c.failures.unknown)
+      ? t("Upstream errors: {count}", { count: formatCount(c.failures.upstreamError, locale) })
+      : null;
   const model = c.logicalModelId ? `${c.logicalModelId} → ${c.model}` : c.model;
   const grouped = row.members.length > 1;
   const groupedModel = row.by === "model" && grouped;
@@ -49,7 +54,7 @@ export function UsageChannelRow({
           <button
             type="button"
             aria-expanded={expanded}
-            aria-label={[row.title, groupedModel ? null : c.instanceId, secondary]
+            aria-label={[row.title, groupedModel ? null : c.instanceId, secondary, upstream]
               .filter(Boolean)
               .join(" · ")}
             onClick={() => setExpanded(!expanded)}
@@ -73,8 +78,17 @@ export function UsageChannelRow({
                 </span>
               )}
             </span>
-            <span className="mt-0.5 block truncate text-xs text-muted-foreground" title={secondary}>
-              {secondary}
+            <span className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+              <span className="truncate" title={secondary}>
+                {secondary}
+              </span>
+              {upstream && (
+                <span
+                  className={c.failures?.upstreamError ? "text-destructive-foreground" : undefined}
+                >
+                  {upstream}
+                </span>
+              )}
             </span>
             <ChevronDownIcon
               className={cn(
@@ -113,21 +127,11 @@ export function UsageChannelRow({
           {rate === null ? (
             "—"
           ) : (
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[13px] font-semibold",
-                rate < 0.95
-                  ? "bg-red-500/10 text-red-700 dark:text-red-300"
-                  : rate < 0.99
-                    ? "bg-orange-500/10 text-orange-800 dark:text-orange-300"
-                    : "bg-green-600/10 text-green-800 dark:text-green-300",
-              )}
-            >
-              {rate < 0.95 && <TriangleAlertIcon className="size-3.5" />}
+            <Badge variant={rate === 1 ? "success" : "secondary"}>
               {formatPercent(rate, 1, locale)}
-            </span>
+            </Badge>
           )}
-          <div className="mt-0.5 text-xs text-muted-foreground">
+          <div className="mt-0.5 text-xs text-muted-foreground wrap-anywhere">
             {formatCount(c.successes, locale)} / {formatCount(c.attempts, locale)}
           </div>
         </td>
@@ -140,7 +144,8 @@ export function UsageChannelRow({
       </tr>
       {expanded && (
         <tr className="@max-3xl/channels:block">
-          <td colSpan={5} className="bg-muted/40 p-3 text-left @max-3xl/channels:block">
+          <td colSpan={5} className="space-y-2 bg-muted/40 p-3 text-left @max-3xl/channels:block">
+            {grouped && <ChannelFailureBreakdown channel={c} />}
             {!grouped ? (
               <ChannelDetails channel={c} />
             ) : (
@@ -166,8 +171,8 @@ export function UsageChannelRow({
                             ? `${item.logicalModelId} → ${item.model}`
                             : item.model}
                       </span>
-                      {multipleEnvironments ? ` · ${env.label}` : ""} · {item.successes} /{" "}
-                      {item.attempts} ·{" "}
+                      {multipleEnvironments ? ` · ${env.label}` : ""} ·{" "}
+                      {formatCount(item.successes, locale)} / {formatCount(item.attempts, locale)} ·{" "}
                       {item.reportedAttempts ? formatTokens(item.totalTokens, locale) : "—"}{" "}
                       {t("Tokens")} · {item.pricedAttempts ? formatUsd(item.costUsd, locale) : "—"}{" "}
                       · {duration(firstOutput(item))} / {duration(meanLatency(item))}

@@ -1,6 +1,9 @@
 import {
+  EMPTY_CHANNEL_FAILURES,
   type ServerSettings,
   type UsageChannelBucket,
+  UsageChannelFailure,
+  type UsageChannelFailures,
   type UsageModelChannel,
   UsageProviderKind,
   type UsageSummaryInput,
@@ -24,9 +27,13 @@ import {
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(RouteUsageEntry));
 const encodeKey = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const isProvider = Schema.is(UsageProviderKind);
+const isFailure = Schema.is(UsageChannelFailure);
 const dayMs = 86_400_000;
 const hourMs = 3_600_000;
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+type ChannelCounts<T> = Mutable<Omit<T, "failures">> & {
+  failures?: Mutable<UsageChannelFailures>;
+};
 
 export function channelPeriod(input: UsageSummaryInput) {
   if (input.resolution === "hour" && input.sinceTime && input.untilTime) {
@@ -68,7 +75,10 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
   const overrides = createOverrideRateTable(settings.usagePriceOverrides);
   const channels = new Map<
     string,
-    { channel: Mutable<UsageModelChannel>; timeline: Map<string, Mutable<UsageChannelBucket>> }
+    {
+      channel: ChannelCounts<UsageModelChannel>;
+      timeline: Map<string, ChannelCounts<UsageChannelBucket>>;
+    }
   >();
   const seen = new Set<string>();
   const failovers = new Set<string>();
@@ -117,7 +127,7 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
         channelId ?? null,
       ]);
       const group = channels.get(key);
-      const channel = group?.channel ?? {
+      const channel: ChannelCounts<UsageModelChannel> = group?.channel ?? {
         ...(isProvider(provider) ? { provider } : {}),
         instanceId,
         serviceId,
@@ -138,9 +148,9 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
         pricedAttempts: 0,
         costUsd: 0,
       };
-      const timeline = group?.timeline ?? new Map<string, Mutable<UsageChannelBucket>>();
+      const timeline = group?.timeline ?? new Map<string, ChannelCounts<UsageChannelBucket>>();
       if (!group) channels.set(key, { channel, timeline });
-      const bucket = timeline.get(period) ?? {
+      const bucket: ChannelCounts<UsageChannelBucket> = timeline.get(period) ?? {
         period,
         attempts: 0,
         successes: 0,
@@ -157,7 +167,12 @@ export const readModelChannels = Effect.fn("UsageService.readModelChannels")(fun
       channel.elapsedMs += entry.elapsedMs;
       for (const counts of [channel, bucket]) {
         counts.attempts++;
-        if (entry.success) counts.successes++;
+        if (entry.success) {
+          counts.successes++;
+        } else {
+          counts.failures ??= { ...EMPTY_CHANNEL_FAILURES };
+          counts.failures[isFailure(entry.failure) ? entry.failure : "unknown"]++;
+        }
         if (entry.firstOutputMs !== undefined) {
           counts.firstOutputMs = (counts.firstOutputMs ?? 0) + entry.firstOutputMs;
           counts.outputs = (counts.outputs ?? 0) + 1;
