@@ -10,7 +10,12 @@ import {
   type KnowledgeChange,
   type KnowledgeSnapshot,
 } from "@t3tools/contracts";
-import { readKnowledge, writeKnowledge, type KnowledgeScope } from "./ProjectKnowledge.ts";
+import {
+  readKnowledge,
+  readTaskList,
+  writeKnowledge,
+  type KnowledgeScope,
+} from "./ProjectKnowledge.ts";
 import { taskTeamReady } from "./KnowledgeAccess.ts";
 
 async function fixture(cleanup: (fn: () => Promise<void>) => void) {
@@ -43,6 +48,65 @@ function find(snapshot: KnowledgeSnapshot, title: string) {
 }
 
 describe("project todo task authorization and dependencies", () => {
+  it("links only project documents without changing task history or copying private links into the repository", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const task = find(
+      await save(scope, { type: "create", fields: { kind: "todo", title: "Fix layout" } }),
+      "Fix layout",
+    );
+    const key = { type: "task", id: task.id } as const;
+    const note = find(
+      await save(scope, { type: "create", fields: { kind: "note", title: "Brief" } }),
+      "Brief",
+    );
+    const link = { ...key, action: "document", documentId: note.id, linked: true } as const;
+    await expect(save(scope, link, "agent")).rejects.toThrow("access denied");
+    await expect(save(scope, { ...link, documentId: task.id })).rejects.toThrow("unavailable");
+    const other = { ...scope, projectId: ProjectId.make("other") };
+    const foreign = find(
+      await save(other, { type: "create", fields: { kind: "decision", title: "Other" } }),
+      "Other",
+    );
+    await expect(save(scope, { ...link, documentId: foreign.id })).rejects.toThrow("unavailable");
+    await save(scope, { type: "settings", repositoryEnabled: true });
+    await save(scope, { ...key, action: "note", text: "Work in progress" });
+    await save(scope, link);
+    await save(scope, link);
+    const linked = await readKnowledge(scope);
+    expect(find(linked, "Fix layout").task?.documentIds).toEqual([note.id]);
+    const unlinked = await save(scope, { ...link, linked: false });
+    expect(find(unlinked, "Brief").id).toBe(note.id);
+    expect(find(unlinked, "Fix layout").task?.documentIds).toEqual([]);
+    const planned = {
+      ...key,
+      action: "saveResult",
+      kind: "decision",
+      title: "Use safe areas",
+      body: "Keep the footer visible",
+    } as const;
+    await expect(save(scope, planned, "agent")).rejects.toThrow("access denied");
+    await expect(writeKnowledge(scope, linked.revision, planned, "user")).rejects.toThrow(
+      "changed",
+    );
+    const saved = await save(scope, planned);
+    const result = find(saved, planned.title);
+    expect(result.body).toBe(planned.body);
+    expect(find(saved, task.title).task).toEqual({
+      ...find(unlinked, task.title).task,
+      documentIds: [result.id],
+    });
+    const shared = await Fs.readFile(
+      Path.join(scope.workspaceRoot, ".cox", "notes-todos.json"),
+      "utf8",
+    );
+    expect(shared).not.toContain(result.id);
+    expect(shared).not.toContain(planned.body);
+    const after = await save(scope, { type: "delete", id: result.id });
+    expect(find(after, task.title).task?.documentIds).toEqual([]);
+  });
+
   it("keeps workflow binding inert and attributes the same run to at most one task", async ({
     onTestFinished,
   }) => {
@@ -159,6 +223,18 @@ describe("project todo task authorization and dependencies", () => {
     expect(item.task?.notes).toMatchObject([{ text: note.text }]);
     expect(item.task?.executions).toMatchObject([{ request, messageId: "m" }]);
     expect(item.task?.executions).toHaveLength(1);
+    await save(scope, { type: "create", fields: { kind: "note", title: "Private document" } });
+    expect(await readTaskList(scope)).toEqual([
+      {
+        id,
+        title: fields.title,
+        done: false,
+        priority: "normal",
+        plan: null,
+        blocked: false,
+        task: { executions: [{ threadId: turn.threadId, messageId: "m" }] },
+      },
+    ]);
   });
   it("denies every task action to the agent while the user keeps control", async ({
     onTestFinished,

@@ -10,6 +10,7 @@ import {
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "~/i18n";
+import { SaveTaskResult } from "./SaveTaskResult";
 import { randomUUID } from "~/lib/utils";
 import { useEnvironmentScope } from "~/state/session";
 import { Button } from "../ui/button";
@@ -440,6 +441,13 @@ export function TaskCollaboration({
       )}
       {records.toReversed().map((record) => {
         const detail = details.get(record.id);
+        const output = detail?.run.result;
+        const text =
+          output == null
+            ? ""
+            : typeof output === "string"
+              ? output
+              : JSON.stringify(output, null, 2);
         return (
           <article key={record.id} className="grid min-w-0 gap-1 border-b py-2">
             <button
@@ -464,12 +472,13 @@ export function TaskCollaboration({
                   </p>
                 </details>
               ))}
-            {detail?.run.result != null && (
-              <p className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere">
-                {typeof detail.run.result === "string"
-                  ? detail.run.result
-                  : JSON.stringify(detail.run.result, null, 2)}
-              </p>
+            {text && (
+              <>
+                <p className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere">{text}</p>
+                <div>
+                  <SaveTaskResult section={section} task={todo} text={text} />
+                </div>
+              </>
             )}
           </article>
         );

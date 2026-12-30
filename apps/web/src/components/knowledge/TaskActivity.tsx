@@ -33,6 +33,8 @@ import { knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { linkKnowledgeExecution } from "./useProjectKnowledge";
 import { TaskCollaboration } from "./TaskCollaboration";
+import { SaveTaskResult } from "./SaveTaskResult";
+import { useTaskText } from "./taskViewState";
 
 type Props = {
   section: KnowledgeSectionProps;
@@ -56,12 +58,13 @@ const statuses = {
 
 function Turn({
   section,
+  todo,
   turn,
   open,
   reply,
   attach,
   attached,
-}: Pick<Props, "section" | "open"> & {
+}: Props & {
   turn: TaskExecution;
   reply: () => void;
   attach: (text: string) => void;
@@ -132,6 +135,17 @@ function Turn({
               {t("Reply")}
             </Button>
           )}
+          {answer && !answer.streaming && (
+            <SaveTaskResult
+              section={section}
+              task={todo}
+              text={answer.text}
+              source={{
+                threadId: turn.threadId,
+                messageId: "messageId" in answer ? answer.messageId : answer.id,
+              }}
+            />
+          )}
           {answer && !answer.streaming && section.canWrite && (
             <label className="flex min-h-10 items-center gap-1 text-xs">
               <input
@@ -172,7 +186,9 @@ export function TaskActivity({
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const start = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  const [text, setText] = useState("");
+  const [text, setText] = useTaskText(
+    JSON.stringify(["message", environmentId, projectId, todo.id]),
+  );
   const [target, setTarget] = useState("");
   const [model, setModel] = useState("");
   const [reply, setReply] = useState<ThreadId | null>(null);
@@ -544,6 +560,7 @@ export function TaskActivity({
             <Turn
               key={JSON.stringify([item.turn.threadId, item.turn.messageId])}
               section={section}
+              todo={todo}
               turn={item.turn}
               attached={handoff.has(item.turn.messageId)}
               attach={(answer) =>
@@ -566,6 +583,7 @@ export function TaskActivity({
                 {t("Note")} · {new Date(item.at).toLocaleString()}
               </p>
               <p className="whitespace-pre-wrap wrap-anywhere">{item.note}</p>
+              <SaveTaskResult section={section} task={todo} text={item.note} />
             </article>
           ),
         )}

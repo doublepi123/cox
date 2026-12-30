@@ -54,6 +54,13 @@ export function createProjectKnowledgeAtoms<R, E>(
   });
   const query = (environmentId: EnvironmentId, projectId: ProjectId) =>
     read({ environmentId, input: { projectId } });
+  const taskList = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:projects:task-list",
+    tag: WS_METHODS.projectsTaskList,
+    staleTimeMs: 5_000,
+    idleTtlMs: 15_000,
+    refreshIntervalMs: 30_000,
+  });
   const write = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:projects:knowledge-write",
     tag: WS_METHODS.projectsKnowledgeWrite,
@@ -65,6 +72,7 @@ export function createProjectKnowledgeAtoms<R, E>(
   return {
     maintenance,
     query,
+    taskList,
     mutation,
     writePermission: write.permissionAtom,
     async refresh(
@@ -101,6 +109,7 @@ export function createProjectKnowledgeAtoms<R, E>(
           throw Cause.squash(result.cause);
         }
         registry.set(atom, { saving: false, error: null, saved: result.value });
+        registry.refresh(taskList({ environmentId, input: { projectId } }));
         return result.value;
       } finally {
         registry.refresh(query(environmentId, projectId));

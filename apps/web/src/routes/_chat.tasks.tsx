@@ -7,11 +7,28 @@ import { TaskCenter } from "../components/knowledge/TaskCenter";
 const environment = Schema.decodeUnknownOption(EnvironmentId);
 const project = Schema.decodeUnknownOption(ProjectId);
 
+type TaskSearch = {
+  readonly env?: EnvironmentId | undefined;
+  readonly project?: ProjectId | undefined;
+  readonly task?: string | undefined;
+  readonly all?: boolean | undefined;
+  readonly plan?: string | undefined;
+  readonly compose?: boolean | undefined;
+  readonly inbox?: boolean | undefined;
+  readonly sourceDocument?: string | undefined;
+};
+
 export const Route = createFileRoute("/_chat/tasks")({
-  validateSearch: (raw: Record<string, unknown>) => ({
+  validateSearch: (raw: Record<string, unknown>): TaskSearch => ({
     env: Option.getOrUndefined(environment(raw.env)),
     project: Option.getOrUndefined(project(raw.project)),
     task: typeof raw.task === "string" && raw.task ? raw.task : undefined,
+    all: raw.all === true || undefined,
+    plan: typeof raw.plan === "string" && raw.plan ? raw.plan : undefined,
+    compose: raw.compose === true || undefined,
+    inbox: raw.inbox === true || undefined,
+    sourceDocument:
+      typeof raw.sourceDocument === "string" && raw.sourceDocument ? raw.sourceDocument : undefined,
   }),
   component: TaskCenter,
 });

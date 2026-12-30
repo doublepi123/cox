@@ -1,4 +1,4 @@
-import { Outlet, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Outlet, createFileRoute, useRouter } from "@tanstack/react-router";
 import { useServerPreviewSessions } from "../components/preview/usePreviewSession";
 import { usePrimaryEnvironmentId } from "../state/environments";
 
@@ -29,19 +29,28 @@ function MainChatRouteLayout() {
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
   const attentionOpen = useAttention((state) => state.open);
   const tasks = useTaskCenter((state) => state.target);
-  const navigate = useNavigate();
+  const router = useRouter();
   useEffect(() => {
     if (!tasks || useTaskCenter.getState().target !== tasks) return;
     useTaskCenter.setState({ target: null });
-    void navigate({
+    const { pathname, search } = router.state.location;
+    const sameProject =
+      pathname === "/tasks" &&
+      search.env === tasks.environmentId &&
+      search.project === tasks.projectId;
+    if (sameProject && tasks.entryId && search.task === tasks.entryId && !tasks.inbox) return;
+    void router.navigate({
       to: "/tasks",
       search: {
         env: tasks.environmentId,
         project: tasks.projectId ?? undefined,
         task: tasks.entryId,
+        plan: tasks.planId ?? (sameProject && tasks.entryId ? search.plan : undefined),
+        inbox: tasks.inbox,
+        sourceDocument: tasks.sourceDocument,
       },
     });
-  }, [tasks, navigate]);
+  }, [tasks, router]);
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (

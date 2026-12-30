@@ -31,6 +31,13 @@ import { invalidateReviews } from "./pendingReviews";
 const knowledge = createProjectKnowledgeAtoms(connectionAtomRuntime);
 export const maintenance = knowledge.maintenance;
 export const projectKnowledgeQuery = knowledge.query;
+export const projectTaskList = knowledge.taskList;
+
+export function useTaskWritePermission(environmentId: EnvironmentId) {
+  const readable = useKnowledgeReadPermission(environmentId);
+  const writable = useAtomValue(knowledge.writePermission(environmentId));
+  return readable && writable;
+}
 
 let linking = Promise.resolve();
 

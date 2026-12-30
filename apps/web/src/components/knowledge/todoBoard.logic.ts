@@ -1,5 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { KnowledgeEntry } from "@t3tools/contracts";
+import type { KnowledgeEntry, ProjectTaskSummary } from "@t3tools/contracts";
 
 export const todoBoardOrder = ["todo", "running", "needsYou", "done"] as const;
 export type TodoBoardColumnId = (typeof todoBoardOrder)[number];
@@ -43,7 +43,7 @@ export function todoBoardThreadState(
 }
 
 export function todoBoardColumn(
-  todo: KnowledgeEntry,
+  todo: Pick<KnowledgeEntry | ProjectTaskSummary, "done" | "task">,
   input: {
     readonly blocked: string[];
     readonly thread: TodoBoardThreadStatus | null;
@@ -67,15 +67,22 @@ export interface TodoBoardInput {
 
 export function todoBoardColumnOf(todo: KnowledgeEntry, input: TodoBoardInput): TodoBoardColumnId {
   const threads = input.executionThreads(todo);
-  const statuses = threads.map(input.threadStatus);
+  return columnForTask(todo, threads.map(input.threadStatus), input.blockers.get(todo.id) ?? []);
+}
+
+export function columnForTask(
+  todo: KnowledgeEntry | ProjectTaskSummary,
+  statuses: readonly (TodoBoardThreadStatus | null)[],
+  blocked: string[],
+) {
   const thread =
     statuses.find((item) => todoBoardThreadState(item) === "needsYou") ??
     statuses.find((item) => todoBoardThreadState(item) === "working") ??
     null;
   return todoBoardColumn(todo, {
-    blocked: input.blockers.get(todo.id) ?? [],
+    blocked,
     thread,
-    hasExecutionThread: threads.length > 0,
+    hasExecutionThread: statuses.length > 0,
   });
 }
 

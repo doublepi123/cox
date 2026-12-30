@@ -150,6 +150,8 @@ export function makeValidateKnowledgeChange<R>(
       yield* validateThread(projectId, change.threadId);
     } else if (change.type === "task") {
       if (change.action === "assign") yield* validateThread(projectId, change.threadId);
+      if (change.action === "saveResult" && change.source)
+        yield* validateThread(projectId, change.source.threadId);
       if (change.action === "references") {
         for (const link of change.links) {
           if (link.kind !== "workflowRun" && !link.threadId) {

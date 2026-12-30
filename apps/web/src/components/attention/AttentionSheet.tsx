@@ -46,18 +46,18 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
     (button ?? container).focus({ preventScroll: true });
     useAttention.setState({ resume: null });
   }, [resume, selection, rows.length]);
-  const leaveQueue = () =>
+  const leaveQueue = (key = selection?.key) =>
     useAttention.setState({
       open: false,
       returning: true,
       environmentId,
-      resume: selection ? { key: selection.key, top: scroll.current } : null,
+      resume: key ? { key, top: scroll.current } : null,
     });
   const active = rows.find((item) => item.key === selection?.key);
   const archivedRun = selection ? archived.get(selection.key) : undefined;
   const hasNext = rows.some((item) => item.key !== selection?.key);
-  const openThread = (ref: ScopedThreadRef) => {
-    leaveQueue();
+  const openThread = (ref: ScopedThreadRef, key?: string) => {
+    leaveQueue(key);
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
   const choose = (key: string) => {
@@ -73,15 +73,20 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
     else setSelection(null);
   };
   const openSource = (item: AttentionItem) => {
-    if (item.kind === "thread") return openThread(item.ref);
+    if (item.kind === "thread") return openThread(item.ref, item.key);
+    leaveQueue(item.key);
     if (item.kind === "review") {
-      leaveQueue();
-      openTasks({ environmentId, projectId: item.projectId, entryId: item.id });
+      openTasks({ environmentId, projectId: item.projectId, entryId: item.id, inbox: true });
       return;
     }
-    leaveQueue();
     void navigate({ to: "/workflows", search: { env: environmentId, run: item.runId } });
   };
+  const sourceLabel = (item: AttentionItem) =>
+    item.kind === "review"
+      ? t("Review result")
+      : item.kind === "thread"
+        ? t("Open thread")
+        : t("Open run");
   return (
     <Sheet
       open
@@ -137,21 +142,27 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
                 </p>
               )}
               {rows.map((item) => (
-                <button
-                  key={item.key}
-                  data-key={item.key}
-                  type="button"
-                  className="grid w-full gap-1 rounded-md px-2 py-3 text-start text-sm hover:bg-accent aria-pressed:bg-muted"
-                  aria-pressed={active?.key === item.key}
-                  onClick={() => choose(item.key)}
-                >
-                  <span className="truncate text-xs text-muted-foreground">
-                    {projects.find((p) => p.id === item.projectId)?.title ?? t("Workflow")} ·{" "}
-                    {item.label} ·{" "}
-                    <time dateTime={item.at}>{new Date(item.at).toLocaleString()}</time>
-                  </span>
-                  <span className="wrap-anywhere">{item.title}</span>
-                </button>
+                <div key={item.key} className="flex min-w-0 items-center gap-1">
+                  <button
+                    data-key={item.key}
+                    type="button"
+                    className="grid min-w-0 flex-1 gap-1 rounded-md px-2 py-3 text-start text-sm hover:bg-accent aria-pressed:bg-muted"
+                    aria-pressed={active?.key === item.key}
+                    onClick={() => choose(item.key)}
+                  >
+                    <span className="truncate text-xs text-muted-foreground">
+                      {projects.find((p) => p.id === item.projectId)?.title ?? t("Workflow")} ·{" "}
+                      {item.label} ·{" "}
+                      <time dateTime={item.at}>{new Date(item.at).toLocaleString()}</time>
+                    </span>
+                    <span className="wrap-anywhere">{item.title}</span>
+                  </button>
+                  {!selection && online && (
+                    <Button size="sm-touch" variant="outline" onClick={() => openSource(item)}>
+                      {sourceLabel(item)}
+                    </Button>
+                  )}
+                </div>
               ))}
             </div>
             {selection && (
@@ -205,11 +216,7 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
                       </p>
                     )}
                     <Button variant="outline" size="sm-touch" onClick={() => openSource(active)}>
-                      {active.kind === "review"
-                        ? t("Review result")
-                        : active.kind === "thread"
-                          ? t("Open thread")
-                          : t("Open run")}
+                      {sourceLabel(active)}
                     </Button>
                     {active.kind === "workflow" && active.run && (
                       <WorkflowArchiveButton environmentId={environmentId} run={active.run} />

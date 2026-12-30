@@ -23,6 +23,9 @@ import { knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { TaskUsage } from "./TaskUsage";
 import { TaskActivity } from "./TaskActivity";
+import { TaskPlan } from "./TaskPlan";
+import { TaskDocuments } from "./TaskDocuments";
+import { useTaskScroll } from "./taskViewState";
 import { taskWorkflowTurns } from "./taskUsage.logic";
 import type { KnowledgeActions } from "./useKnowledgeActions";
 import { executionKeys, useTaskActivity } from "./useTaskActivity";
@@ -33,13 +36,15 @@ type Props = {
   actions: KnowledgeActions;
   onBack: () => void;
   editor: ReactNode;
+  tab: number;
+  setTab: (index: number) => void;
 };
 
 const field =
   "min-h-9 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm max-sm:min-h-11";
 const row = "flex flex-wrap items-center gap-2";
 
-export function TodoTaskDetails({ section, todo, actions, onBack, editor }: Props) {
+export function TodoTaskDetails({ section, todo, actions, onBack, editor, tab, setTab }: Props) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { environmentId, projectId, canWrite, data, mutate } = section;
@@ -72,7 +77,7 @@ export function TodoTaskDetails({ section, todo, actions, onBack, editor }: Prop
   const [destination, setDestination] = useState("");
   const [candidate, setCandidate] = useState("");
   const [historical, setHistorical] = useState("");
-  const [tab, setTab] = useState(section.taskTools && !todo.task?.submittedAt ? 3 : 0);
+  const scroll = useTaskScroll(JSON.stringify(["task", environmentId, projectId, todo.id, tab]));
   const links = task?.references ?? [];
   const details = useAtomValue(
     useMemo(
@@ -157,7 +162,7 @@ export function TodoTaskDetails({ section, todo, actions, onBack, editor }: Prop
   const submitting = Boolean(task?.submittedAt);
   const open = (threadId: ThreadId, messageId?: string) => actions.openThread(threadId, messageId);
   return (
-    <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3 text-sm">
+    <div ref={scroll} className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3 text-sm">
       <div className={row}>
         <Button variant="ghost" size="sm-touch" onClick={onBack}>
           {t("Back")}
@@ -212,6 +217,18 @@ export function TodoTaskDetails({ section, todo, actions, onBack, editor }: Prop
       {tab === 0 && (
         <div className="grid gap-4">
           {todo.body && <p className="whitespace-pre-wrap wrap-anywhere">{todo.body}</p>}
+          <TaskPlan
+            task={todo}
+            section={section}
+            disabled={busy}
+            save={(planId) =>
+              void save({
+                type: "update",
+                id: todo.id,
+                fields: { kind: "todo", title: todo.title, planId },
+              })
+            }
+          />
           {todo.source && (
             <Button
               size="sm-touch"
@@ -317,6 +334,14 @@ export function TodoTaskDetails({ section, todo, actions, onBack, editor }: Prop
           {inFlight && (
             <p className="text-muted-foreground">{t("Wait for active work before accepting.")}</p>
           )}
+          <TaskDocuments
+            task={todo}
+            section={section}
+            disabled={busy}
+            save={(documentId, linked) =>
+              void save({ ...base, action: "document", documentId, linked })
+            }
+          />
           <h3 className="border-t pt-3 font-medium">{t("Execution evidence")}</h3>
           {!executions.length && <p className="text-muted-foreground">{t("No recorded turns")}</p>}
           {executions.map(({ threadId, messageId }) => (

@@ -453,6 +453,7 @@ import {
   KnowledgeError,
   KnowledgeReadInput,
   KnowledgeSnapshot,
+  ProjectTaskSummary,
   KnowledgeWriteInput,
   MemoryMaintenanceInput,
   MemoryMaintenanceState,
@@ -466,6 +467,7 @@ export const WS_METHODS = {
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
   projectsKnowledgeRead: "projects.knowledgeRead",
+  projectsTaskList: "projects.taskList",
   projectsPendingReviews: "projects.pendingReviews",
   projectsKnowledgeWrite: "projects.knowledgeWrite",
   projectsMemoryMaintenance: "projects.memoryMaintenance",
@@ -1438,6 +1440,12 @@ const WsProjectsMemoryMaintenanceRpc = Rpc.make(WS_METHODS.projectsMemoryMainten
 const WsProjectsKnowledgeReadRpc = Rpc.make(WS_METHODS.projectsKnowledgeRead, {
   payload: KnowledgeReadInput,
   success: KnowledgeSnapshot,
+  error: KnowledgeRpcError,
+});
+
+const WsProjectsTaskListRpc = Rpc.make(WS_METHODS.projectsTaskList, {
+  payload: KnowledgeReadInput,
+  success: Schema.Array(ProjectTaskSummary),
   error: KnowledgeRpcError,
 });
 
@@ -2502,6 +2510,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsKnowledgeReadRpc,
+  WsProjectsTaskListRpc,
   WsProjectsPendingReviewsRpc,
   WsProjectsKnowledgeWriteRpc,
   WsProjectsMemoryMaintenanceRpc,

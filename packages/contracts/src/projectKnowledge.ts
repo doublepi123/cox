@@ -146,6 +146,7 @@ export const KnowledgeTodoTask = knowledgeStruct({
   rejectReason: Schema.optionalKey(TaskReason),
   budget: Schema.optionalKey(knowledgeStruct({ softTokenLimit: TokenLimit })),
   references: Schema.optionalKey(TaskLinks),
+  documentIds: Schema.optionalKey(EntryIds),
   executions: Schema.optionalKey(Schema.Array(TaskExecution).check(Schema.isMaxLength(maxEntries))),
   history: Schema.optionalKey(
     Schema.Array(
@@ -183,6 +184,21 @@ export const KnowledgeEntry = knowledgeStruct({
   task: Schema.optionalKey(KnowledgeTodoTask),
 });
 export type KnowledgeEntry = typeof KnowledgeEntry.Type;
+
+export const ProjectTaskSummary = knowledgeStruct({
+  id: EntryId,
+  title: KnowledgeEntry.fields.title,
+  priority: KnowledgeEntry.fields.priority,
+  done: Schema.Boolean,
+  blocked: Schema.Boolean,
+  plan: Schema.NullOr(KnowledgeEntry.fields.title),
+  task: knowledgeStruct({
+    submittedAt: Schema.optionalKey(Timestamp),
+    executions: Schema.optionalKey(Schema.Array(knowledgeStruct(TurnRef))),
+    runs: Schema.optionalKey(Schema.Array(knowledgeStruct({ id: TaskMessage }))),
+  }),
+});
+export type ProjectTaskSummary = typeof ProjectTaskSummary.Type;
 
 export const KnowledgeFields = knowledgeStruct({
   kind: KnowledgeKind,
@@ -233,6 +249,20 @@ export const KnowledgeChange = Schema.Union([
   }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("release"), messageId: TaskMessage }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("note"), text: TaskReason }),
+  knowledgeStruct({
+    ...TaskKey,
+    action: Schema.Literal("document"),
+    documentId: EntryId,
+    linked: Schema.Boolean,
+  }),
+  knowledgeStruct({
+    ...TaskKey,
+    action: Schema.Literal("saveResult"),
+    kind: Schema.Literals(["note", "decision"]),
+    title: KnowledgeEntry.fields.title,
+    body: KnowledgeEntry.fields.body.check(Schema.isMinLength(1), isNonBlank),
+    source: Schema.optionalKey(KnowledgeSource),
+  }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literals(["submit", "approve", "reopen"]) }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("reject"), reason: TaskReason }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("acceptance"), enabled: Schema.Boolean }),

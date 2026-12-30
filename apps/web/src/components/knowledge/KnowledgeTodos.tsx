@@ -48,6 +48,7 @@ import { TodoTaskDetails } from "./TodoTaskDetails";
 import { TaskDispatchDialog } from "./TaskDispatchDialog";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
 import { executionKeys, useTaskActivity } from "./useTaskActivity";
+import { useTaskScroll } from "./taskViewState";
 import { type KnowledgeActions, useKnowledgeActions } from "./useKnowledgeActions";
 
 const Draft = Schema.Struct({
@@ -64,7 +65,8 @@ const View = Schema.Literals(["list", "board"]);
 const StoredView = Schema.NullOr(View);
 type TodoDraft = Omit<typeof Draft.Type, "version">;
 type RunAction = (action: () => Promise<unknown>) => Promise<boolean>;
-type TodoFilter = "all" | "ready" | "blocked" | "done";
+const Filter = Schema.Literals(["all", "ready", "blocked", "done"]);
+type TodoFilter = typeof Filter.Type;
 
 function Picker<T extends string>({
   label,
@@ -161,7 +163,7 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
       title: "",
       body: "",
       priority: "normal",
-      planId: null,
+      planId: section.planId ?? null,
       dependsOn: [],
       updatedAt: "",
     };
@@ -289,6 +291,7 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
                       kind: "todo",
                       title: currentThread.title.trim().slice(0, 240) || t("Current thread"),
                       threadId: currentThread.id,
+                      ...(section.planId ? { planId: section.planId } : {}),
                     },
                   },
                   section.data.revision,
@@ -646,7 +649,9 @@ export function KnowledgeTodosView({
   actions: KnowledgeActions;
 }) {
   const { t } = useTranslation();
-  const [filter, setFilter] = useState<TodoFilter>("all");
+  const scope = JSON.stringify([section.environmentId, section.projectId, section.planId]);
+  const [filter, setFilter] = useLocalStorage(`cox.tasks.filter.${scope}`, "all", Filter);
+  const scroll = useTaskScroll(`${scope}.${filter}`);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sensors = useSensors(
@@ -656,15 +661,13 @@ export function KnowledgeTodosView({
     }),
   );
   const { data, query, canWrite, saving, mutate } = section;
-  const { todos, plans, byId, blockers, completed } = useMemo(() => {
+  const { todos, plans, byId, blockers } = useMemo(() => {
     const todos = data.entries.filter((item) => item.kind === "todo");
     const plans = new Map<string, KnowledgeEntry>();
     for (const entry of data.entries) if (entry.kind === "plan") plans.set(entry.id, entry);
     const byId = new Map(todos.map((item) => [item.id, item]));
     const blockers = new Map<string, string[]>();
-    let completed = 0;
     for (const todo of todos) {
-      if (todo.done) completed++;
       if (!todo.dependsOn.length) continue;
       const waiting = [];
       for (const id of todo.dependsOn) {
@@ -673,22 +676,35 @@ export function KnowledgeTodosView({
       }
       if (waiting.length) blockers.set(todo.id, waiting);
     }
-    return { todos, plans, byId, blockers, completed };
+    return { todos, plans, byId, blockers };
   }, [data.entries]);
+  const planId = section.planId;
+  const scoped = useMemo(
+    () => (planId ? todos.filter((item) => item.planId === planId) : todos),
+    [todos, planId],
+  );
+  const completed = scoped.filter((item) => item.done).length;
+  const [storedView, setView] = useLocalStorage(
+    `cox.knowledge.todoView.${JSON.stringify([section.environmentId, section.projectId])}`,
+    null,
+    StoredView,
+  );
+  const view = storedView ?? "list";
+  const appliedFilter = view === "list" ? filter : "all";
   const term = query.trim().toLowerCase();
   const visible = useMemo(() => {
-    if (filter === "all" && !term) return todos;
-    return todos.filter((todo) => {
+    if (appliedFilter === "all" && !term) return scoped;
+    return scoped.filter((todo) => {
       const status = todo.done ? "done" : blockers.has(todo.id) ? "blocked" : "ready";
       return (
-        (filter === "all" || status === filter) &&
+        (appliedFilter === "all" || status === appliedFilter) &&
         (!term ||
           todo.title.toLowerCase().includes(term) ||
           todo.body.toLowerCase().includes(term) ||
           todo.category.toLowerCase().includes(term))
       );
     });
-  }, [todos, blockers, filter, term]);
+  }, [scoped, blockers, appliedFilter, term]);
   const busy = pending || saving;
   const run: RunAction = async (action) => {
     if (!canWrite || busy) return false;
@@ -708,18 +724,14 @@ export function KnowledgeTodosView({
   const context = { section, todos, plans, busy, run, dispatch: setDispatch };
   const visibleIds = useMemo(() => visible.map((todo) => todo.id), [visible]);
   const title = (id: string | number) => byId.get(String(id))?.title ?? "";
-  const [storedView, setView] = useLocalStorage(
-    `cox.knowledge.todoView.${JSON.stringify([section.environmentId, section.projectId])}`,
-    null,
-    StoredView,
-  );
-  const view = storedView ?? "list";
   const shells = useTaskActivity(section.environmentId, section.projectId, todos);
   const [detailTarget, setDetailTarget] = useState<string | null>(null);
+  const [tab, setTab] = useState<{ id: string; index: number } | null>(null);
   const [quick, setQuick] = useState(false);
   const target = section.showTask ? section.taskId : detailTarget;
   const detail = target ? byId.get(target) : undefined;
   const show = (id: string | undefined) => {
+    setTab(null);
     if (section.showTask) section.showTask(id);
     else setDetailTarget(id ?? null);
   };
@@ -752,7 +764,27 @@ export function KnowledgeTodosView({
           </div>
         )}
         {canWrite && (!section.taskTools || quick) && <TodoEditor context={context} />}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {section.showPlan && (plans.size > 0 || planId) && (
+            <select
+              aria-label={t("Filter by plan")}
+              value={planId ?? ""}
+              className="min-h-9 min-w-0 max-w-full truncate rounded-md border bg-background px-2 text-sm max-sm:min-h-11 max-sm:w-full sm:max-w-60"
+              onChange={(e) => section.showPlan?.(e.target.value || undefined)}
+            >
+              <option value="">{t("All plans")}</option>
+              {planId && !plans.has(planId) && (
+                <option value={planId} disabled>
+                  {t("Plan unavailable")}
+                </option>
+              )}
+              {Array.from(plans.values(), (plan) => (
+                <option value={plan.id} key={plan.id}>
+                  {plan.title}
+                </option>
+              ))}
+            </select>
+          )}
           <div className="w-36 max-w-full">
             {view === "list" ? (
               <Picker<TodoFilter>
@@ -770,12 +802,12 @@ export function KnowledgeTodosView({
               <span className="text-xs text-muted-foreground tabular-nums">
                 {t("{done} of {total} completed", {
                   done: completed,
-                  total: todos.length,
+                  total: scoped.length,
                 })}
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="ms-auto flex items-center gap-2">
             <ToggleGroup
               size="touch"
               aria-label={t("Task view")}
@@ -797,7 +829,7 @@ export function KnowledgeTodosView({
               <span className="text-xs text-muted-foreground tabular-nums max-sm:hidden">
                 {t("{done} of {total} completed", {
                   done: completed,
-                  total: todos.length,
+                  total: scoped.length,
                 })}
               </span>
             )}
@@ -826,6 +858,14 @@ export function KnowledgeTodosView({
                 section={section}
                 todo={detail}
                 actions={actions}
+                tab={
+                  tab?.id === detail.id
+                    ? tab.index
+                    : section.taskTools && !detail.task?.submittedAt
+                      ? 3
+                      : 0
+                }
+                setTab={(index) => setTab({ id: detail.id, index })}
                 onBack={close}
                 editor={
                   canWrite && section.selectedId === detail.id ? (
@@ -844,13 +884,14 @@ export function KnowledgeTodosView({
           </SheetPopup>
         </Sheet>
       )}
-      {dispatch !== undefined && (
+      {(dispatch !== undefined || (section.compose && canWrite)) && (
         <TaskDispatchDialog
-          entry={dispatch}
+          entry={dispatch ?? null}
           section={section}
           canWorktree={actions.canWorktree}
           close={() => {
             setDispatch(undefined);
+            if (section.compose) section.onComposed?.();
             if (!dispatch) setFilter("all");
           }}
         />
@@ -860,7 +901,7 @@ export function KnowledgeTodosView({
           onDispatch={setDispatch}
           section={section}
           actions={actions}
-          todos={term ? visible : todos}
+          todos={term ? visible : scoped}
           blockers={blockers}
           executionThreads={executionKeys}
           threadStatus={(id) => shells.get(id) ?? null}
@@ -869,7 +910,7 @@ export function KnowledgeTodosView({
           onOpenDetails={(todo) => show(todo.id)}
         />
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {visible.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
               {term || filter !== "all" ? t("No matching tasks") : t("No tasks yet")}

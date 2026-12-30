@@ -3,7 +3,7 @@ import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { getLanguage, translateCurrent, useTranslation } from "../i18n";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import { EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import {
   dropThreadContext,
@@ -1216,8 +1216,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
   const onTasksPage = useLocation({ select: (location) => location.pathname === "/tasks" });
+  const tasksEnvironment = useLocation({
+    select: (location) => (location.pathname === "/tasks" ? location.search.env : undefined),
+  });
   const taskEnvironment =
-    routeThreadRef?.environmentId ?? routeDraftThread?.environmentId ?? primaryEnvironmentId;
+    routeThreadRef?.environmentId ??
+    routeDraftThread?.environmentId ??
+    (tasksEnvironment ? EnvironmentId.make(tasksEnvironment) : primaryEnvironmentId);
   const canReadTasks = useEnvironmentScope(
     isGuestPage() ? null : taskEnvironment,
     AuthFilesystemReadScope,

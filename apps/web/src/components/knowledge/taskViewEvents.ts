@@ -5,6 +5,9 @@ type TaskTarget = {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly entryId?: string;
+  readonly planId?: string;
+  readonly inbox?: boolean;
+  readonly sourceDocument?: string;
 };
 
 export const useTaskCenter = create<{

@@ -292,7 +292,12 @@ import {
   resolveKnowledgeScope,
   validateKnowledgeChange,
 } from "./project/KnowledgeAccess.ts";
-import { readKnowledge, readPendingReviews, writeKnowledge } from "./project/ProjectKnowledge.ts";
+import {
+  readKnowledge,
+  readPendingReviews,
+  readTaskList,
+  writeKnowledge,
+} from "./project/ProjectKnowledge.ts";
 import { maintainProject, memoryRuntimeFor } from "./project/MemoryMaintenance.ts";
 import { ModelServiceGateway } from "./modelServices/ModelServiceGateway.ts";
 import * as ModelServicePlugins from "./modelServices/plugins.ts";
@@ -3932,6 +3937,13 @@ export const layerWsRpc = (
               ),
             { concurrency: 4 },
           ).pipe(Effect.provide(knowledgeContext)),
+        [WS_METHODS.projectsTaskList]: ({ projectId }) =>
+          resolveKnowledgeScope(projectId).pipe(
+            Effect.flatMap((scope) =>
+              Effect.tryPromise({ try: () => readTaskList(scope), catch: knowledgeStoreError }),
+            ),
+            Effect.provide(knowledgeContext),
+          ),
         [WS_METHODS.projectsKnowledgeRead]: ({ projectId }) =>
           Effect.gen(function* () {
             const scope = yield* resolveKnowledgeScope(projectId);

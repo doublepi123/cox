@@ -205,11 +205,16 @@ describe("RPC scope middleware", () => {
 it.effect("denies project knowledge to thread operators and prevents read-only edits", () =>
   Effect.gen(function* () {
     const read = WS_METHODS.projectsKnowledgeRead;
+    const list = WS_METHODS.projectsTaskList;
     const write = WS_METHODS.projectsKnowledgeWrite;
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
-        (method): method is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof read | typeof write> =>
-          method !== read && method !== write,
+        (
+          method,
+        ): method is Exclude<
+          keyof typeof RPC_REQUIRED_SCOPES,
+          typeof read | typeof write | typeof list
+        > => method !== read && method !== write && method !== list,
       ),
     );
     const projectId = ProjectId.make("project-1");
@@ -226,6 +231,7 @@ it.effect("denies project knowledge to thread operators and prevents read-only e
         Effect.provide(
           Layer.mergeAll(
             group.toLayerHandler(read, () => Effect.succeed(snapshot)),
+            group.toLayerHandler(list, () => Effect.succeed([])),
             group.toLayerHandler(write, () => Effect.succeed(snapshot)),
             RpcAuthorization.layer([
               AuthOrchestrationReadScope,
@@ -236,11 +242,16 @@ it.effect("denies project knowledge to thread operators and prevents read-only e
         ),
       );
     const threadClient = yield* clientFor(false);
+    expect(yield* threadClient[list]({ projectId }).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthFilesystemReadScope,
+    });
     expect(yield* threadClient[read]({ projectId }).pipe(Effect.flip)).toMatchObject({
       _tag: "EnvironmentAuthorizationError",
       requiredPermission: AuthFilesystemReadScope,
     });
     const reader = yield* clientFor(true);
+    expect(yield* reader[list]({ projectId })).toEqual([]);
     expect(yield* reader[read]({ projectId })).toEqual(snapshot);
     expect(
       yield* reader[write]({

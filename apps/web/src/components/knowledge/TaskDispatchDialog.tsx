@@ -189,7 +189,15 @@ export function TaskDispatchDialog({
             attachments: [],
           });
         const next = await mutate(
-          { type: "create", fields: { kind: "todo", title: taskTitle, body: description } },
+          {
+            type: "create",
+            fields: {
+              kind: "todo",
+              title: taskTitle,
+              body: description,
+              ...(section.planId ? { planId: section.planId } : {}),
+            },
+          },
           data.revision,
         );
         const before = new Set(data.entries.map((e) => e.id));
@@ -337,6 +345,13 @@ export function TaskDispatchDialog({
           </div>
         </DialogHeader>
         <DialogPanel data-compact-phone={compactPhone ? "" : undefined}>
+          {!saved && section.planId && (
+            <p className="text-sm wrap-anywhere text-muted-foreground">
+              {t("Plan")}:{" "}
+              {data.entries.find((item) => item.kind === "plan" && item.id === section.planId)
+                ?.title ?? t("Plan unavailable")}
+            </p>
+          )}
           {saved ? (
             <div className="space-y-1 wrap-anywhere">
               <h3 className="font-medium">{saved.title}</h3>

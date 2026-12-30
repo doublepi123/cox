@@ -18,7 +18,10 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import type { KnowledgeEntry } from "@t3tools/contracts";
 import { GripVerticalIcon, LockKeyholeIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useTaskScroll } from "./taskViewState";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useTranslation } from "~/i18n";
@@ -32,6 +35,7 @@ import {
   todoBoardColumns,
   todoBoardCounts,
   todoBoardMobileMatches,
+  todoBoardMobileFilters,
   todoBoardOrder,
   type TodoBoardColumnId,
   type TodoBoardInput,
@@ -192,7 +196,9 @@ function TodoCard({
   );
 }
 
-function boardLabels(t: ReturnType<typeof useTranslation>["t"]): Record<TodoBoardColumnId, string> {
+export function boardLabels(
+  t: ReturnType<typeof useTranslation>["t"],
+): Record<TodoBoardColumnId, string> {
   return {
     todo: t("To do"),
     running: t("In progress"),
@@ -290,6 +296,15 @@ function BoardColumn({
   props: TodoBoardViewProps;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `column-${id}` });
+  const scroll = useTaskScroll(
+    JSON.stringify([
+      "column",
+      props.section.environmentId,
+      props.section.projectId,
+      props.section.planId,
+      id,
+    ]),
+  );
   const input = useBoardInput(props);
   return (
     <section
@@ -307,7 +322,10 @@ function BoardColumn({
         </span>
       </h3>
       <SortableContext items={items.map((todo) => todo.id)} strategy={verticalListSortingStrategy}>
-        <ul className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain">
+        <ul
+          ref={scroll}
+          className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain"
+        >
           {items.map((todo) => (
             <TodoCard
               key={todo.id}
@@ -323,9 +341,21 @@ function BoardColumn({
   );
 }
 
+const MobileFilter = Schema.Literals(todoBoardMobileFilters);
+
 function TodoBoardList(props: TodoBoardViewProps) {
   const { t } = useTranslation();
-  const [filter, setFilter] = useState<TodoBoardMobileFilter>("all");
+  const scope = JSON.stringify([
+    props.section.environmentId,
+    props.section.projectId,
+    props.section.planId,
+  ]);
+  const [filter, setFilter] = useLocalStorage(
+    `cox.tasks.mobileFilter.${scope}`,
+    "all",
+    MobileFilter,
+  );
+  const scroll = useTaskScroll(`mobile.${scope}.${filter}`);
   const { todos, blockers } = props;
   const input = useBoardInput(props);
   const columns = useMemo(() => todoBoardColumns(todos, input), [todos, input]);
@@ -346,7 +376,7 @@ function TodoBoardList(props: TodoBoardViewProps) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 px-3 pb-2">
       <div role="group" className="grid grid-cols-3 gap-1" aria-label={t("Filter tasks")}>
-        {(["all", "todo", "running", "needsYou", "blocked", "done"] as const).map((id) => (
+        {todoBoardMobileFilters.map((id) => (
           <button
             type="button"
             key={id}
@@ -362,6 +392,7 @@ function TodoBoardList(props: TodoBoardViewProps) {
         ))}
       </div>
       <ul
+        ref={scroll}
         className="min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto overscroll-contain"
         aria-label={t("Tasks")}
       >

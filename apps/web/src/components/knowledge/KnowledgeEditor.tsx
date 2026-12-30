@@ -27,11 +27,10 @@ import { type ReactNode, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useTranslation } from "~/i18n";
-import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
+import { DocumentTasks } from "./DocumentTasks";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -274,10 +273,6 @@ export function KnowledgeEditor({
   const memory = entry.kind === "memory";
   const disabled = busy || section.saving || !!draft;
   const linkedPlan = entry.planId && data.entries.find((item) => item.id === entry.planId);
-  const tasks = plan
-    ? data.entries.filter((item) => item.kind === "todo" && item.planId === entry.id)
-    : [];
-  const unfinished = new Set(tasks.filter((item) => !item.done).map((item) => item.id));
   const pinLabel = pinned ? t("Remove from session context") : t("Pin to session context");
   const source = entry.source;
   const linkedThread = entry.threadId;
@@ -552,47 +547,14 @@ export function KnowledgeEditor({
             }}
           />
         )}
-        {tasks.length > 0 && (
-          <section className="space-y-2 border-t pt-3 text-sm">
-            <h4 className="font-medium">{t("Linked tasks")}</h4>
-            {tasks.map((item) => (
-              <div key={item.id} className="flex items-start gap-2">
-                <div className="mt-0.5 flex shrink-0">
-                  <Checkbox
-                    checked={item.done}
-                    aria-label={item.title}
-                    disabled={
-                      !canWrite ||
-                      disabled ||
-                      (!item.done && item.dependsOn.some((id) => unfinished.has(id)))
-                    }
-                    onCheckedChange={(done) =>
-                      void run(() =>
-                        mutate(
-                          {
-                            type: "update",
-                            id: item.id,
-                            fields: { kind: "todo", title: item.title, done },
-                          },
-                          data.revision,
-                        ),
-                      )
-                    }
-                  />
-                </div>
-                <button
-                  type="button"
-                  className={cn(
-                    "cursor-pointer text-start wrap-anywhere hover:underline",
-                    item.done && "text-muted-foreground line-through",
-                  )}
-                  onClick={() => openEntry(item.id)}
-                >
-                  {item.title}
-                </button>
-              </div>
-            ))}
-          </section>
+        {!memory && (
+          <DocumentTasks
+            key={entry.id}
+            section={section}
+            document={entry}
+            disabled={disabled}
+            run={run}
+          />
         )}
       </div>
     </article>

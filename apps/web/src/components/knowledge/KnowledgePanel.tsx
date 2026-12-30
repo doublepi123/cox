@@ -93,7 +93,11 @@ type KnowledgePanelProps = {
 export type KnowledgeSectionProps = Omit<KnowledgePanelProps, "initialEntryId"> & {
   draftId?: DraftId | null | undefined;
   taskTools?: React.ReactNode;
+  compose?: boolean | undefined;
+  onComposed?: (() => void) | undefined;
   taskId?: string | undefined;
+  planId?: string | undefined;
+  showPlan?: ((id: string | undefined) => void) | undefined;
   showTask?: (id: string | undefined) => void;
   data: KnowledgeSnapshot;
   canWrite: boolean;
@@ -456,7 +460,12 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
   const openEntry = (id: string) => {
     if (visible?.entries.some((entry) => entry.kind === "todo" && entry.id === id)) {
       onClose();
-      openTasks({ environmentId, projectId, entryId: id });
+      openTasks({
+        environmentId,
+        projectId,
+        entryId: id,
+        ...(!fromWorkflow && selected ? { sourceDocument: selected.id } : {}),
+      });
       return;
     }
     setSearch(null);

@@ -26,6 +26,7 @@ import {
   isUnsafeKnowledgeMemory,
   type MemoryAgent,
   type ProjectId,
+  type ProjectTaskSummary,
   type MemoryMaintenanceState,
   ThreadId,
 } from "@t3tools/contracts";
@@ -596,6 +597,43 @@ function updateTask(
       });
     case "note":
       return replace({ ...task, notes: [...(task.notes ?? []), { at: time, text: change.text }] });
+    case "document": {
+      const ids = task.documentIds ?? [];
+      if (
+        change.linked &&
+        !entries.some(
+          (entry) =>
+            entry.id === change.documentId &&
+            (entry.kind === "note" || entry.kind === "decision") &&
+            !entry.personal,
+        )
+      )
+        throw new KnowledgeFailure("Document is unavailable in this project.");
+      if (ids.includes(change.documentId) === change.linked) return snapshot;
+      return replace({
+        ...task,
+        documentIds: change.linked
+          ? [...ids, change.documentId]
+          : ids.filter((id) => id !== change.documentId),
+      });
+    }
+    case "saveResult": {
+      const document = newEntry(
+        change.kind,
+        change.title.trim(),
+        "user",
+        NodeCrypto.randomUUID(),
+        time,
+      );
+      const linked = replace({ ...task, documentIds: [...(task.documentIds ?? []), document.id] });
+      return {
+        ...linked,
+        entries: [
+          ...linked.entries,
+          { ...document, body: change.body, source: change.source ?? null },
+        ],
+      };
+    }
     case "references": {
       if (
         new Set(change.links.map((link) => JSON.stringify([link.kind, link.id]))).size !==
@@ -809,6 +847,14 @@ function applyChange(
       entries: entries
         .filter((entry) => entry !== target)
         .map((entry) => {
+          if (entry.task?.documentIds?.includes(target.id))
+            return {
+              ...entry,
+              task: {
+                ...entry.task,
+                documentIds: entry.task.documentIds.filter((id) => id !== target.id),
+              },
+            };
           if (entry.planId === target.id)
             return { ...entry, planId: null, dependsOn: [], updatedAt: time };
           if (!entry.dependsOn.includes(target.id)) return entry;
@@ -882,6 +928,32 @@ function mergeRepository(
 
 export function readKnowledge(scope: KnowledgeScope): Promise<KnowledgeSnapshot> {
   return serialize(async () => (await load(scope)).snapshot);
+}
+
+export async function readTaskList(scope: KnowledgeScope): Promise<readonly ProjectTaskSummary[]> {
+  const { entries } = await readKnowledge(scope);
+  const byId = indexEntries(entries);
+  return entries.flatMap((entry) => {
+    if (entry.kind !== "todo") return [];
+    const { submittedAt, executions, runs } = entry.task ?? {};
+    return [
+      {
+        id: entry.id,
+        title: entry.title,
+        priority: entry.priority,
+        done: entry.done,
+        blocked: !entry.done && entry.dependsOn.some((id) => !byId.get(id)?.done),
+        plan: entry.planId ? (byId.get(entry.planId)?.title ?? null) : null,
+        task: {
+          ...(submittedAt ? { submittedAt } : {}),
+          ...(executions
+            ? { executions: executions.map(({ threadId, messageId }) => ({ threadId, messageId })) }
+            : {}),
+          ...(runs ? { runs: runs.map(({ id }) => ({ id })) } : {}),
+        },
+      },
+    ];
+  });
 }
 
 export async function readPendingReviews(scope: KnowledgeScope) {

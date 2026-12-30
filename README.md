@@ -272,6 +272,19 @@ does not move existing checkouts. Unsafe or local URLs keep the ordinary reposit
 fallback. Supported Claude Code versions can render MCP Apps from connected tools using
 the current session; older CLIs keep ordinary tool output, and app calls respect permissions.
 
+## Project tasks
+
+Open **Tasks** in the sidebar or **Tools → Project tasks** on a compact phone. Choose a project
+or **All projects** on the current server. In the combined view, choose a project before creating
+a task. **Save only** does not start an agent. Open a title in either the list or board to see
+the same task. **Execution steps** in a conversation belong to that run, not the project list.
+
+Open **Task details** to link a plan, notes or decisions. A plan can create tasks, link existing
+ones and open a filtered task list. Dependencies must stay within one plan. From **Activity**,
+choose **Save result** on a reply, comment or workflow result to review it and save a linked
+note or decision. Unlinking does not delete the document. **Action inbox** opens the task
+for acceptance, the conversation for a question, or the workflow run that needs attention.
+
 ## Project knowledge
 
 Open **Project knowledge** in the chat header (under **Tools** on compact phones), or **Project settings → Knowledge →
@@ -328,16 +341,16 @@ a proposed plan with a link back to the conversation.
   thread. `cox_project_knowledge_read` can search even unpinned entries. `cox_project_knowledge_write`
   requires full access, default (not Plan) mode and the current revision from a read. Neither
   tool can change settings, pin entries or switch plan storage.
-- **Tasks and plans.** Link todos to a plan and set dependencies within it. Track progress with
-  Markdown checkboxes under `## Steps` or `## 步骤`. Sending a ready todo or choosing **Improve**
+- **Plans.** Track document steps with Markdown checkboxes under `## Steps` or `## 步骤`.
+  Drafting from a ready task or choosing **Improve**
   or **Implement** on a plan prepares a draft in the current thread, a new thread or, when
   available, a new worktree. Review and send it yourself.
 
-New entries stay local by default. In a trusted checkout, **Keep notes and todos in the repository**
+New entries stay local by default. In a trusted checkout, **Keep notes and tasks in the repository**
 merges them with `.cox/notes-todos.json`. Turning it off copies them back locally and leaves the
 file in place. Plans are separate: **Move to repository** shares the plan text in `.cox/plans/<uuid>.md`.
 Cox reads existing shared plans even when note sharing is off. Comments, chat links, pins, decisions
-and memories stay local. Git may ignore `.cox/`. Review and stage only the specific files you want
+task-to-document links, execution history and memories stay local. Git may ignore `.cox/`. Review and stage only the specific files you want
 to share. **Never add the whole `.cox/` directory or Cox state to Git.**
 
 ## Durable Cox workflows
@@ -642,7 +655,7 @@ All providers prefer their available native subagent tools for ordinary delegati
 Cox delegation is reserved for an explicit Cox agent/provider request or a required capability the
 native tool does not support, including Pi instances without a native subagent extension. Native
 errors are reported without silently switching tools or providers.
-OMO's structured Todo list is mirrored into Cox's Tasks panel separately from native child tasks.
+OMO's structured Todo list appears under Execution steps separately from native child tasks.
 Phase names and task progress follow the current session branch; continuing or restoring a session
 refreshes its Todo snapshot. Dropped tasks and explicit clears are reflected without parsing chat text.
 Pi/OMO activates the Cox orchestration tools independently of the model protocol. The native

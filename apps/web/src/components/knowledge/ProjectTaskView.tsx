@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
+import { useHistoryBackDismiss } from "~/lib/historyBackDismiss";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { DeletionNotice, scheduleDeletion, usePendingDeletion } from "./knowledgeDeletion";
@@ -14,7 +15,11 @@ type Props = ReturnType<typeof useProjectKnowledge> &
     "environmentId" | "projectId" | "threadId" | "draftId" | "query" | "onClose"
   > & {
     tools: ReactNode;
+    compose?: boolean | undefined;
+    onComposed?: (() => void) | undefined;
     taskId: string | undefined;
+    planId?: string | undefined;
+    showPlan?: ((id: string | undefined) => void) | undefined;
     showTask: (id: string | undefined) => void;
   };
 
@@ -25,6 +30,7 @@ export function ProjectTaskView(props: Props) {
   const pending = usePendingDeletion(scope);
   const [editing, setEditing] = useState<string | null>(null);
   const [documentId, setDocumentId] = useState<string | null>(null);
+  useHistoryBackDismiss(documentId !== null, () => setDocumentId(null));
   const visible =
     pending && data
       ? { ...data, entries: data.entries.filter((entry) => !pending.ids.has(entry.id)) }
@@ -63,9 +69,13 @@ export function ProjectTaskView(props: Props) {
         draftId={props.draftId}
         query={props.query}
         taskTools={props.tools}
+        compose={props.compose}
+        onComposed={props.onComposed}
         onClose={props.onClose}
         taskId={documentId ? undefined : props.taskId}
         showTask={props.showTask}
+        planId={props.planId}
+        showPlan={props.showPlan}
         kind="todo"
         data={visible}
         canWrite={canWrite}

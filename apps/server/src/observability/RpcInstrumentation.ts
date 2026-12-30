@@ -184,6 +184,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectsSearchEntries]: "workspace",
   [WS_METHODS.projectsWriteFile]: "workspace",
   [WS_METHODS.projectsKnowledgeRead]: "workspace",
+  [WS_METHODS.projectsTaskList]: "workspace",
   [WS_METHODS.projectsPendingReviews]: "workspace",
   [WS_METHODS.projectsKnowledgeWrite]: "workspace",
   [WS_METHODS.projectsMemoryMaintenance]: "workspace",

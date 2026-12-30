@@ -5,6 +5,7 @@ import {
   type EnvironmentId,
   type KnowledgeEntry,
   type ProjectId,
+  type ProjectTaskSummary,
 } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
@@ -17,8 +18,8 @@ import { serverEnvironment } from "~/state/server";
 
 export function useTaskActivity(
   environmentId: EnvironmentId,
-  projectId: ProjectId,
-  todos: readonly KnowledgeEntry[],
+  projectId: ProjectId | null,
+  todos: readonly (KnowledgeEntry | ProjectTaskSummary)[],
 ) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const shells = useDestinationThreadShells(canRead && todos.length > 0);
@@ -54,7 +55,7 @@ export function useTaskActivity(
         for (const shell of shells) {
           if (
             shell.environmentId !== environmentId ||
-            shell.projectId !== projectId ||
+            (projectId !== null && shell.projectId !== projectId) ||
             shell.deletedAt ||
             shell.archivedAt ||
             !related.has(shell.id) ||
@@ -75,7 +76,7 @@ export function useTaskActivity(
   return useAtomValue(active);
 }
 
-export function executionKeys(todo: KnowledgeEntry) {
+export function executionKeys(todo: KnowledgeEntry | ProjectTaskSummary) {
   return [
     ...(todo.task?.executions?.map((turn) => JSON.stringify([turn.threadId, turn.messageId])) ??
       []),

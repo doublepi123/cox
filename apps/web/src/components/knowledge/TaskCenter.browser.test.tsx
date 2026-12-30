@@ -1,6 +1,8 @@
 import {
   type KnowledgeChange,
+  type KnowledgeEntry,
   type KnowledgeSnapshot,
+  ProjectId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationDispatchCommandError,
   WS_METHODS,
@@ -11,12 +13,14 @@ import { page } from "vite-plus/test/browser";
 import { dispatchedCommands } from "../../../test/fakeEnvironment";
 import {
   answerRpc,
+  ENVIRONMENT_ID,
   openWorkflowApp,
   PROJECT_ID,
   threadWithHistory,
 } from "../../../test/workflowApp";
 import { setLanguagePreference } from "../../i18n";
 import { useTaskCenter } from "./taskViewEvents";
+import { openKnowledge } from "./knowledgeEvents";
 
 it("keeps notes inert and sends one previewed request without taking ownership or leaking another turn", async () => {
   setLanguagePreference("en");
@@ -178,6 +182,105 @@ it("keeps notes inert and sends one previewed request without taking ownership o
   ]);
   expect(changes[5]).toMatchObject({ action: "run", runId: "team-one", id });
   expect(launches).toHaveLength(2);
+  await button("Save result").click();
+  const result = page.getByRole("dialog", { name: "Save result" });
+  await result.getByRole("combobox", { name: "Save as" }).selectOptions("decision");
+  expect(changes).toHaveLength(6);
+  await result.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => changes.length).toBe(7);
+  expect(changes[6]).toMatchObject({
+    type: "task",
+    id,
+    action: "saveResult",
+    kind: "decision",
+    body: expect.stringContaining("Answer 0 for context."),
+    source: { threadId: main.id, messageId: "context-assistant-0" },
+  });
+  expect(JSON.stringify(changes[6])).not.toContain("Answer 1 for context.");
+  expect(launches).toHaveLength(2);
+});
+
+it("routes an old knowledge link and same-ID project summaries to the correct task without losing the filter", async () => {
+  setLanguagePreference("en");
+  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  const other = ProjectId.make("other-project");
+  const thread = threadWithHistory("previous", 1);
+  const id = "37f6fbde-bc94-4804-a037-c72afb647f06";
+  const at = "2026-01-01T00:00:00Z";
+  const item: KnowledgeEntry = {
+    id,
+    title: "Shared task",
+    body: "",
+    kind: "todo",
+    category: "",
+    done: false,
+    author: "user",
+    source: null,
+    priority: "normal",
+    createdAt: at,
+    updatedAt: at,
+    planId: null,
+    threadId: null,
+    dependsOn: [],
+    comments: [],
+    personal: false,
+    shared: false,
+  };
+  using _read = answerRpc(
+    WS_METHODS.projectsKnowledgeRead,
+    ({ projectId }: { projectId: ProjectId }) =>
+      Effect.succeed({
+        entries: [{ ...item, body: projectId === other ? "Second checkout" : "First checkout" }],
+        revision: "a",
+        pins: [],
+        memoryEnabled: false,
+        repositoryEnabled: false,
+        toolsEnabled: true,
+      }),
+  );
+  using _list = answerRpc(WS_METHODS.projectsTaskList, () =>
+    Effect.succeed([
+      {
+        id,
+        title: item.title,
+        done: false,
+        priority: "normal",
+        plan: null,
+        blocked: false,
+        task: {},
+      },
+    ]),
+  );
+  await using app = await openWorkflowApp({
+    route: `/${ENVIRONMENT_ID}/${thread.id}`,
+    threads: [thread],
+    projects: [
+      { id: PROJECT_ID, title: "First", workspaceRoot: "/first" },
+      { id: other, title: "Second", workspaceRoot: "/second" },
+    ],
+  });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect.element(button("Project knowledge")).toBeVisible();
+  openKnowledge({ environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, entryId: id });
+  const sheet = page.getByRole("dialog", { name: item.title });
+  await sheet.getByRole("button", { name: "Task details" }).click();
+  await expect.element(sheet.getByText("First checkout")).toBeVisible();
+  await sheet.getByRole("button", { name: "Back", exact: true }).click();
+  await page
+    .getByRole("main")
+    .getByRole("combobox", { name: "Project", exact: true })
+    .selectOptions("");
+  const search = page.getByRole("searchbox", { name: "Search tasks" });
+  await search.fill("Second");
+  await page.getByRole("button", { name: /Shared task Second/ }).click();
+  await expect.poll(() => app.router.state.location.search.project).toBe(other);
+  await sheet.getByRole("button", { name: "Task details" }).click();
+  await expect.element(sheet.getByText("Second checkout")).toBeVisible();
+  await sheet.getByRole("button", { name: "Back", exact: true }).click();
+  await expect.element(search).toHaveValue("Second");
+  await expect
+    .element(page.getByRole("button", { name: /Shared task First/ }))
+    .not.toBeInTheDocument();
 });
 
 it.each(["save", "retry"])(
