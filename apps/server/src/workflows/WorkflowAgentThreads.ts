@@ -35,7 +35,7 @@ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { launchThread } from "../orchestration-v2/ThreadMessageIntake.ts";
 import { knowledgeScopeForProject } from "../project/KnowledgeAccess.ts";
-import { prepareTaskAttachments } from "../project/ProjectKnowledge.ts";
+import { prepareTaskAttachments, readAgentDirectory } from "../project/ProjectKnowledge.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { DocumentText } from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -77,8 +77,9 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const config = yield* Effect.serviceOption(ServerConfig);
   const storage = yield* Effect.all({
-    config: Effect.serviceOption(ServerConfig),
+    config: Effect.succeed(config),
     fs: Effect.serviceOption(FileSystem.FileSystem),
     documents: Effect.serviceOption(DocumentText),
   }).pipe(Effect.map(Option.all));
@@ -212,7 +213,7 @@ const make = Effect.gen(function* () {
         });
       }
       const modelSelection = normalizeModelServiceSelection(defaults, configuredModelSelection);
-      if (input.managedTeam && input.origin.workflow === TASK_TEAM_WORKFLOW) {
+      if (input.managedTeam) {
         const provider = (yield* providers.getProviders).find(
           (item) => item.instanceId === modelSelection.instanceId,
         );
@@ -410,6 +411,21 @@ const make = Effect.gen(function* () {
   });
   // Thread launches and sends are user work, not engine bookkeeping, so they are never sampled.
   return WorkflowAgents.of({
+    directory: Effect.fn("WorkflowAgents.directory")(function* (id) {
+      if (Option.isNone(config) || isProjectPath(id)) {
+        return yield* new WorkflowAgentError({ reason: "Project directory unavailable." });
+      }
+      const projectId = ProjectId.make(id);
+      const { project } = yield* projectDefaults(projectId);
+      const scope = yield* knowledgeScopeForProject(projectId, project, config.value.stateDir).pipe(
+        Effect.mapError(failed("Could not resolve the workflow project")),
+      );
+      const directory = yield* Effect.tryPromise({
+        try: () => readAgentDirectory(scope.stateDir, scope),
+        catch: failed("Could not read the agent directory"),
+      });
+      return { workspaceRoot: scope.workspaceRoot, directory };
+    }),
     checkTeamBudget: Effect.fn("WorkflowAgents.checkTeamBudget")(function* (runId, limit) {
       if (Option.isNone(sql)) return false;
       return yield* teamBudgetAllowsNext(runId, limit).pipe(

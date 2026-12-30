@@ -124,6 +124,7 @@ type StudioServices =
   | Path.Path;
 
 interface StudioFiles {
+  readonly agents?: WorkflowAgents["Service"];
   readonly globalFiles?: Readonly<Record<string, string>> | undefined;
   readonly projectFiles?: Readonly<Record<string, string>> | undefined;
   readonly threads?: Readonly<Record<string, "active" | "archived" | "deleted">> | undefined;
@@ -283,21 +284,22 @@ const withStudio = <A, E>(
     );
     const agents = Layer.succeed(
       WorkflowAgents,
-      WorkflowAgents.of({
-        start: (input) =>
-          Effect.fail(
-            new WorkflowAgentError({
-              reason: `Agent step ${input.key} is not used by the workflow studio test.`,
-            }),
-          ),
-        result: () =>
-          Effect.fail(
-            new WorkflowAgentError({
-              reason: "Agent results are not used by the workflow studio test.",
-            }),
-          ),
-        interrupt: () => Effect.succeed("ended"),
-      }),
+      options.agents ??
+        WorkflowAgents.of({
+          start: (input) =>
+            Effect.fail(
+              new WorkflowAgentError({
+                reason: `Agent step ${input.key} is not used by the workflow studio test.`,
+              }),
+            ),
+          result: () =>
+            Effect.fail(
+              new WorkflowAgentError({
+                reason: "Agent results are not used by the workflow studio test.",
+              }),
+            ),
+          interrupt: () => Effect.succeed("ended"),
+        }),
     );
     const stack = Layer.mergeAll(runtime, projects, projections).pipe(
       Layer.provideMerge(Layer.mergeAll(storage, NodeCrypto.layer, agents)),
@@ -323,6 +325,252 @@ const entryNamed = (
 
 const ticking = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.raceFirst(effect, Effect.forever(TestClock.adjust("1 second")));
+
+it.effect("project team steps bind the saved role and stop rather than substitute a role", () => {
+  const starts: Parameters<WorkflowAgents["Service"]["start"]>[0][] = [];
+  const model = { instanceId: ProviderInstanceId.make("codex"), model: "review-model" };
+  const roleId = "11111111-1111-4111-8111-111111111111";
+  const teamId = "22222222-2222-4222-8222-222222222222";
+  let revision = 0;
+  let changing = false;
+  const agents = WorkflowAgents.of({
+    directory: (project) => {
+      assert.equal(project, "project-1");
+      return Effect.succeed({
+        workspaceRoot: "/project",
+        directory: {
+          revision: String(changing ? ++revision : revision),
+          local: [],
+          globals: [
+            {
+              id: roleId,
+              name: "Reviewer",
+              specialty: "reviewer",
+              model,
+              runtimeMode: "full-access",
+              skills: ["review"],
+              instructions: "Review\u200B carefully.",
+              shortcuts: [],
+              worktree: false,
+              concurrency: 1,
+              budget: null,
+            },
+          ],
+          teams: [
+            {
+              id: teamId,
+              name: "Shipping",
+              description: "",
+              isDefault: true,
+              strategy: "sequence",
+              leadId: null,
+              members: [{ roleId, assignment: "Check risks.", required: true }],
+              maxSteps: 1,
+              parallelism: 1,
+              nativeParallel: false,
+            },
+          ],
+        },
+      });
+    },
+    start: (input) => {
+      starts.push(input);
+      return Effect.succeed({ threadId: "thread", turnId: input.key });
+    },
+    result: () => Effect.succeed({ ending: "completed", detail: "", reply: "ok" }),
+    interrupt: () => Effect.succeed("ended"),
+  });
+  return withStudio({ agents }, ({ projectId }) =>
+    ticking(
+      Effect.gen(function* () {
+        const studio = WorkflowStudio.workflowStudio;
+        const workflows = yield* Workflows.Workflows;
+        yield* studio({
+          action: "saveProject",
+          projectId,
+          file: "team-review.ts",
+          fingerprint: "",
+          source: `Cox.workflow("team-review", {
+            version: 1,
+            payload: Schema.Struct({ teamId: Cox.TeamId, specialty: Schema.String }),
+            returns: Schema.String,
+          }, Effect.fn(function* (payload) {
+            const result = yield* Cox.teamAgent("review", { ...payload, brief: "Inspect." });
+            return result.value;
+          }));`,
+        });
+        const entry = entryNamed((yield* studio({ action: "catalog" })).entries, "team-review");
+        assert.include(JSON.stringify(entry.schema), '"title":"Saved team"');
+        const launch = Effect.fnUntraced(function* (
+          key: string,
+          teamId: string,
+          specialty: string,
+        ) {
+          const started = yield* studio({
+            action: "start",
+            workflow: entry.name,
+            version: 1,
+            fingerprint: entry.fingerprint,
+            key,
+            input: { teamId, specialty },
+          });
+          return yield* workflows.waitFor(started.runId!, (run) =>
+            ["completed", "stopped", "paused"].includes(run.status),
+          );
+        });
+        const done = yield* launch("good", teamId, "reviewer");
+        assert.equal(done.result, "ok", done.detail ?? "");
+        assert.deepInclude(starts[0]!, {
+          project: projectId,
+          model,
+          managedTeam: true,
+          launch: { runtimeMode: "approval-required", workspace: { type: "root" } },
+        });
+        assert.include(starts[0]!.prompt, "Review carefully.");
+        assert.include(starts[0]!.prompt, "Check risks.");
+        assert.include(starts[0]!.prompt, "Inspect.");
+        const missing = yield* launch("missing", teamId, "qa");
+        assert.equal(missing.status, "stopped");
+        assert.include(missing.detail ?? "", "exactly one qa");
+        const unknown = yield* launch("unknown", "missing", "reviewer");
+        assert.equal(unknown.status, "stopped");
+        changing = true;
+        const stale = yield* launch("stale", teamId, "reviewer");
+        assert.include(stale.detail ?? "", "directory changed");
+        assert.lengthOf(starts, 1);
+      }),
+    ),
+  );
+});
+
+it.effect("runTeam isolates shared scheduler steps and enforces the saved per-run limits", () => {
+  const starts: Parameters<WorkflowAgents["Service"]["start"]>[0][] = [];
+  const teamId = "11111111-1111-4111-8111-111111111111";
+  const roleId = "22222222-2222-4222-8222-222222222222";
+  const model = { instanceId: ProviderInstanceId.make("codex"), model: "saved" };
+  let nativeParallel = false;
+  let allowCost = true;
+  const agents = WorkflowAgents.of({
+    directory: (projectId) => {
+      assert.equal(projectId, "project-1");
+      return Effect.succeed({
+        workspaceRoot: "/project",
+        directory: {
+          revision: "r1",
+          globals: [],
+          local: [
+            {
+              id: roleId,
+              specialty: "explorer",
+              name: "Researcher",
+              model,
+              runtimeMode: "full-access",
+              skills: [],
+              instructions: "Gather facts.",
+              shortcuts: [],
+              worktree: true,
+              concurrency: 1,
+              budget: null,
+            },
+          ],
+          teams: [
+            {
+              id: teamId,
+              name: "Research",
+              description: "",
+              isDefault: false,
+              strategy: "parallel",
+              leadId: null,
+              members: [{ roleId, assignment: "Check evidence.", required: true }],
+              maxSteps: 2,
+              parallelism: 2,
+              maxCostUsd: 3,
+              nativeParallel,
+            },
+          ],
+        },
+      });
+    },
+    checkTeamBudget: (_, limit) => Effect.succeed(allowCost && limit === 3),
+    start: (request) => {
+      starts.push(request);
+      return Effect.succeed({ threadId: request.key, turnId: request.origin.step });
+    },
+    result: (turn) => Effect.succeed({ ending: "completed", detail: "", reply: turn.turnId }),
+    interrupt: () => Effect.succeed("ended"),
+  });
+  return withStudio({ agents }, ({ projectId }) =>
+    ticking(
+      Effect.gen(function* () {
+        const studio = WorkflowStudio.workflowStudio;
+        const workflows = yield* Workflows.Workflows;
+        yield* studio({
+          action: "saveProject",
+          projectId,
+          file: "research.ts",
+          fingerprint: "",
+          source: `Cox.workflow("research", {
+            version: 1,
+            payload: Schema.Struct({ teamId: Cox.TeamId, extra: Schema.Boolean }),
+          }, Effect.fn(function* ({ teamId, extra }) {
+            yield* Cox.step("work-1", { returns: Schema.String }, Effect.succeed("fixed"));
+            const a = yield* Cox.runTeam("first", { teamId, brief: "Inspect A." });
+            const b = yield* Cox.runTeam("second", { teamId, brief: "Inspect B." });
+            if (extra) yield* Cox.runTeam("third", { teamId, brief: "Inspect C." });
+            return [a, b];
+          }));`,
+        });
+        const entry = entryNamed((yield* studio({ action: "catalog" })).entries, "research");
+        const launch = Effect.fnUntraced(function* (key: string) {
+          const started = yield* studio({
+            action: "start",
+            workflow: entry.name,
+            version: 1,
+            fingerprint: entry.fingerprint,
+            key,
+            input: { teamId, extra: key === "extra" },
+          });
+          return yield* workflows.waitFor(started.runId!, (run) =>
+            ["completed", "stopped", "paused"].includes(run.status),
+          );
+        });
+        const done = yield* launch("good");
+        assert.equal(done.status, "completed", done.detail ?? "");
+        assert.deepEqual(
+          starts.map((call) => call.origin.step),
+          ["@team:first:work-1", "@team:second:work-1"],
+        );
+        assert.notEqual(starts[0]!.key, starts[1]!.key);
+        assert.include(starts[0]!.prompt, "Inspect A.");
+        assert.include(starts[1]!.prompt, "Inspect B.");
+        for (const call of starts) {
+          assert.deepInclude(call, {
+            project: projectId,
+            model,
+            managedTeam: true,
+            launch: {
+              runtimeMode: "approval-required",
+              interactionMode: undefined,
+              workspace: { type: "worktree", baseRef: "HEAD" },
+            },
+          });
+          assert.equal(call.origin.runId, done.runId);
+          assert.include(call.prompt, "Gather facts.");
+          assert.include(call.prompt, "Check evidence.");
+          assert.include(call.prompt, "Do not start more agents.");
+        }
+        assert.notInclude(JSON.stringify(done.result), "COX_TEAM_RESULT:");
+        assert.include((yield* launch("extra")).detail ?? "", "step budget exhausted");
+        assert.lengthOf(starts, 4);
+        allowCost = false;
+        assert.include((yield* launch("cost")).detail ?? "", "cost budget");
+        nativeParallel = true;
+        assert.include((yield* launch("native")).detail ?? "", "native parallel");
+        assert.lengthOf(starts, 4);
+      }),
+    ),
+  );
+});
 
 const portSource = (revision: string, fixed = false, version = 1) => `Cox.workflow(
   "port",

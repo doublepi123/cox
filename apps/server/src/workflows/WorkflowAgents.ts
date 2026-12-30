@@ -1,6 +1,7 @@
 import { textDigest } from "@t3tools/shared/textDigest";
 
 import type {
+  AgentDirectory,
   ModelSelection,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProviderInteractionMode,
@@ -82,6 +83,12 @@ export const agentMessageId = (key: string) =>
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,
   {
+    readonly directory?: (
+      projectId: string,
+    ) => Effect.Effect<
+      { readonly workspaceRoot: string; readonly directory: AgentDirectory },
+      WorkflowAgentError
+    >;
     readonly checkTeamBudget?: (runId: string, limit: number) => Effect.Effect<boolean>;
     /** Start a turn. The same `key` is the same turn, however often it is asked for. */
     readonly start: (input: {

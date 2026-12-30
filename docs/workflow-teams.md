@@ -1,0 +1,52 @@
+# Use a saved team in a project workflow
+
+Save a team with a reviewer in the project's agent directory or the global directory. Give the reviewer a specific model. Save this definition as a **project** workflow and run it from the library:
+
+```ts
+Cox.workflow(
+  "team-review",
+  {
+    version: 1,
+    payload: Schema.Struct({ teamId: Cox.TeamId, change: Schema.String }),
+    returns: Schema.String,
+  },
+  Effect.fn(function* ({ teamId, change }) {
+    const review = yield* Cox.teamAgent("review", {
+      teamId,
+      specialty: "reviewer",
+      brief: `Review this change without editing files: ${change}`,
+      timeout: "20 minutes",
+    });
+    return review.value;
+  }),
+);
+```
+
+The launcher offers a picker for the required top-level `teamId: Cox.TeamId` field. Select a team explicitly. Only its ID travels in the input. To pin a team, omit the field and pass its saved ID directly to `teamAgent`. Existing `agent` steps never inherit a team.
+
+Use `roleId` instead of `specialty` to choose one exact member, including the lead. Each call runs **one** supervised turn, not the whole task-team plan. It uses the role's primary model, skills, instructions and team assignment, in the owning project's root with `approval-required`. It accepts `brief`, optional `returns` and `timeout`, not thread, project, model or permission overrides. Reserve the step name and its companion `<name>:team` for that call.
+
+Missing or ambiguous roles, roles without models, individual token budgets and extra worktrees stop the run instead of substituting a different agent. Global teams can use only global roles. The server checks the directory again after queuing. If it changed, review the team and start a fresh run.
+
+The workflow determines which members run and in what order. Team steps share the role's concurrency pool and respect team parallelism and the per-run team step limit. Sequential or cost-limited teams run one step at a time. A cost limit checks recorded run usage **before** each new turn; it cannot cap the cost of a turn already started.
+
+## Run the full saved team
+
+Use `Cox.runTeam` instead of `teamAgent` when the saved team's scheduler should plan, assign, verify and summarize the work. In the project workflow above, replace the body with:
+
+```ts
+Effect.fn(function* ({ teamId, change }) {
+  const report = yield* Cox.runTeam("assessment", {
+    teamId,
+    brief: `Assess this change: ${change}`,
+  });
+  if (report.accepted !== true) return yield* Cox.stop("Independent approval required.");
+  return report.value;
+});
+```
+
+`value` is the team's report. `accepted` is `true` for successful independent verification, `false` for unsuccessful verification or unmerged edits with checks, and `null` without a verifier. A completed call alone does not mean approval. Inspect isolated worktrees manually; the scheduler never merges them.
+
+Give each call a unique name of 1–80 ASCII letters, digits, hyphens or underscores. The name records admission; `@team:<name>:` prefixes that call's agent steps, including retries. The calls run inside the admitted project workflow, not as separately started tasks. Multiple calls to the same team share its run-wide step budget with `teamAgent`; leave enough steps for all members and the lead's plan and summary. Full calls take an exclusive team slot while their internal work follows the saved strategy and parallelism.
+
+Only `teamId` and `brief` are accepted. The server pins the directory revision and checks it before each turn. The scheduler keeps saved model choices (including explicit fallback models), assignments, skills, worktrees, concurrency and cost limits. Every turn requires approval. Native parallel helpers, missing models and individual token budgets are unsupported and stop the run.

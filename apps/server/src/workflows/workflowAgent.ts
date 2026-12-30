@@ -39,6 +39,9 @@ export interface AgentThread {
 }
 
 const CORRECTIONS = 2;
+export const TeamStepPrefix = Context.Reference<string>("cox/workflows/TeamStepPrefix", {
+  defaultValue: () => "",
+});
 export const SingleAgentTurn = Context.Reference<boolean>("cox/workflows/SingleAgentTurn", {
   defaultValue: () => false,
 });
@@ -195,11 +198,12 @@ const decodeTurnEnd = Schema.decodeUnknownEffect(Schema.toCodecJson(TurnEnd));
 const encodeWatch = Schema.encodeEffect(Schema.toCodecJson(TurnWatch));
 
 const attempt = Effect.fn("workflow.agent")(function* <A, I>(
-  name: string,
+  stepName: string,
   options: AgentOptions<A, I>,
   /** What a failure does: pause the run at this step, or come back as the step's answer. */
   onFailure: "pause" | "return",
 ): Effect.fn.Return<Attempt<A>, StepFailed, InRun> {
+  const name = (yield* TeamStepPrefix) + stepName;
   checkOptions(`agent("${name}")`, options, AGENT_OPTIONS);
   if (options.thread !== undefined) {
     const shaping = NEW_THREAD_OPTIONS.filter((key) => options[key] !== undefined);
