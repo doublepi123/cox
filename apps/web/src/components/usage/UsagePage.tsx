@@ -36,6 +36,7 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
+import { deriveProviderEntriesByEnvironment } from "../../providerInstances";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
@@ -234,11 +235,26 @@ export function UsagePage({
   } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
+  const presentationsWithProviders = useAtomValue(
+    environmentPresentations.presentationsWithProvidersAtom,
+  );
+  const instances = deriveProviderEntriesByEnvironment(
+    [...presentationsWithProviders].flatMap(([id, { serverConfig }]) =>
+      serverConfig ? [[id, serverConfig.providers, serverConfig.settings] as const] : [],
+    ),
+  );
   const channels = (shown?.environments ?? []).flatMap((environment) =>
     (environment.summary?.modelChannels ?? []).flatMap((channel) =>
       channel.provider !== undefined && hiddenProviders.has(channel.provider)
         ? []
-        : [{ environment, channel }],
+        : [
+            {
+              environment,
+              channel,
+              instanceName: instances.get(environment.environmentId)?.get(channel.instanceId)
+                ?.displayName,
+            },
+          ],
     ),
   );
   const view =
@@ -247,9 +263,6 @@ export function UsagePage({
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const presentationsWithProviders = useAtomValue(
-    environmentPresentations.presentationsWithProvidersAtom,
-  );
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });

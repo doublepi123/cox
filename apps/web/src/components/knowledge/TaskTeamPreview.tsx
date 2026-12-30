@@ -134,6 +134,8 @@ export function TaskTeamPreview({
   const { t, language } = useTranslation();
   const zh = language === "zh";
   const { lead, participants, recipe } = team;
+  const modelLabel = (model: TaskTeamInput["participants"][number]["model"]) =>
+    `${roster.providerLabel(model.instanceId)} / ${model.model}`;
   const assignment = (member: TaskTeamInput["participants"][number]) => {
     if (member === lead)
       return recipe ? (zh ? "规划与汇总" : "Plan and summarize") : t("Lead agent");
@@ -169,13 +171,12 @@ export function TaskTeamPreview({
                 {assignment(r)} @{r.name}
               </span>
               <span className="text-muted-foreground select-text">
-                {roster.scopeFor(r.id)} · {r.model.instanceId} / {r.model.model}
+                {roster.scopeFor(r.id)} · {modelLabel(r.model)}
               </span>
             </div>
             {!!r.fallbacks?.length && (
               <p className="text-muted-foreground select-text">
-                {t("Fallback models")}:{" "}
-                {r.fallbacks.map((m) => `${m.instanceId} / ${m.model}`).join(" → ")}
+                {t("Fallback models")}: {r.fallbacks.map(modelLabel).join(" → ")}
               </p>
             )}
             {expanded && (

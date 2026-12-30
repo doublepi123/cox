@@ -47,7 +47,13 @@ export function ChannelFailureBreakdown({ channel }: { readonly channel: UsageMo
   );
 }
 
-export function ChannelDetails({ channel: c }: { readonly channel: UsageModelChannel }) {
+export function ChannelDetails({
+  channel: c,
+  instanceName,
+}: {
+  readonly channel: UsageModelChannel;
+  readonly instanceName: string;
+}) {
   const { t } = useTranslation();
   const locale = useFormattingLocale();
   const [manualCopy, setManualCopy] = useState(false);
@@ -70,7 +76,7 @@ export function ChannelDetails({ channel: c }: { readonly channel: UsageModelCha
       <p className="font-medium">{identity}</p>
       <div className="flex flex-wrap items-center gap-x-2 text-muted-foreground">
         <span className="select-text">
-          {[c.instanceId, c.serviceId, c.channelId].filter(Boolean).join(" / ")}
+          {[instanceName, c.serviceId, c.channelId].filter(Boolean).join(" / ")}
         </span>
         {manualCopy ? (
           <p role="status" className="text-foreground">

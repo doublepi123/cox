@@ -209,7 +209,7 @@ export default function TeamDispatchDialog({
                     {profile.description && `${profile.description} · `}
                     {profile.strategy === "adaptive"
                       ? zh
-                        ? "动态分工"
+                        ? "智能调度"
                         : "Adaptive"
                       : profile.strategy === "parallel"
                         ? t("Run in parallel")
@@ -221,7 +221,8 @@ export default function TeamDispatchDialog({
                 {[...(team.lead ? [team.lead] : []), ...team.participants].map((person) => (
                   <p key={person.id}>
                     <strong className="text-foreground">@{person.name}</strong> ·{" "}
-                    {person.model.model} · {t(runtimeModeConfig[person.runtimeMode].label)} ·{" "}
+                    {roster.providerLabel(person.model.instanceId)} / {person.model.model} ·{" "}
+                    {t(runtimeModeConfig[person.runtimeMode].label)} ·{" "}
                     {person.worktree ? t("New worktree") : t("Current checkout")}
                   </p>
                 ))}

@@ -38,12 +38,12 @@ export function ChannelOverview({
         b.channel.attempts - a.channel.attempts ||
         a.key.localeCompare(b.key),
     )
-    .map(({ key, title, channel, environment, members }) => ({
+    .map(({ key, title, channel, environment, members, instanceName }) => ({
       key,
       members,
       name: [
         title,
-        channel.instanceId,
+        instanceName ?? channel.instanceId,
         channel.serviceName !== title ? channel.serviceName : null,
         environments.size > 1 ? environment.label : null,
       ]
