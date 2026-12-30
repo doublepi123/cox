@@ -28,6 +28,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "./ThreadRouteView";
 
 import { AppRoot } from "~/AppRoot";
+import { projectKnowledgeQuery } from "./knowledge/useProjectKnowledge";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -1009,6 +1010,8 @@ it("keeps a long phone title clear of navigation and opens thread details from T
       memoryEnabled: false,
     } satisfies KnowledgeSnapshot),
   );
+  // Previous threads share this project and may have cached an empty pin list.
+  appAtomRegistry.refresh(projectKnowledgeQuery(ENVIRONMENT_ID, PROJECT_ID));
   await using _app = await mountThread(thread.id);
   const title = page.getByRole("button", { name: `Thread actions for ${thread.title}` });
   await expect.element(title).toBeVisible();
