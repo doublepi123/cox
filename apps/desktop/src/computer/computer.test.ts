@@ -770,6 +770,14 @@ describe("desktop computer host", () => {
       ).rejects.toMatchObject({
         code: "background-unavailable",
         message: expect.stringContaining("Go to Folder"),
+        recovery: expect.stringContaining("Do not retry"),
+      });
+      expect(await client.request<string[]>("test.methods")).toEqual([...methods, "test.methods"]);
+      await expect(
+        run({ kind: "press", windowId: "1", keys: ["ctrl", "shift", "cmd", "g"] }),
+      ).rejects.toMatchObject({
+        code: "background-unavailable",
+        message: expect.not.stringContaining("Go to Folder"),
       });
       client.semanticScroll = true;
       const beforeScroll = await client.request<string[]>("test.methods");

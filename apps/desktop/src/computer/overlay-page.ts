@@ -3,14 +3,17 @@ import type {
   ComputerPanelSnapshot,
   DesktopComputerOperationState,
 } from "@t3tools/contracts";
+import { isGoToFolderShortcut } from "./folder-shortcut.ts";
 import { escapeHtml } from "../startup-page.ts";
 
 export function computerFailureStep(
   code: DesktopComputerErrorCode | undefined,
   operation: string,
+  keys?: readonly string[],
 ): string {
   switch (code) {
     case "background-unavailable":
+      if (operation === "press" && keys && isGoToFolderShortcut(keys)) return "folder-choice";
       if (operation === "file_dialog") return "picker-choice";
       if (operation === "scroll") return "scroll-blocked";
       return "manual-control";
@@ -297,6 +300,7 @@ export function createComputerOverlayPage(
       };
   const steps: Record<string, string> = zh
     ? {
+        "folder-choice": "请手动选目录或授权前台",
         "picker-choice": "请手动选择或授权前台",
         "scroll-blocked": "无法安全滚动",
         "manual-control": "请手动操作",
@@ -320,13 +324,14 @@ export function createComputerOverlayPage(
         "workflow-blocked": "电脑流程中断",
       }
     : {
-        "picker-choice": "Choose manually or allow foreground",
+        "folder-choice": "Pick folder manually",
+        "picker-choice": "Choose manually",
         "scroll-blocked": "Unsafe to scroll",
         "manual-control": "Finish manually",
         "user-active": "Control returned",
         "check-permissions": "Check permissions",
         "target-changed": "Inspect target again",
-        "verify-first": "Verify before retrying",
+        "verify-first": "Check result first",
         status: "Reading status",
         windows: "Listing windows",
         screenshot: "Capturing window",

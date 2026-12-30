@@ -774,3 +774,20 @@ it("distinguishes a blocked action from uncertain delivery in compact feedback",
     expect(overlay.element("step").textContent).toBe("失败 · " + hint);
   }
 });
+
+it("offers manual folder navigation only for a blocked exact shortcut", () => {
+  const step = (...keys: string[]) => computerFailureStep("background-unavailable", "press", keys);
+  const overlay = loadOverlay(
+    createComputerOverlayPage("zh-CN", {
+      ...base,
+      state: "failed",
+      step: step("G", "Command", "Shift"),
+    }),
+  );
+  expect(overlay.element("step").textContent).toBe("失败 · 请手动选目录或授权前台");
+  expect(step("cmd", "g")).toBe("manual-control");
+  expect(step("cmd", "shift", "g", "option")).toBe("manual-control");
+  expect(computerFailureStep("permission", "press", ["cmd", "shift", "g"])).toBe(
+    "check-permissions",
+  );
+});
