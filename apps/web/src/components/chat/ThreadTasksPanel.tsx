@@ -11,19 +11,19 @@ import { deriveCurrentTodoList } from "./threadTasks";
 const TASK_STATUS = {
   completed: {
     Icon: CircleCheckIcon,
-    label: "Task completed",
+    label: "Step completed",
     iconClassName: "text-success light:text-success-foreground",
     textClassName: "text-muted-foreground",
   },
   running: {
     Icon: CircleDotIcon,
-    label: "Task in progress",
+    label: "Step in progress",
     iconClassName: "text-info light:text-info-foreground",
     textClassName: "font-medium text-foreground",
   },
   pending: {
     Icon: CircleIcon,
-    label: "Task pending",
+    label: "Step pending",
     iconClassName: "text-muted-foreground/60 light:text-muted-foreground/80",
     textClassName: "text-foreground/80",
   },
@@ -42,12 +42,12 @@ export function ThreadTasksPanel(props: {
   return (
     <ThreadDetailsSection
       headingId={`thread-details-tasks-${props.threadId}`}
-      title={t("Tasks")}
+      title={t("Execution steps")}
       data-thread-tasks-panel
       actions={
         <span
           className="rounded-full bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground light:bg-accent light:font-semibold light:text-foreground/80"
-          aria-label={t("{completed} of {total} tasks completed", { completed, total })}
+          aria-label={t("{completed} of {total} steps completed", { completed, total })}
         >
           {completed}/{total}
         </span>

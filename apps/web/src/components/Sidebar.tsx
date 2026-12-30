@@ -104,7 +104,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-import { type AnyRouter, useRouter } from "@tanstack/react-router";
+import { type AnyRouter, useLocation, useRouter } from "@tanstack/react-router";
 
 import {
   isAtomCommandInterrupted,
@@ -323,7 +323,7 @@ import {
 } from "./sidebar/SidebarListMarkers";
 import { WorkflowChatBadge } from "./workflows/WorkflowChatBadge";
 import { TaskAttentionButton } from "./attention/TaskAttentionButton";
-import { useTaskCenter } from "./knowledge/taskViewEvents";
+import { openTasks } from "./knowledge/taskViewEvents";
 import { isGuestPage } from "~/guestPage";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 
@@ -1215,6 +1215,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftRedirect,
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
+  const onTasksPage = useLocation({ select: (location) => location.pathname === "/tasks" });
   const taskEnvironment =
     routeThreadRef?.environmentId ?? routeDraftThread?.environmentId ?? primaryEnvironmentId;
   const canReadTasks = useEnvironmentScope(
@@ -3910,14 +3911,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   <SidebarMenuItem>
                     <SidebarMenuButton
                       type="button"
+                      isActive={onTasksPage}
+                      aria-current={onTasksPage ? "page" : undefined}
                       onClick={() => {
                         const projectId =
                           (routeThreadRef && readThreadShell(routeThreadRef)?.projectId) ??
                           routeDraftThread?.projectId ??
                           null;
-                        useTaskCenter.setState({
-                          target: { environmentId: taskEnvironment, projectId },
-                        });
+                        if (!onTasksPage) openTasks({ environmentId: taskEnvironment, projectId });
                         if (isMobile) setOpenMobile(false);
                       }}
                     >

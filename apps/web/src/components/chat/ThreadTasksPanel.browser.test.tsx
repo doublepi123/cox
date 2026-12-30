@@ -57,19 +57,19 @@ it("lists the current tasks and their progress, then hides a finished list once 
   await using screen = await render(
     <ThreadTasksPanel environmentId={environmentId} threadId={threadId} />,
   );
-  await expect.element(screen.getByRole("heading", { name: "Tasks" })).toBeVisible();
-  await expect.element(screen.getByLabelText("1 of 3 tasks completed")).toHaveTextContent("1/3");
+  await expect.element(screen.getByRole("heading", { name: "Execution steps" })).toBeVisible();
+  await expect.element(screen.getByLabelText("1 of 3 steps completed")).toHaveTextContent("1/3");
   expect(
     [...screen.container.querySelectorAll("[data-task-status]")].map((row) => row.textContent),
   ).toEqual([
-    "Task completed Inspect the install flow",
-    "Task in progress Migrate to the npm package",
-    "Task pending Run the smoke tests",
+    "Step completed Inspect the install flow",
+    "Step in progress Migrate to the npm package",
+    "Step pending Run the smoke tests",
   ]);
 
   await act(() => setLanguagePreference("zh"));
-  await expect.element(screen.getByRole("heading", { name: "任务" })).toBeVisible();
-  await expect.element(screen.getByLabelText("已完成 1/3 项任务")).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "执行步骤" })).toBeVisible();
+  await expect.element(screen.getByLabelText("已完成 1/3 个步骤")).toBeVisible();
   expect(screen.container.querySelector('[data-task-status="running"]')?.textContent).toBe(
     "进行中 Migrate to the npm package",
   );

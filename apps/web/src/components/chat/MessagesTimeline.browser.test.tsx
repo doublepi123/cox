@@ -373,15 +373,15 @@ describe("MessagesTimeline work rows", () => {
       ],
       { isWorking: true, runningRunId: RunId.make("run-1") },
     );
-    const label = "任务 0/2 · Review user-authored content";
+    const label = "执行步骤 0/2 · Review user-authored content";
     await vi.waitFor(() => expect(screen.buttons(label)).toHaveLength(1));
-    expect(screen.text().split("任务 0/2")).toHaveLength(2);
+    expect(screen.text().split("执行步骤 0/2")).toHaveLength(2);
     await click(screen.button(label));
     await expect.element(screen.getByText(/◉ Review user-authored content/)).toBeVisible();
     await expect.element(screen.getByText(/○ Run checks/)).toBeVisible();
     await act(() => setLanguagePreference("en"));
     await vi.waitFor(() =>
-      expect(screen.buttons("Tasks 0/2 · Review user-authored content")).toHaveLength(1),
+      expect(screen.buttons("Execution steps 0/2 · Review user-authored content")).toHaveLength(1),
     );
   });
 

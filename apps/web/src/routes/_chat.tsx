@@ -1,4 +1,4 @@
-import { Outlet, createFileRoute } from "@tanstack/react-router";
+import { Outlet, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useServerPreviewSessions } from "../components/preview/usePreviewSession";
 import { usePrimaryEnvironmentId } from "../state/environments";
 
@@ -10,11 +10,9 @@ import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { isDesktopPageWindow } from "../lib/desktopSettingsNavigation";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { useAttention } from "../components/attention/attentionEvents";
 import { useTaskCenter } from "../components/knowledge/taskViewEvents";
-
-const TaskCenter = lazy(() => import("../components/knowledge/TaskCenter"));
 
 const AttentionSheet = lazy(() =>
   import("../components/attention/AttentionSheet").then((m) => ({ default: m.AttentionSheet })),
@@ -31,6 +29,19 @@ function MainChatRouteLayout() {
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
   const attentionOpen = useAttention((state) => state.open);
   const tasks = useTaskCenter((state) => state.target);
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!tasks || useTaskCenter.getState().target !== tasks) return;
+    useTaskCenter.setState({ target: null });
+    void navigate({
+      to: "/tasks",
+      search: {
+        env: tasks.environmentId,
+        project: tasks.projectId ?? undefined,
+        task: tasks.entryId,
+      },
+    });
+  }, [tasks, navigate]);
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (
@@ -46,11 +57,6 @@ function MainChatRouteLayout() {
         <Outlet />
       )}
       {modalOpen ? <Outlet /> : null}
-      {tasks && (
-        <Suspense fallback={null}>
-          <TaskCenter key={tasks.environmentId} {...tasks} />
-        </Suspense>
-      )}
       {attentionOpen && (
         <Suspense fallback={null}>
           <AttentionSheet />

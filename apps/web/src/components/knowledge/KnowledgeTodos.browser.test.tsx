@@ -130,7 +130,7 @@ it("preserves a rejected draft across project switches and skips IME confirmatio
   const { section } = todos;
   section.mutate.mockRejectedValueOnce(new Error("Project changed"));
   await using screen = await render(<KnowledgeTodosView {...todos} />);
-  const input = screen.getByRole("textbox", { name: "Add todo" });
+  const input = screen.getByRole("textbox", { name: "Add task" });
   await input.fill("Ship fixes");
   await act(() => {
     input
@@ -165,7 +165,7 @@ it("keeps an edit on remount and prevents Enter from overwriting a newer externa
   using todos = setupTodos([original], "", original.id);
   const { section } = todos;
   await using screen = await render(<KnowledgeTodosView {...todos} />);
-  const input = screen.getByRole("textbox", { name: "Edit todo" });
+  const input = screen.getByRole("textbox", { name: "Edit task" });
   await input.fill("Draft name");
   const latest = {
     ...section.data,
@@ -207,7 +207,7 @@ it("excludes transitive dependents and resets dependencies when moving to anothe
   await group.getByRole("checkbox", { name: "specify" }).click();
   await screen.getByRole("combobox", { name: "Priority" }).click();
   await page.getByRole("option", { name: "High" }).click();
-  await screen.getByRole("textbox", { name: "Edit todo" }).fill("Implement");
+  await screen.getByRole("textbox", { name: "Edit task" }).fill("Implement");
   await userEvent.keyboard("{Enter}");
   expect(todos.section.mutate).toHaveBeenCalledWith(
     {
@@ -255,7 +255,7 @@ it("resolves blockers outside search results and enables handoff only after comp
   const { section, actions } = todos;
   await using screen = await render(<KnowledgeTodosView {...todos} />);
   await expect.element(screen.getByText("Blocked by design")).toBeVisible();
-  const send = screen.getByRole("button", { name: "Draft from todo: write" });
+  const send = screen.getByRole("button", { name: "Draft from task: write" });
   await expect.element(send).toBeDisabled();
   await screen.getByRole("button", { name: "release", exact: true }).click();
   expect(section.openEntry).toHaveBeenCalledWith(plan.id);
@@ -280,7 +280,7 @@ it("clears all completed todos, including hidden ones, without removing plans or
     "first",
   );
   await using screen = await render(<KnowledgeTodosView {...todos} />);
-  await screen.getByRole("button", { name: "Todo actions: first" }).click();
+  await screen.getByRole("button", { name: "Task actions: first" }).click();
   await page.getByRole("menuitem", { name: "Clear completed" }).click();
   expect(todos.section.remove.mock.calls).toEqual([[first], [hidden]]);
 });

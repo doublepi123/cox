@@ -194,7 +194,7 @@ export function TaskDispatchDialog({
         );
         const before = new Set(data.entries.map((e) => e.id));
         task = next.entries.find((e) => e.kind === "todo" && !before.has(e.id)) ?? null;
-        if (!task) throw new Error(t("Could not update todo."));
+        if (!task) throw new Error(t("Could not update task."));
         setSaved(task);
       } else {
         const id = task.id;
@@ -311,7 +311,7 @@ export function TaskDispatchDialog({
     await perform()
       .catch((cause: unknown) => {
         if (launched) setUncertain(true);
-        setError(cause instanceof Error ? cause.message : t("Could not update todo."));
+        setError(cause instanceof Error ? cause.message : t("Could not update task."));
       })
       .finally(() => {
         lock.current = false;

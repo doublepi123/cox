@@ -28,7 +28,7 @@ import { MenuItem } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
 import { openKnowledge } from "./knowledgeEvents";
-import { openTodoDetails } from "./taskViewEvents";
+import { openTasks } from "./taskViewEvents";
 import { useProjectKnowledge } from "./useProjectKnowledge";
 
 type SaveRequest = {
@@ -110,7 +110,7 @@ export function SaveKnowledgeButton(
   if (props.variant === "plan") {
     return <MenuItem onClick={save}>{t("Save plan to project")}</MenuItem>;
   }
-  const label = t("Save as project note");
+  const label = t("Save as note or task");
   if (props.variant === "selection") {
     return (
       <Button type="button" size="xs" variant="glass" onClick={save}>
@@ -297,8 +297,8 @@ export function SaveKnowledgeDialogView({
           !data.entries.some((previous) => previous.id === entry.id),
       );
       onClose();
-      if (asTodo && created) openTodoDetails({ environmentId, projectId, entryId: created.id });
-      openKnowledge({ environmentId, projectId, ...(created ? { entryId: created.id } : {}) });
+      const open = asTodo ? openTasks : openKnowledge;
+      open({ environmentId, projectId, ...(created ? { entryId: created.id } : {}) });
     } catch (cause) {
       setFailure(cause instanceof Error ? cause.message : t("Could not save to project"));
     }
@@ -315,7 +315,7 @@ export function SaveKnowledgeDialogView({
               disabled={saving}
               onChange={(e) => setAsTodo(e.target.checked)}
             />
-            {t("Save as project todo")}
+            {t("Save as task")}
           </label>
         )
       }
@@ -323,12 +323,12 @@ export function SaveKnowledgeDialogView({
         kind === "plan"
           ? t("Save plan to project")
           : asTodo
-            ? t("Save as project todo")
+            ? t("Save as task")
             : t("Save as project note")
       }
       description={
         asTodo && data?.repositoryEnabled
-          ? t("The todo is shared in the repository. Conversation links stay local.")
+          ? t("The task is shared in the repository. Conversation links stay local.")
           : kind === "note" && data?.repositoryEnabled
             ? t("This note will be saved in the repository. The link to this message stays local.")
             : t("Includes a link back to this message.")

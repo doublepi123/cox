@@ -488,7 +488,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     taskList?.steps.find((step) => step.status === "pending");
   const taskListLabel = taskList
     ? [
-        t("Tasks {completed}/{total}", {
+        t("Execution steps {completed}/{total}", {
           completed: taskList.steps.filter((step) => step.status === "completed").length,
           total: taskList.steps.length,
         }),

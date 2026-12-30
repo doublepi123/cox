@@ -5,8 +5,7 @@ import { lazy, Suspense, useState, useRef, useLayoutEffect } from "react";
 import { useTranslation } from "~/i18n";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "~/state/environments";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { ProjectKnowledgeSheet } from "../knowledge/KnowledgeLauncher";
-import { openTodoDetails } from "../knowledge/taskViewEvents";
+import { openTasks } from "../knowledge/taskViewEvents";
 import { Button } from "../ui/button";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
 import { useAttention } from "./attentionEvents";
@@ -33,7 +32,6 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
   const environments = useEnvironmentIdentities();
   const { filter, rows, online, incomplete, projects, archived } = useAttentionRows(environmentId);
   const [selection, setSelection] = useState<{ key: string; order: string[] } | null>(null);
-  const [review, setReview] = useState<Extract<AttentionItem, { kind: "review" }> | null>(null);
   const [resolved, setResolved] = useState("");
   const list = useRef<HTMLDivElement>(null);
   const scroll = useRef(0);
@@ -77,8 +75,8 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
   const openSource = (item: AttentionItem) => {
     if (item.kind === "thread") return openThread(item.ref);
     if (item.kind === "review") {
-      openTodoDetails({ environmentId, projectId: item.projectId, entryId: item.id });
-      setReview(item);
+      leaveQueue();
+      openTasks({ environmentId, projectId: item.projectId, entryId: item.id });
       return;
     }
     leaveQueue();
@@ -246,14 +244,6 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
             )}
           </div>
         </div>
-        {review && (
-          <ProjectKnowledgeSheet
-            environmentId={environmentId}
-            projectId={review.projectId}
-            initialEntryId={review.id}
-            onClose={() => setReview(null)}
-          />
-        )}
       </SheetPopup>
     </Sheet>
   );

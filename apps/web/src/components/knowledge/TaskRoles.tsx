@@ -133,7 +133,7 @@ export function TaskRoles({
         setEdit(null);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("Could not update todo."));
+      setError(e instanceof Error ? e.message : t("Could not update task."));
     }
   };
   const busy = section.saving || !section.canWrite;

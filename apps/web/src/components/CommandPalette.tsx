@@ -87,6 +87,7 @@ import {
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { openKnowledge } from "./knowledge/knowledgeEvents";
+import { openTasks } from "./knowledge/taskViewEvents";
 import { openAttention } from "./attention/attentionEvents";
 import { useKnowledgeReadPermission } from "./knowledge/useProjectKnowledge";
 import {
@@ -1638,15 +1639,15 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:project-tasks",
-      searchTerms: [t("Todos"), t("Board")],
+      searchTerms: [t("To do"), t("Board")],
       title: t("Project tasks"),
       icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
-      run: async () => openKnowledge({ ...target, initialKind: "todo" }),
+      run: async () => openTasks(target),
     });
     actionItems.push({
       kind: "action",
       value: "action:project-knowledge",
-      searchTerms: ["knowledge", t("Notes"), t("Plans"), t("Todos"), t("Memories")],
+      searchTerms: ["knowledge", t("Notes"), t("Plans"), t("Decisions"), t("Memories")],
       title: t("Project knowledge"),
       icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
       run: async () => {

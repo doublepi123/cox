@@ -355,7 +355,7 @@ export function TaskActivity({
       setHandoff(new Map());
       choose("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("Could not update todo."));
+      setError(cause instanceof Error ? cause.message : t("Could not update task."));
     } finally {
       lock.current = false;
       setBusy(false);
@@ -469,7 +469,7 @@ export function TaskActivity({
               {unavailable
                 ? t("Continue in the original conversation.")
                 : blocked
-                  ? t("Only unfinished todos with completed dependencies can be started.")
+                  ? t("Only unfinished tasks with completed dependencies can be started.")
                   : !canOperate
                     ? t("You cannot start work in this project.")
                     : t("One request only. The primary conversation stays unchanged.")}

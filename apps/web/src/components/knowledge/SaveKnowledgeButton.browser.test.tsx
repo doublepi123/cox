@@ -107,7 +107,7 @@ it.each([
     const launcher = screen.getByRole("button", { name: "Project knowledge" });
     if (canRead) await expect.element(launcher).toBeVisible();
     else expect(launcher).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save as project note" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save as note or task" })).not.toBeInTheDocument();
     expect(session.reads).toBe(0);
   },
 );
@@ -169,7 +169,7 @@ it("opens the new note when the same message was already saved and preserves its
     </RegistryContext>,
     { router: false },
   );
-  const save = screen.getByRole("button", { name: "Save as project note" });
+  const save = screen.getByRole("button", { name: "Save as note or task" });
   await expect.element(save).toBeVisible();
   expect(session.reads).toBe(0);
   expect(read).not.toHaveBeenCalled();

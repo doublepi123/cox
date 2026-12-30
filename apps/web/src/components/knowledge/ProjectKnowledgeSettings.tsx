@@ -27,7 +27,7 @@ export function ProjectKnowledgeSettings({
       id="project-knowledge"
       title={t("Knowledge")}
       description={t(
-        "For each checkout, choose whether to store notes and to-dos in the repository, enable agent tools, or use memory.",
+        "For each checkout, choose whether to store notes and tasks in the repository, enable agent tools, or use memory.",
       )}
     >
       {members.map((member) => {

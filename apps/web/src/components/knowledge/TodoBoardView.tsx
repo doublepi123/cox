@@ -196,7 +196,7 @@ function boardLabels(t: ReturnType<typeof useTranslation>["t"]): Record<TodoBoar
   return {
     todo: t("To do"),
     running: t("In progress"),
-    needsYou: t("Pending"),
+    needsYou: t("Waiting on me"),
     done: t("Completed"),
   };
 }
@@ -232,7 +232,7 @@ function TodoBoardColumns(props: TodoBoardViewProps) {
       accessibility={{
         screenReaderInstructions: {
           draggable: t(
-            "Press Space to pick up a todo, use the arrow keys to move it, then Space to drop or Escape to cancel.",
+            "Press Space to pick up a task, use the arrow keys to move it, then Space to drop or Escape to cancel.",
           ),
         },
         announcements,
@@ -331,7 +331,7 @@ function TodoBoardList(props: TodoBoardViewProps) {
   const columns = useMemo(() => todoBoardColumns(todos, input), [todos, input]);
   const counts = useMemo(() => todoBoardCounts(columns, blockers), [columns, blockers]);
   const labels: Record<TodoBoardMobileFilter, string> = {
-    all: t("All todos"),
+    all: t("All tasks"),
     ...boardLabels(t),
     blocked: t("Blocked"),
   };
@@ -345,7 +345,7 @@ function TodoBoardList(props: TodoBoardViewProps) {
   );
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 px-3 pb-2">
-      <div role="group" className="grid grid-cols-3 gap-1" aria-label={t("Filter todos")}>
+      <div role="group" className="grid grid-cols-3 gap-1" aria-label={t("Filter tasks")}>
         {(["all", "todo", "running", "needsYou", "blocked", "done"] as const).map((id) => (
           <button
             type="button"
@@ -363,11 +363,11 @@ function TodoBoardList(props: TodoBoardViewProps) {
       </div>
       <ul
         className="min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto overscroll-contain"
-        aria-label={t("Todos")}
+        aria-label={t("Tasks")}
       >
         {visible.length === 0 ? (
           <li className="py-8 text-center text-sm text-muted-foreground">
-            {filter === "all" ? t("No todos yet") : t("No matching todos")}
+            {filter === "all" ? t("No tasks yet") : t("No matching tasks")}
           </li>
         ) : (
           visible.map((todo) => (

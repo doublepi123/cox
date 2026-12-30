@@ -46,7 +46,7 @@ import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { TodoBoardView, TodoBodyPreview } from "./TodoBoardView";
 import { TodoTaskDetails } from "./TodoTaskDetails";
 import { TaskDispatchDialog } from "./TaskDispatchDialog";
-import { closeTodoDetails, useTodoDetailsRequest } from "./taskViewEvents";
+import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
 import { executionKeys, useTaskActivity } from "./useTaskActivity";
 import { type KnowledgeActions, useKnowledgeActions } from "./useKnowledgeActions";
 
@@ -242,8 +242,8 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
         <div className="min-w-0 flex-1">
           <Input
             ref={titleRef}
-            aria-label={entry ? t("Edit todo") : t("Add todo")}
-            placeholder={t("Add todo")}
+            aria-label={entry ? t("Edit task") : t("Add task")}
+            placeholder={t("Add task")}
             maxLength={240}
             value={draft.title}
             readOnly={busy}
@@ -261,7 +261,7 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
             size="icon-sm"
             variant="ghost-muted"
             aria-expanded={expanded}
-            aria-label={t("Todo details")}
+            aria-label={t("Task options")}
             onClick={() => setExpanded(!expanded)}
           >
             <SlidersHorizontalIcon />
@@ -301,7 +301,7 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
         )}
       {stale && (
         <p role="alert" className="text-xs text-warning-foreground">
-          {t("This todo changed while you were editing. Cancel to see the latest version.")}
+          {t("This task changed while you were editing. Cancel to see the latest version.")}
         </p>
       )}
       {expanded && (
@@ -403,7 +403,7 @@ function TodoRow({
   const { section, plans, busy, run, todos } = context;
   const { canWrite, select, remove, openEntry, mutate, data } = section;
   const selected = section.selectedId === todo.id;
-  const editing = selected && canWrite;
+  const editing = selected && canWrite && !section.taskId;
   const blocked = !todo.done && blockers.length > 0;
   const plan = todo.planId ? plans.get(todo.planId) : null;
   const linked = todo.threadId ?? plan?.threadId;
@@ -485,10 +485,10 @@ function TodoRow({
           <div className="min-w-0 flex-1 px-1.5 max-sm:basis-[calc(100%-5rem)]">
             <button
               type="button"
-              disabled={(!section.taskPicker && !canWrite) || busy}
-              onClick={() => (section.taskPicker ? onDetails() : select(todo.id))}
+              disabled={busy}
+              onClick={onDetails}
               className={cn(
-                "min-h-7 w-full rounded-sm text-left text-sm wrap-anywhere enabled:cursor-pointer enabled:hover:underline focus-visible:outline-ring",
+                "min-h-7 w-full rounded-sm text-left text-sm font-medium wrap-anywhere enabled:cursor-pointer enabled:hover:underline focus-visible:outline-ring max-md:min-h-11",
                 todo.done && "text-muted-foreground line-through",
               )}
             >
@@ -570,7 +570,7 @@ function TodoRow({
                   <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
                     <MenuTrigger
                       render={<Button size="icon-sm" variant="ghost-muted" />}
-                      aria-label={t("Draft from todo: {title}", {
+                      aria-label={t("Draft from task: {title}", {
                         title: todo.title,
                       })}
                       disabled={busy || blocked || todo.done}
@@ -579,7 +579,7 @@ function TodoRow({
                     </MenuTrigger>
                   </div>
                   <MenuPopup align="end">
-                    {!section.taskPicker && (
+                    {(section.threadId || section.draftId) && (
                       <MenuItem onClick={() => send("current")}>
                         {t("Add to current draft")}
                       </MenuItem>
@@ -596,7 +596,7 @@ function TodoRow({
                   <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
                     <MenuTrigger
                       render={<Button size="icon-sm" variant="ghost-muted" />}
-                      aria-label={t("Todo actions: {title}", {
+                      aria-label={t("Task actions: {title}", {
                         title: todo.title,
                       })}
                       disabled={busy}
@@ -698,7 +698,7 @@ export function KnowledgeTodosView({
       await action();
     } catch (cause) {
       setPending(false);
-      setError(cause instanceof Error ? cause.message : t("Could not update todo."));
+      setError(cause instanceof Error ? cause.message : t("Could not update task."));
       return false;
     }
     setPending(false);
@@ -708,14 +708,6 @@ export function KnowledgeTodosView({
   const context = { section, todos, plans, busy, run, dispatch: setDispatch };
   const visibleIds = useMemo(() => visible.map((todo) => todo.id), [visible]);
   const title = (id: string | number) => byId.get(String(id))?.title ?? "";
-  const detailsRequest = useTodoDetailsRequest(({ request }) =>
-    request &&
-    request.environmentId === section.environmentId &&
-    request.projectId === section.projectId
-      ? request
-      : null,
-  );
-  const detailsTodo = detailsRequest ? byId.get(detailsRequest.entryId) : undefined;
   const [storedView, setView] = useLocalStorage(
     `cox.knowledge.todoView.${JSON.stringify([section.environmentId, section.projectId])}`,
     null,
@@ -724,48 +716,50 @@ export function KnowledgeTodosView({
   const view = storedView ?? "list";
   const shells = useTaskActivity(section.environmentId, section.projectId, todos);
   const [detailTarget, setDetailTarget] = useState<string | null>(null);
-  const detail = detailsTodo ?? byId.get(detailTarget ?? "");
-  useEffect(() => {
-    if (detailsRequest && !byId.has(detailsRequest.entryId)) closeTodoDetails(detailsRequest);
-  }, [detailsRequest, byId]);
-  if (detail) {
-    return (
-      <TodoTaskDetails
-        key={detail.id}
-        section={section}
-        todo={detail}
-        actions={actions}
-        onBack={() => {
-          if (detailsRequest) closeTodoDetails(detailsRequest);
-          setDetailTarget(null);
-        }}
-      />
-    );
-  }
+  const [quick, setQuick] = useState(false);
+  const target = section.showTask ? section.taskId : detailTarget;
+  const detail = target ? byId.get(target) : undefined;
+  const show = (id: string | undefined) => {
+    if (section.showTask) section.showTask(id);
+    else setDetailTarget(id ?? null);
+  };
+  const close = () => {
+    section.select(null);
+    show(undefined);
+  };
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 px-3 py-2">
-      <div className="max-h-[50%] shrink-0 space-y-2 overflow-y-auto">
-        {section.taskPicker ? (
-          <div className="flex items-center gap-2">
-            {section.taskPicker}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
+      <div className="max-h-[60%] shrink-0 space-y-2 overflow-y-auto">
+        {section.taskTools && (
+          <div className="flex flex-wrap items-center gap-2">
+            {section.taskTools}
             {canWrite && (
-              <Button size="sm-touch" disabled={busy} onClick={() => setDispatch(null)}>
-                <PlusIcon aria-hidden />
-                {t("New task")}
-              </Button>
+              <div className="ms-auto flex items-center gap-1">
+                <Button
+                  size="sm-touch"
+                  variant="ghost"
+                  aria-expanded={quick}
+                  onClick={() => setQuick(!quick)}
+                >
+                  {t("Quick add")}
+                </Button>
+                <Button size="sm-touch" disabled={busy} onClick={() => setDispatch(null)}>
+                  <PlusIcon aria-hidden />
+                  {t("New task")}
+                </Button>
+              </div>
             )}
           </div>
-        ) : (
-          canWrite && <TodoEditor context={context} />
         )}
+        {canWrite && (!section.taskTools || quick) && <TodoEditor context={context} />}
         <div className="flex items-center justify-between gap-2">
           <div className="w-36 max-w-full">
             {view === "list" ? (
               <Picker<TodoFilter>
-                label={t("Filter todos")}
+                label={t("Filter tasks")}
                 value={filter}
                 options={[
-                  { value: "all", label: t("All todos") },
+                  { value: "all", label: t("All tasks") },
                   { value: "ready", label: t("Ready") },
                   { value: "blocked", label: t("Blocked") },
                   { value: "done", label: t("Completed") },
@@ -783,8 +777,8 @@ export function KnowledgeTodosView({
           </div>
           <div className="flex items-center gap-2">
             <ToggleGroup
-              size="sm"
-              aria-label={t("Todo view")}
+              size="touch"
+              aria-label={t("Task view")}
               value={[view]}
               onValueChange={([value]) => {
                 if (value === "board" || value === "list") setView(value);
@@ -815,6 +809,41 @@ export function KnowledgeTodosView({
           {error}
         </p>
       )}
+      {target && (
+        <Sheet
+          open
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+        >
+          <SheetPopup side="right" variant="right-panel" width="wide" showCloseButton={false}>
+            <SheetHeader visuallyHidden>
+              <SheetTitle>{detail?.title ?? t("Task unavailable")}</SheetTitle>
+            </SheetHeader>
+            {detail ? (
+              <TodoTaskDetails
+                key={detail.id}
+                section={section}
+                todo={detail}
+                actions={actions}
+                onBack={close}
+                editor={
+                  canWrite && section.selectedId === detail.id ? (
+                    <TodoEditor context={context} entry={detail} />
+                  ) : null
+                }
+              />
+            ) : (
+              <div className="m-auto grid justify-items-center gap-3 text-sm">
+                <p role="status">{t("Task unavailable")}</p>
+                <Button variant="outline" onClick={close}>
+                  {t("Back")}
+                </Button>
+              </div>
+            )}
+          </SheetPopup>
+        </Sheet>
+      )}
       {dispatch !== undefined && (
         <TaskDispatchDialog
           entry={dispatch}
@@ -837,13 +866,13 @@ export function KnowledgeTodosView({
           threadStatus={(id) => shells.get(id) ?? null}
           busy={busy}
           run={run}
-          onOpenDetails={(todo) => setDetailTarget(todo.id)}
+          onOpenDetails={(todo) => show(todo.id)}
         />
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {visible.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
-              {term || filter !== "all" ? t("No matching todos") : t("No todos yet")}
+              {term || filter !== "all" ? t("No matching tasks") : t("No tasks yet")}
             </p>
           ) : (
             <DndContext
@@ -853,7 +882,7 @@ export function KnowledgeTodosView({
               accessibility={{
                 screenReaderInstructions: {
                   draggable: t(
-                    "Press Space to pick up a todo, use the arrow keys to move it, then Space to drop or Escape to cancel.",
+                    "Press Space to pick up a task, use the arrow keys to move it, then Space to drop or Escape to cancel.",
                   ),
                 },
                 announcements: {
@@ -874,14 +903,14 @@ export function KnowledgeTodosView({
               }}
             >
               <SortableContext items={visibleIds} strategy={verticalListSortingStrategy}>
-                <ul className="divide-y divide-border/60" aria-label={t("Todos")}>
+                <ul className="divide-y divide-border/60" aria-label={t("Tasks")}>
                   {visible.map((todo) => (
                     <TodoRow
                       inFlight={executionKeys(todo).some((key) => {
                         const thread = shells.get(key);
                         return thread && thread.runtime?.status !== "failed";
                       })}
-                      onDetails={() => setDetailTarget(todo.id)}
+                      onDetails={() => show(todo.id)}
                       key={todo.id}
                       todo={todo}
                       context={context}

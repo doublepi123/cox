@@ -28,7 +28,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
-import { create } from "zustand";
+import { DeletionNotice, scheduleDeletion, usePendingDeletion } from "./knowledgeDeletion";
 
 import {
   AlertDialog,
@@ -64,13 +64,14 @@ import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { isGuestPage } from "~/guestPage";
+import type { DraftId } from "~/composerDraftStore";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
-import { type translateCurrent, useTranslation } from "~/i18n";
+import { useTranslation } from "~/i18n";
 import { useProject, useServerConfigs, useThreadShell } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
 import { KnowledgeDocuments } from "./KnowledgeDocuments";
-import { KnowledgeTodos } from "./KnowledgeTodos";
+import { openTasks } from "./taskViewEvents";
 import { useProjectKnowledge } from "./useProjectKnowledge";
 
 const WorkflowLibrary = lazy(() =>
@@ -81,17 +82,19 @@ const WorkflowAuthor = lazy(() =>
 );
 
 type KnowledgePanelProps = {
-  taskPicker?: React.ReactNode;
   environmentId: EnvironmentId;
   projectId: ProjectId;
   threadId: ThreadId | null;
   onClose: () => void;
   initialEntryId?: string;
-  initialKind?: "todo" | undefined;
   fromWorkflow?: boolean | undefined;
 };
 
 export type KnowledgeSectionProps = Omit<KnowledgePanelProps, "initialEntryId"> & {
+  draftId?: DraftId | null | undefined;
+  taskTools?: React.ReactNode;
+  taskId?: string | undefined;
+  showTask?: (id: string | undefined) => void;
   data: KnowledgeSnapshot;
   canWrite: boolean;
   saving: boolean;
@@ -108,100 +111,6 @@ export type KnowledgeSectionProps = Omit<KnowledgePanelProps, "initialEntryId"> 
 type KnowledgeOverlay =
   | { readonly kind: "workflows" }
   | { readonly kind: "author"; readonly initialRequest: string };
-
-type PendingDeletion = {
-  scope: string;
-  ids: ReadonlySet<string>;
-  summary: string;
-  committing: boolean;
-  mount: () => () => void;
-  undo: () => void;
-  commit: () => void;
-};
-
-const useDeletions = create<{ pending: readonly PendingDeletion[] }>(() => ({ pending: [] }));
-const collecting = new Map<string, Set<string>>();
-
-function scheduleDeletion(
-  scope: string,
-  entry: KnowledgeEntry,
-  revision: string,
-  mutate: KnowledgeSectionProps["mutate"],
-  t: typeof translateCurrent,
-) {
-  const batch = collecting.get(scope);
-  if (batch) {
-    batch.add(entry.id);
-    return;
-  }
-  const ids = new Set([entry.id]);
-  collecting.set(scope, ids);
-  queueMicrotask(() => {
-    collecting.delete(scope);
-    const summary =
-      ids.size === 1
-        ? t("Deleted {title}", { title: entry.title })
-        : t("Deleted {count} todos", { count: ids.size });
-    let toastId: string | undefined;
-    let settled = false;
-    const dismiss = () => {
-      if (toastId !== undefined) toastManager.close(toastId);
-      toastId = undefined;
-    };
-    const settle = () => {
-      settled = true;
-      clearTimeout(timer);
-      dismiss();
-    };
-    const finish = () => {
-      useDeletions.setState(({ pending }) => ({
-        pending: pending.filter((item) => item.ids !== ids),
-      }));
-    };
-    const undo = () => {
-      if (settled) return;
-      settle();
-      finish();
-    };
-    const mount = () => {
-      dismiss();
-      return () => {
-        if (!settled) {
-          toastId = toastManager.add({
-            title: summary,
-            timeout: 0,
-            actionProps: { children: t("Undo"), onClick: undo },
-          });
-        }
-      };
-    };
-    const commit = async () => {
-      if (settled) return;
-      settle();
-      useDeletions.setState(({ pending }) => ({
-        pending: pending.map((item) => (item.ids === ids ? { ...item, committing: true } : item)),
-      }));
-      try {
-        let next = revision;
-        for (const id of ids) {
-          next = (await mutate({ type: "delete", id }, next)).revision;
-        }
-      } catch (error) {
-        toastManager.add({
-          type: "error",
-          title: t("Could not delete project knowledge"),
-          description: error instanceof Error ? error.message : String(error),
-        });
-      } finally {
-        finish();
-      }
-    };
-    const timer = setTimeout(() => void commit(), 5_000);
-    useDeletions.setState(({ pending }) => ({
-      pending: [...pending, { scope, ids, summary, mount, undo, commit, committing: false }],
-    }));
-  });
-}
 
 function KnowledgeSettings({
   data,
@@ -230,7 +139,7 @@ function KnowledgeSettings({
     },
     {
       key: "repositoryEnabled",
-      label: t("Keep notes and todos in the repository"),
+      label: t("Keep notes and tasks in the repository"),
       description: t(
         "Sync through .cox/notes-todos.json on this machine. Turning this off copies the entries back to local storage and leaves the file in place.",
       ),
@@ -289,7 +198,7 @@ function KnowledgeSettings({
               <AlertDialogTitle>{t("Trust this repository?")}</AlertDialogTitle>
               <AlertDialogDescription>
                 {t(
-                  "Cox will read existing notes and todos from .cox/notes-todos.json and write your local notes and todos to it. Anyone with access to the file can read or change them. Only continue if you trust this repository and its contributors.",
+                  "Cox will read existing notes and tasks from .cox/notes-todos.json and write your local notes and tasks to it. Anyone with access to the file can read or change them. Only continue if you trust this repository and its contributors.",
                 )}
               </AlertDialogDescription>
               {confirmation !== null && confirmation !== data.revision && (
@@ -328,7 +237,7 @@ const sectionIcons = {
   decision: ScaleIcon,
   memory: BrainIcon,
 };
-const kinds: readonly KnowledgeKind[] = ["note", "todo", "plan", "decision", "memory"];
+const kinds: readonly KnowledgeKind[] = ["note", "plan", "decision", "memory"];
 
 function focusSearch(input: HTMLInputElement | null) {
   input?.focus();
@@ -346,6 +255,16 @@ export function KnowledgePanel(props: KnowledgePanelProps) {
 function KnowledgePanelScope(props: KnowledgePanelProps) {
   const { environmentId, projectId, threadId, onClose, fromWorkflow = false } = props;
   const knowledge = useProjectKnowledge(environmentId, projectId, true);
+  const legacyTask =
+    props.initialEntryId &&
+    knowledge.data?.entries.find(
+      (entry) => entry.id === props.initialEntryId && entry.kind === "todo",
+    );
+  useEffect(() => {
+    if (!legacyTask) return;
+    onClose();
+    openTasks({ environmentId, projectId, entryId: legacyTask.id });
+  }, [legacyTask, onClose, environmentId, projectId]);
   const { t } = useTranslation();
   const router = useRouter();
   const navigate = useNavigate();
@@ -472,14 +391,8 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
   const { t } = useTranslation();
   const { data, error, loading, saving, canWrite, refresh, mutate } = props;
   const scope = JSON.stringify([environmentId, projectId]);
-  const {
-    ids: deletingIds,
-    committing,
-    mount,
-    summary,
-    commit,
-    undo,
-  } = useDeletions(({ pending }) => pending.find((item) => item.scope === scope)) ?? {};
+  const pending = usePendingDeletion(scope);
+  const deletingIds = pending?.ids;
   const [search, setSearch] = useState<string | null>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -498,7 +411,7 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
       : data;
   const labels = {
     note: t("Notes"),
-    todo: t("Todos"),
+    todo: t("Tasks"),
     plan: t("Plans"),
     decision: t("Decisions"),
     memory: t("Memories"),
@@ -510,7 +423,7 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
   let total = 0;
   if (visible) {
     for (const entry of visible.entries) {
-      if (entry.kind === "memory" && !visible.memoryEnabled) continue;
+      if (entry.kind === "todo" || (entry.kind === "memory" && !visible.memoryEnabled)) continue;
       entries.set(entry.id, entry);
       if (
         !needle ||
@@ -525,7 +438,7 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
   }
   const requested = selection ? selection.id : initialEntryId;
   const selected = requested ? entries.get(requested) : undefined;
-  const current = selected?.kind ?? selection?.kind ?? props.initialKind ?? "note";
+  const current = selected?.kind ?? selection?.kind ?? "note";
   const kind = current === "memory" && !visible?.memoryEnabled ? "note" : current;
   const pins: KnowledgeEntry[] = [];
   if (threadId && visible) {
@@ -541,6 +454,11 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
     setSelection({ kind: id ? (entries.get(id)?.kind ?? kind) : kind, id });
   };
   const openEntry = (id: string) => {
+    if (visible?.entries.some((entry) => entry.kind === "todo" && entry.id === id)) {
+      onClose();
+      openTasks({ environmentId, projectId, entryId: id });
+      return;
+    }
     setSearch(null);
     setPinsOpen(false);
     select(id);
@@ -559,12 +477,9 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
       });
     });
   };
-  const Section = kind === "todo" ? KnowledgeTodos : KnowledgeDocuments;
-  const tasks = props.taskPicker && kind === "todo";
-
   return (
     <section
-      aria-label={tasks ? t("Tasks") : t("Project knowledge")}
+      aria-label={t("Project knowledge")}
       className="@container/knowledge flex h-full min-h-0 min-w-0 flex-1 flex-col text-foreground"
       onKeyDown={(event) => {
         if (
@@ -585,15 +500,11 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
       }}
     >
       <header className="flex shrink-0 items-center gap-1 px-2.5 py-2 sm:px-4">
-        {!tasks && (
-          <BookOpenIcon
-            aria-hidden
-            className="me-1 hidden size-4 text-muted-foreground @sm/knowledge:block"
-          />
-        )}
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
-          {tasks ? t("Tasks") : t("Project knowledge")}
-        </h2>
+        <BookOpenIcon
+          aria-hidden
+          className="me-1 hidden size-4 text-muted-foreground @sm/knowledge:block"
+        />
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t("Project knowledge")}</h2>
         {visible && (
           <SharedTooltipTrigger
             label={t("Search project knowledge")}
@@ -646,11 +557,11 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
             <WorkflowIcon />
           </SharedTooltipTrigger>
         )}
-        {visible && !tasks && <KnowledgeSettings data={visible} disabled={disabled} save={save} />}
+        {visible && <KnowledgeSettings data={visible} disabled={disabled} save={save} />}
         <Button
           size="icon"
           variant="ghost-muted"
-          aria-label={tasks ? t("Close") : t("Close project knowledge")}
+          aria-label={t("Close project knowledge")}
           onClick={onClose}
         >
           <XIcon />
@@ -711,34 +622,32 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
                 </InputGroupAddon>
               </InputGroup>
             )}
-            {!tasks && (
-              <ToggleGroup
-                fill
-                size="touch"
-                aria-label={t("Knowledge sections")}
-                value={[kind]}
-                onValueChange={([value]) => {
-                  const next = kinds.find((candidate) => candidate === value);
-                  if (next) setSelection({ kind: next, id: null });
-                }}
-              >
-                {kinds.map((item) => {
-                  if (item === "memory" && !visible.memoryEnabled) return null;
-                  const Icon = sectionIcons[item];
-                  return (
-                    <Toggle key={item} value={item}>
-                      <span className="flex min-w-0 flex-col items-center text-[11px] @xl/knowledge:flex-row @xl/knowledge:gap-1.5 @xl/knowledge:text-xs">
-                        <Icon aria-hidden className="hidden size-3.5 @2xl/knowledge:block" />
-                        <span className="max-w-full truncate">{labels[item]}</span>
-                        <span className="rounded bg-muted/70 px-1 text-[11px] font-normal text-muted-foreground tabular-nums">
-                          {counts[item]}
-                        </span>
+            <ToggleGroup
+              fill
+              size="touch"
+              aria-label={t("Knowledge sections")}
+              value={[kind]}
+              onValueChange={([value]) => {
+                const next = kinds.find((candidate) => candidate === value);
+                if (next) setSelection({ kind: next, id: null });
+              }}
+            >
+              {kinds.map((item) => {
+                if (item === "memory" && !visible.memoryEnabled) return null;
+                const Icon = sectionIcons[item];
+                return (
+                  <Toggle key={item} value={item}>
+                    <span className="flex min-w-0 flex-col items-center text-[11px] @xl/knowledge:flex-row @xl/knowledge:gap-1.5 @xl/knowledge:text-xs">
+                      <Icon aria-hidden className="hidden size-3.5 @2xl/knowledge:block" />
+                      <span className="max-w-full truncate">{labels[item]}</span>
+                      <span className="rounded bg-muted/70 px-1 text-[11px] font-normal text-muted-foreground tabular-nums">
+                        {counts[item]}
                       </span>
-                    </Toggle>
-                  );
-                })}
-              </ToggleGroup>
-            )}
+                    </span>
+                  </Toggle>
+                );
+              })}
+            </ToggleGroup>
             {threadId && pins.length > 0 && (
               <Collapsible open={pinsOpen} onOpenChange={setPinsOpen}>
                 <CollapsibleTrigger variant="review-summary">
@@ -821,9 +730,8 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
             aria-label={labels[kind]}
             className="flex min-h-0 min-w-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <Section
+            <KnowledgeDocuments
               key={kind}
-              taskPicker={props.taskPicker}
               environmentId={environmentId}
               projectId={projectId}
               threadId={threadId}
@@ -847,22 +755,7 @@ export function KnowledgePanelView(props: KnowledgePanelViewProps) {
           </div>
         </>
       )}
-      {deletingIds && !committing && (
-        <div
-          ref={mount}
-          className="flex shrink-0 items-center gap-2 border-t bg-muted/60 px-3 py-2 text-xs"
-        >
-          <span role="status" className="min-w-0 flex-1 truncate">
-            {summary}
-          </span>
-          <Button size="sm" variant="ghost-muted" onClick={commit}>
-            {t("Delete now")}
-          </Button>
-          <Button size="sm" variant="outline" onClick={undo}>
-            {t("Undo")}
-          </Button>
-        </div>
-      )}
+      <DeletionNotice pending={pending} />
     </section>
   );
 }

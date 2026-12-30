@@ -96,7 +96,13 @@ it("keeps notes inert and sends one previewed request without taking ownership o
   using _close = { [Symbol.dispose]: () => useTaskCenter.setState({ target: null }) };
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("Tasks").click();
-  await button("Task details").click();
+  await expect.poll(() => app.router.state.location.pathname).toBe("/tasks");
+  await expect.element(page.getByRole("heading", { name: "Tasks", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("dialog", { name: "Tasks", exact: true }))
+    .not.toBeInTheDocument();
+  await button("One request").click();
+  await expect.poll(() => app.router.state.location.search.task).toBe(id);
   await expect.element(page.getByText("Answer 0 for context.", { exact: false })).toBeVisible();
   expect(page.getByText("Answer 1 for context.", { exact: false }).query()).toBeNull();
   const message = page.getByRole("textbox", { name: "Task message" });

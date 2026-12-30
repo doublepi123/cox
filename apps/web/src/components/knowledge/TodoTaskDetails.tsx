@@ -10,7 +10,7 @@ import {
   type TaskExecution,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useState, useMemo } from "react";
+import { useState, useMemo, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { useQuietThreadProjection, useQuietThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
@@ -32,13 +32,14 @@ type Props = {
   todo: KnowledgeEntry;
   actions: KnowledgeActions;
   onBack: () => void;
+  editor: ReactNode;
 };
 
 const field =
   "min-h-9 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm max-sm:min-h-11";
 const row = "flex flex-wrap items-center gap-2";
 
-export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
+export function TodoTaskDetails({ section, todo, actions, onBack, editor }: Props) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { environmentId, projectId, canWrite, data, mutate } = section;
@@ -71,7 +72,7 @@ export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
   const [destination, setDestination] = useState("");
   const [candidate, setCandidate] = useState("");
   const [historical, setHistorical] = useState("");
-  const [tab, setTab] = useState(section.taskPicker && !todo.task?.submittedAt ? 3 : 0);
+  const [tab, setTab] = useState(section.taskTools && !todo.task?.submittedAt ? 3 : 0);
   const links = task?.references ?? [];
   const details = useAtomValue(
     useMemo(
@@ -120,7 +121,7 @@ export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
     };
     await perform()
       .catch((cause: unknown) => {
-        setError(cause instanceof Error ? cause.message : t("Could not update todo."));
+        setError(cause instanceof Error ? cause.message : t("Could not update task."));
       })
       .finally(() => {
         setPending(false);
@@ -158,16 +159,27 @@ export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
   return (
     <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3 text-sm">
       <div className={row}>
-        <Button variant="ghost" size="sm" onClick={onBack}>
+        <Button variant="ghost" size="sm-touch" onClick={onBack}>
           {t("Back")}
         </Button>
-        <h2 className="min-w-0 flex-1 font-medium wrap-anywhere">{todo.title}</h2>
+        <h2 className="min-w-0 flex-1 text-base font-semibold wrap-anywhere">{todo.title}</h2>
+        {canWrite && !editor && (
+          <Button
+            size="sm-touch"
+            variant="outline"
+            disabled={busy}
+            onClick={() => section.select(todo.id)}
+          >
+            {t("Edit")}
+          </Button>
+        )}
         {main && (
           <Button size="sm" onClick={() => open(main.id)}>
             {t("Continue")}
           </Button>
         )}
       </div>
+      {editor && <div className="mt-3">{editor}</div>}
       <div className="my-3 flex flex-wrap border-b pb-2 sm:gap-1">
         {[t("Task details"), t("Linked conversations"), t("Usage"), t("Activity")].map(
           (label, index) => (
@@ -216,7 +228,7 @@ export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
           )}
           {blocked && (
             <p className="text-muted-foreground">
-              {t("Only unfinished todos with completed dependencies can be started.")}
+              {t("Only unfinished tasks with completed dependencies can be started.")}
             </p>
           )}
           {!todo.done && (
@@ -257,9 +269,16 @@ export function TodoTaskDetails({ section, todo, actions, onBack }: Props) {
               <>
                 <Button
                   disabled={busy || blocked}
-                  onClick={() => void actions.launch(todo, section.threadId ? "current" : "new")}
+                  onClick={() =>
+                    void actions.launch(
+                      todo,
+                      section.threadId || section.draftId ? "current" : "new",
+                    )
+                  }
                 >
-                  {section.threadId ? t("Add to current draft") : t("Draft in a new thread")}
+                  {section.threadId || section.draftId
+                    ? t("Add to current draft")
+                    : t("Draft in a new thread")}
                 </Button>
                 {needsReview && (
                   <Button

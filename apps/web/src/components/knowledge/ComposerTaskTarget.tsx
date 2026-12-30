@@ -49,7 +49,7 @@ export function ComposerTaskTarget({
         <option value="">{t("Do not assign this turn")}</option>
         {execution?.taskId && !choices.some((entry) => entry.id === execution.taskId) && (
           <option value={execution.taskId} disabled>
-            {data ? t("Todo unavailable") : t("Loading...")}
+            {data ? t("Task unavailable") : t("Loading...")}
           </option>
         )}
         {choices.map((entry) => (

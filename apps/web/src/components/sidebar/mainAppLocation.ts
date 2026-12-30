@@ -14,7 +14,9 @@ export function isAppModalPage(pathname: string) {
 }
 
 export function isSidebarUtilityPage(pathname: string) {
-  return pathname.startsWith("/projects/") || /^\/(pull-requests|workflows)\/?$/.test(pathname);
+  return (
+    pathname.startsWith("/projects/") || /^\/(pull-requests|workflows|tasks)\/?$/.test(pathname)
+  );
 }
 
 // Pages the root route always renders without the app shell, so they are never
@@ -23,6 +25,11 @@ export function isSidebarUtilityPage(pathname: string) {
 const SHELL_LESS_PATHS = new Set(["/pair", "/connect", "/connect-agent", GUEST_PAGE_PATH]);
 
 let mainAppHref: string | null = null;
+let mainThread: ThreadRouteTarget | null = null;
+
+export function getMainThreadTarget() {
+  return mainThread;
+}
 interface AppModalReturnLocation {
   readonly href: string;
   readonly historyIndex: number;
@@ -35,6 +42,8 @@ let appModalReturnLocations: AppModalReturnLocation[] = [];
 /** Remembers where Settings, Usage, and the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
   appModalReturnLocations = [];
+  mainThread = null;
+  mainAppHref = null;
   const record = () => {
     const { pathname, href } = router.state.location;
     if (SHELL_LESS_PATHS.has(pathname)) return;
@@ -48,7 +57,10 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       historyIndex,
       threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
     });
-    if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
+    if (!isSidebarUtilityPage(pathname)) {
+      mainAppHref = href;
+      mainThread = appModalReturnLocations.at(-1)?.threadTarget ?? null;
+    }
   };
   record();
   return router.subscribe("onResolved", record);

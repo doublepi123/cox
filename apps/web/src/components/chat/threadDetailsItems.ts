@@ -10,7 +10,7 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "gitActions", label: "Git actions", defaultVisible: true },
   { id: "repositories", label: "Repositories", defaultVisible: true },
   { id: "changes", label: "Changes", defaultVisible: true },
-  { id: "tasks", label: "Tasks", defaultVisible: true },
+  { id: "tasks", label: "Execution steps", defaultVisible: true },
   { id: "agentTasks", label: "Agent tasks", defaultVisible: false },
   { id: "subagents", label: "Active subagents", defaultVisible: true },
   { id: "servers", label: "Servers", defaultVisible: true },

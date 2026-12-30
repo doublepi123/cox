@@ -11,6 +11,7 @@ import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } fro
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
 import { closeKnowledge, openKnowledge, useKnowledgeRequest } from "./knowledgeEvents";
+import { openTasks } from "./taskViewEvents";
 import { useKnowledgePins, useKnowledgeReadPermission } from "./useProjectKnowledge";
 
 const KnowledgePanel = lazy(() =>
@@ -66,10 +67,7 @@ export function KnowledgeMenuItems({ environmentId, projectId, threadId }: Launc
           {t("Project knowledge")}
         </span>
       </MenuItem>
-      <MenuItem
-        aria-haspopup="dialog"
-        onClick={() => openKnowledge({ environmentId, projectId, initialKind: "todo" })}
-      >
+      <MenuItem onClick={() => openTasks({ environmentId, projectId })}>
         {t("Project tasks")}
       </MenuItem>
       {threadId !== null && pins.length > 0 ? (
@@ -214,8 +212,7 @@ export function KnowledgeLauncher({ environmentId, projectId, threadId }: Launch
               }
             >
               <KnowledgePanel
-                key={request.entryId ?? request.initialKind}
-                initialKind={request.initialKind}
+                key={request.entryId}
                 environmentId={environmentId}
                 projectId={projectId}
                 threadId={threadId}

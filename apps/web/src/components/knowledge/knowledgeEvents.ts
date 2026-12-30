@@ -3,7 +3,6 @@ import { create } from "zustand";
 
 type KnowledgeRequest = ScopedProjectRef & {
   readonly entryId?: string;
-  readonly initialKind?: "todo";
 };
 
 export const useKnowledgeRequest = create<{ readonly request: KnowledgeRequest | null }>(() => ({

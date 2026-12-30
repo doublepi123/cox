@@ -19,6 +19,7 @@ import { render } from "../../../test/render";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
 import { ToastProvider } from "../ui/toast";
 import { KnowledgePanelView, type KnowledgeSectionProps } from "./KnowledgePanel";
+import { ProjectTaskView } from "./ProjectTaskView";
 
 const threadId = ThreadId.make("knowledge-thread");
 const note: KnowledgeEntry = {
@@ -128,6 +129,18 @@ function surface(props: ComponentProps<typeof KnowledgePanelView> | null) {
 const button = (name: string | RegExp) =>
   page.getByRole("button", { name, exact: typeof name === "string" });
 
+function tasks(props: ReturnType<typeof panelProps> | null) {
+  return (
+    <ToastProvider>
+      {props && (
+        <RegistryProvider initialValues={offline}>
+          <ProjectTaskView {...props} query="" taskId={undefined} showTask={vi.fn()} tools={null} />
+        </RegistryProvider>
+      )}
+    </ToastProvider>
+  );
+}
+
 it.each([1280, 390])(
   "keeps the close button above the floating chat toolbar at %ipx",
   async (width) => {
@@ -161,7 +174,17 @@ it("searches across sections on a narrow phone and clears search before dismissi
   await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
   await page.viewport(320, 640);
   const props = panelProps();
-  await using _screen = await render(surface({ ...props, data: { ...data, memoryEnabled: true } }));
+  const other = { ...note, id: "other", title: "Publish notes", body: "" };
+  await using _screen = await render(
+    surface({
+      ...props,
+      data: {
+        ...data,
+        entries: [...data.entries, other],
+        memoryEnabled: true,
+      },
+    }),
+  );
   await button("Search project knowledge").click();
   const search = page.getByRole("searchbox");
   await search.fill("  MiGRation  ");
@@ -170,12 +193,15 @@ it("searches across sections on a narrow phone and clears search before dismissi
   await expect.element(button(/^Memories\s*0$/)).toBeVisible();
   const sheet = page.getByRole("dialog", { name: "Project knowledge" }).element();
   expect(sheet.scrollWidth).toBeLessThanOrEqual(sheet.clientWidth);
-  await button(/^Todos\s*1$/).click();
-  await expect.element(button(todo.title)).toBeVisible();
+  await expect.element(button(/^Todos|^Tasks/)).not.toBeInTheDocument();
+  await expect.element(button(todo.title)).not.toBeInTheDocument();
+  await expect.element(button(note.title)).toBeVisible();
+  await expect.element(button(other.title)).not.toBeInTheDocument();
   await expect.element(button(another.title)).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
-  await expect.element(button(another.title)).toBeVisible();
+  await expect.element(button(other.title)).toBeVisible();
+  await expect.element(button(another.title)).not.toBeInTheDocument();
   expect(props.onClose).not.toHaveBeenCalled();
 });
 
@@ -201,7 +227,7 @@ it("limits the pin index to this thread and drops an open plan removed by anothe
   await expect.element(pins).not.toBeInTheDocument();
 });
 
-it("requires fresh consent to share notes and todos when the snapshot changes mid-confirmation", async () => {
+it("requires fresh consent to share notes and tasks when the snapshot changes mid-confirmation", async () => {
   const props = panelProps();
   await using screen = await render(surface(props));
   await expect.element(button(/^Memories/)).not.toBeInTheDocument();
@@ -209,7 +235,7 @@ it("requires fresh consent to share notes and todos when the snapshot changes mi
   await expect
     .element(page.getByRole("switch", { name: "Agent memory" }))
     .toHaveAttribute("aria-checked", "false");
-  const sync = page.getByRole("switch", { name: "Keep notes and todos in the repository" });
+  const sync = page.getByRole("switch", { name: "Keep notes and tasks in the repository" });
   await sync.click();
   const confirm = button("Trust and enable");
   await expect.element(confirm).toBeVisible();
@@ -248,16 +274,14 @@ it("hides memory content when access changes and keeps the tools switch independ
 
 it("keeps an undo action after the panel unmounts without deleting and recreating the entry", async () => {
   const props = panelProps();
-  await using screen = await render(surface(props));
-  await button(/^Todos/).click();
-  await button(`Todo actions: ${todo.title}`).click();
+  await using screen = await render(tasks(props));
+  await button(`Task actions: ${todo.title}`).click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect.element(button("Undo")).toBeVisible();
   await expect.element(button(todo.title)).not.toBeInTheDocument();
-  await screen.rerender(surface(null));
+  await screen.rerender(tasks(null));
   await button("Undo").click();
-  await screen.rerender(surface(props));
-  await button(/^Todos/).click();
+  await screen.rerender(tasks(props));
   await expect.element(button(todo.title)).toBeVisible();
   expect(props.mutate).not.toHaveBeenCalled();
 });
@@ -265,9 +289,8 @@ it("keeps an undo action after the panel unmounts without deleting and recreatin
 it("commits a cleared batch in sequence using each deletion's resulting revision", async () => {
   const props = panelProps();
   props.mutate.mockResolvedValueOnce({ ...data, revision: "after-first" });
-  await using _screen = await render(surface(props));
-  await button(/^Todos/).click();
-  await button(`Todo actions: ${todo.title}`).click();
+  await using _screen = await render(tasks(props));
+  await button(`Task actions: ${todo.title}`).click();
   await page.getByRole("menuitem", { name: "Clear completed" }).click();
   await expect.element(button(another.title)).not.toBeInTheDocument();
   await button("Delete now").click();

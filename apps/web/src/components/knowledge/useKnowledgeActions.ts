@@ -121,7 +121,7 @@ export function useKnowledgeActions(props: KnowledgeSectionProps): KnowledgeActi
       return;
     }
     if (entry.kind === "todo" && (entry.done || knowledgeTodoBlocked(entry, data.entries))) {
-      warn(t("Only unfinished todos with completed dependencies can be started."));
+      warn(t("Only unfinished tasks with completed dependencies can be started."));
       return;
     }
     if (mode === "tidy" && (!data.memoryEnabled || !data.toolsEnabled)) {
@@ -144,7 +144,7 @@ export function useKnowledgeActions(props: KnowledgeSectionProps): KnowledgeActi
       if (destination === "current") {
         const ref = threadId ? scopeThreadRef(environmentId, threadId) : null;
         const shell = ref && readThreadShell(ref);
-        const draftId = route?.kind === "draft" ? route.draftId : null;
+        const draftId = route?.kind === "draft" ? route.draftId : props.draftId;
         const draft = draftId ? store.getDraftSession(draftId) : null;
         if (
           draftId

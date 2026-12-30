@@ -48,7 +48,7 @@ export function ThreadDetailsTasks({
     return (
       <ThreadDetailsSection
         headingId="thread-details-tasks-heading"
-        title={t("Tasks")}
+        title={t("Execution steps")}
         showHeading={false}
         data-thread-details-compact-rows
       >
@@ -59,7 +59,7 @@ export function ThreadDetailsTasks({
           )}
         >
           <span className="shrink-0 text-muted-foreground light:font-semibold light:text-foreground/75">
-            {t("Tasks")}
+            {t("Execution steps")}
           </span>
           <span
             className={cn(
@@ -79,7 +79,7 @@ export function ThreadDetailsTasks({
   return (
     <ThreadDetailsSection
       headingId="thread-details-tasks-heading"
-      title={t("Tasks")}
+      title={t("Execution steps")}
       actions={
         <Button
           variant="ghost-muted"
@@ -87,11 +87,11 @@ export function ThreadDetailsTasks({
           aria-expanded={expanded}
           aria-label={
             expanded
-              ? t("Collapse tasks, {done} of {total} completed", {
+              ? t("Collapse steps, {done} of {total} completed", {
                   done,
                   total: plan.steps.length,
                 })
-              : t("Expand tasks, {done} of {total} completed", {
+              : t("Expand steps, {done} of {total} completed", {
                   done,
                   total: plan.steps.length,
                 })

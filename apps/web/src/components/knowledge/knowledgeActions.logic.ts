@@ -49,8 +49,8 @@ export function knowledgePrompt(
         ? t("Improve the saved plan using the review comments. Update the plan, not the code.")
         : entry.kind === "todo"
           ? entry.task?.acceptance === "user"
-            ? t("Verify this todo and report the evidence. Leave completion to the user.")
-            : t("Complete this todo, verify the result, and mark it done in project knowledge.")
+            ? t("Verify this task and report the evidence. Leave completion to the user.")
+            : t("Complete this task, verify the result, and mark the task done.")
           : t(
               "Implement this plan, address the review comments, and check off the steps as you finish them.",
             );
