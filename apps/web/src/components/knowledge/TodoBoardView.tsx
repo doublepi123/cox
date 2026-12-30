@@ -59,6 +59,13 @@ export function TodoBoardView(props: TodoBoardViewProps) {
   return <TodoBoardColumns {...props} />;
 }
 
+export function TodoBodyPreview({ todo }: { todo: KnowledgeEntry }) {
+  const { title, body } = todo;
+  if (!body || body === title) return null;
+  const preview = body.startsWith(`${title}\n`) ? body.slice(title.length + 1).trimStart() : body;
+  return <p className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground">{preview}</p>;
+}
+
 function useBoardInput(props: TodoBoardViewProps): TodoBoardInput {
   const { todos, blockers, threadStatus, executionThreads } = props;
   return useMemo(
@@ -150,9 +157,7 @@ function TodoCard({
           >
             {todo.title}
           </button>
-          {todo.body && (
-            <p className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground">{todo.body}</p>
-          )}
+          <TodoBodyPreview todo={todo} />
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere text-muted-foreground">
             {todo.priority === "high" && (
               <span className="font-medium text-warning-foreground">{t("High")}</span>

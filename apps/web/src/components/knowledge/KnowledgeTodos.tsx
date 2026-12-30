@@ -43,7 +43,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Textarea } from "../ui/textarea";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
-import { TodoBoardView } from "./TodoBoardView";
+import { TodoBoardView, TodoBodyPreview } from "./TodoBoardView";
 import { TodoTaskDetails } from "./TodoTaskDetails";
 import { TaskDispatchDialog } from "./TaskDispatchDialog";
 import { closeTodoDetails, useTodoDetailsRequest } from "./taskViewEvents";
@@ -494,11 +494,7 @@ function TodoRow({
             >
               {todo.title}
             </button>
-            {todo.body && (
-              <p className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground">
-                {todo.body}
-              </p>
-            )}
+            <TodoBodyPreview todo={todo} />
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere text-muted-foreground">
               {todo.priority !== "normal" && (
                 <span

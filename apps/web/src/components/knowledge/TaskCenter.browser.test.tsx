@@ -10,10 +10,13 @@ import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { dispatchedCommands } from "../../../test/fakeEnvironment";
 import { answerRpc, openWorkflowApp, PROJECT_ID } from "../../../test/workflowApp";
+import { setLanguagePreference } from "../../i18n";
 
 it.each(["save", "retry"])(
   "charges only the successful turn, creating one task across %s",
   async (flow) => {
+    setLanguagePreference("en");
+    using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
     const changes: KnowledgeChange[] = [];
     const launches: unknown[] = [];
     using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (input: unknown) => {
@@ -73,18 +76,29 @@ it.each(["save", "retry"])(
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     await button("Tasks").click();
     await button("New task").click();
-    await page.getByRole("textbox", { name: "Title", exact: true }).fill("Repair layout");
+    const description = page.getByRole("textbox", { name: "Description", exact: true });
+    const body = "Repair layout\nKeep the footer visible";
     if (flow === "save") {
+      await button("Add title").click();
+      await page.getByRole("textbox", { name: "Title", exact: true }).fill("Repair layout");
       await button("Save only").click();
       await expect.element(button("Start task")).toBeVisible();
       expect(launches).toHaveLength(0);
       await button("Start task").click();
     } else {
+      await expect.element(description).toHaveFocus();
+      await description.fill("  \n ");
+      await expect.element(button("Save only")).toBeDisabled();
+      await expect.element(button("Create and run")).toBeDisabled();
+      await description.fill(`  \n${body}  `);
       await button("Create and run").click();
       await expect.element(page.getByRole("alert")).toHaveTextContent("Provider unavailable");
       expect(launches).toHaveLength(1);
     }
     expect(changes.map((c) => c.type)).toEqual(["create"]);
+    expect(changes[0]).toMatchObject({
+      fields: { title: "Repair layout", body: flow === "save" ? "" : body },
+    });
     expect(dispatchedCommands()).toHaveLength(0);
     await page
       .getByRole("dialog", { name: "Start task" })
@@ -105,7 +119,7 @@ it.each(["save", "retry"])(
       threadId: assigned.threadId,
       initialMessage: {
         messageId: assigned.messageId,
-        text: expect.stringContaining("Repair layout"),
+        text: expect.stringContaining(flow === "save" ? "Repair layout" : body),
       },
       projectId: PROJECT_ID,
       workspaceStrategy: { type: "root" },

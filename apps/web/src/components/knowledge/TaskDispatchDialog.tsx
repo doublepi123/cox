@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
   atomCommandFailureMessage,
@@ -13,10 +14,12 @@ import {
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { ChevronDownIcon, SlidersHorizontalIcon, TypeIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useTranslation } from "~/i18n";
 import { newMessageId, newThreadId } from "~/lib/utils";
+import { useIsCompactPhoneViewport } from "~/mobile/mobileShellBridge";
 import { getCustomModelOptionsByInstance } from "~/modelSelection";
 import { providerInstanceEntriesFor, isProviderInstancePickerReady } from "~/providerInstances";
 import { readThreadShell, useProject } from "~/state/entities";
@@ -30,6 +33,7 @@ import { runtimeModeLimitsTarget, useProviderRuntimeModeLimits } from "~/state/r
 import { resolveCompatibleRuntimeMode, resolveRuntimeModeOptions } from "../chat/runtimeModeConfig";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { ComposerSurface } from "../chat/ComposerSurface";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -39,8 +43,6 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Input } from "../ui/input";
-import { Textarea } from "../ui/textarea";
 import { knowledgePrompt, knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { linkKnowledgeExecution } from "./useProjectKnowledge";
@@ -62,6 +64,7 @@ export function TaskDispatchDialog({
 }) {
   const { environmentId, projectId, data, mutate } = section;
   const { t } = useTranslation();
+  const compactPhone = useIsCompactPhoneViewport();
   const navigate = useNavigate();
   const project = useProject(scopeProjectRef(environmentId, projectId));
   const settings = useEnvironmentSettings(environmentId);
@@ -69,10 +72,12 @@ export function TaskDispatchDialog({
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const online = useConnectedEnvironmentIds().includes(environmentId);
   const start = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  const [title, setTitle] = useState(entry?.title ?? "");
-  const [body, setBody] = useState(entry?.body ?? "");
+  const [title, setTitle] = useState<string | null>(null);
+  const [body, setBody] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
   const [saved, setSaved] = useState(entry);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"save" | "run" | null>(null);
+  const busy = pending !== null;
   const [error, setError] = useState("");
   const [uncertain, setUncertain] = useState(false);
   const lock = useRef(false);
@@ -98,11 +103,9 @@ export function TaskDispatchDialog({
       ?.slug ||
     models.find((m) => m.isDefault)?.slug ||
     models[0]?.slug;
+  const selectedModel = models.find((m) => m.slug === slug);
   const selection =
-    selected &&
-    slug &&
-    agents.some((a) => a.instanceId === selected) &&
-    models.some((m) => m.slug === slug)
+    selected && slug && agents.some((a) => a.instanceId === selected) && selectedModel
       ? preferred?.instanceId === selected && preferred.model === slug
         ? preferred
         : createModelSelection(selected, slug)
@@ -146,7 +149,7 @@ export function TaskDispatchDialog({
     !online ||
     !project ||
     Boolean(project.archivedAt) ||
-    !title.trim();
+    (!saved && !title?.trim() && !body.trim());
   const cannotRun =
     disabled ||
     !canOperate ||
@@ -158,14 +161,21 @@ export function TaskDispatchDialog({
   async function submit(run: boolean) {
     if (lock.current || disabled || (run && cannotRun) || !project) return;
     lock.current = true;
-    setBusy(true);
+    setPending(run ? "run" : "save");
     setError("");
     let launched = false;
     try {
       let task = saved;
       if (!task) {
+        const description = body.trim();
+        const taskTitle =
+          title?.trim() ||
+          deriveThreadTitleSeed({
+            text: description.split("\n", 1)[0] ?? description,
+            attachments: [],
+          });
         const next = await mutate(
-          { type: "create", fields: { kind: "todo", title: title.trim(), body: body.trim() } },
+          { type: "create", fields: { kind: "todo", title: taskTitle, body: description } },
           data.revision,
         );
         const before = new Set(data.entries.map((e) => e.id));
@@ -272,7 +282,7 @@ export function TaskDispatchDialog({
       setError(cause instanceof Error ? cause.message : t("Could not update todo."));
     } finally {
       lock.current = false;
-      setBusy(false);
+      setPending(null);
     }
   }
   return (
@@ -284,12 +294,16 @@ export function TaskDispatchDialog({
     >
       <DialogPopup width="md" clipped showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle>
-            {saved ? (continuing ? t("Continue task") : t("Start task")) : t("New task")}
-          </DialogTitle>
-          <p className="truncate text-sm text-muted-foreground">{project?.title}</p>
+          <div className="flex items-center gap-2 pe-8">
+            <DialogTitle>
+              {saved ? (continuing ? t("Continue task") : t("Start task")) : t("New task")}
+            </DialogTitle>
+            <p className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+              {project?.title}
+            </p>
+          </div>
         </DialogHeader>
-        <DialogPanel>
+        <DialogPanel data-compact-phone={compactPhone ? "" : undefined}>
           {saved ? (
             <div className="space-y-1 wrap-anywhere">
               <h3 className="font-medium">{saved.title}</h3>
@@ -308,98 +322,148 @@ export function TaskDispatchDialog({
               )}
             </div>
           ) : (
-            <>
-              <label className={field}>
-                {t("Title")}
-                <Input
+            <ComposerSurface.Shell>
+              <ComposerSurface.Host className="p-2 has-[:is(input,textarea):focus]:after:border-ring/70">
+                {title !== null && (
+                  <input
+                    autoFocus
+                    dir="auto"
+                    aria-label={t("Title")}
+                    placeholder={t("Title (optional)")}
+                    className="block h-11 w-full border-b px-2 font-medium outline-none placeholder:text-placeholder focus:border-ring sm:h-9 sm:text-sm"
+                    value={title}
+                    maxLength={240}
+                    readOnly={busy}
+                    onChange={(e) => setTitle(e.target.value)}
+                  />
+                )}
+                <textarea
                   autoFocus
-                  value={title}
-                  maxLength={240}
-                  readOnly={busy}
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-              </label>
-              <label className={field}>
-                {t("Description")}
-                <Textarea
-                  rows={4}
+                  dir="auto"
+                  aria-label={t("Description")}
+                  placeholder={t("Describe the task…")}
+                  className="field-sizing-content block max-h-[min(30dvh,16rem)] min-h-20 w-full resize-none overflow-y-auto px-2 py-1.5 font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed wrap-anywhere outline-none placeholder:text-placeholder max-sm:text-(length:--font-size-prompt-touch)"
+                  rows={3}
                   value={body}
                   readOnly={busy}
-                  maxLength={128000}
+                  maxLength={128_000}
                   onChange={(e) => setBody(e.target.value)}
                 />
-              </label>
-            </>
+                <div className="flex items-center justify-end gap-2">
+                  {title === null && (
+                    <Button
+                      variant="ghost-muted"
+                      size="sm-touch"
+                      disabled={busy}
+                      onClick={() => setTitle("")}
+                    >
+                      <TypeIcon aria-hidden />
+                      <span className="text-sm">{t("Add title")}</span>
+                    </Button>
+                  )}
+                  <div className="flex-1" />
+                  <Button
+                    variant="ghost-muted"
+                    size="sm-touch"
+                    shrink
+                    disabled={busy}
+                    aria-expanded={showSettings}
+                    title={t("Run settings")}
+                    onClick={() => setShowSettings(!showSettings)}
+                  >
+                    <SlidersHorizontalIcon aria-hidden />
+                    <span className="truncate text-sm">
+                      {mode === "plan"
+                        ? t("Plan mode")
+                        : mode === "worktree"
+                          ? t("New worktree")
+                          : t("Run settings")}
+                      {provider &&
+                        selectedModel &&
+                        ` · ${provider.displayName} / ${selectedModel.name}`}
+                    </span>
+                    <ChevronDownIcon
+                      aria-hidden
+                      className={showSettings ? "rotate-180" : undefined}
+                    />
+                  </Button>
+                </div>
+              </ComposerSurface.Host>
+            </ComposerSurface.Shell>
           )}
-          <label className={field}>
-            {t("Execution mode")}
-            <select
-              className={select}
-              value={mode}
-              disabled={busy}
-              onChange={(e) => setMode(e.target.value)}
-            >
-              {saved?.threadId && (
-                <option value="continue">
-                  {t("Primary conversation")} ·{" "}
-                  {existing?.title ?? t("This thread is unavailable.")}
-                </option>
+          {(saved || showSettings) && (
+            <>
+              <label className={field}>
+                {t("Execution mode")}
+                <select
+                  className={select}
+                  value={mode}
+                  disabled={busy}
+                  onChange={(e) => setMode(e.target.value)}
+                >
+                  {saved?.threadId && (
+                    <option value="continue">
+                      {t("Primary conversation")} ·{" "}
+                      {existing?.title ?? t("This thread is unavailable.")}
+                    </option>
+                  )}
+                  <option value="local">
+                    {t("New thread")} · {t("Local checkout")}
+                  </option>
+                  <option value="plan">
+                    {t("New thread")} · {t("Plan mode")}
+                  </option>
+                  {canWorktree && <option value="worktree">{t("New worktree")}</option>}
+                </select>
+              </label>
+              {continuing ? (
+                <p className="text-sm wrap-anywhere">
+                  {unavailable
+                    ? t("Continue in the original conversation.")
+                    : existing?.modelSelection.model}
+                </p>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className={field}>
+                    {t("Agent")}
+                    <select
+                      className={select}
+                      disabled={!agents.length || busy}
+                      value={selected ?? ""}
+                      onChange={(e) => {
+                        setAgent(
+                          agents.find((a) => a.instanceId === e.target.value)?.instanceId ?? null,
+                        );
+                        setModel("");
+                      }}
+                    >
+                      {!agents.length && <option value="">{t("No providers available")}</option>}
+                      {agents.map((a) => (
+                        <option key={a.instanceId} value={a.instanceId}>
+                          {a.displayName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className={field}>
+                    {t("Model")}
+                    <select
+                      className={select}
+                      disabled={!models.length || busy}
+                      value={slug ?? ""}
+                      onChange={(e) => setModel(e.target.value)}
+                    >
+                      {!models.length && <option value="">{t("No models available")}</option>}
+                      {models.map((m) => (
+                        <option key={m.slug} value={m.slug}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
               )}
-              <option value="local">
-                {t("New thread")} · {t("Local checkout")}
-              </option>
-              <option value="plan">
-                {t("New thread")} · {t("Plan mode")}
-              </option>
-              {canWorktree && <option value="worktree">{t("New worktree")}</option>}
-            </select>
-          </label>
-          {continuing ? (
-            <p className="text-sm wrap-anywhere">
-              {unavailable
-                ? t("Continue in the original conversation.")
-                : existing?.modelSelection.model}
-            </p>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className={field}>
-                {t("Agent")}
-                <select
-                  className={select}
-                  disabled={!agents.length || busy}
-                  value={selected ?? ""}
-                  onChange={(e) => {
-                    setAgent(
-                      agents.find((a) => a.instanceId === e.target.value)?.instanceId ?? null,
-                    );
-                    setModel("");
-                  }}
-                >
-                  {!agents.length && <option value="">{t("No providers available")}</option>}
-                  {agents.map((a) => (
-                    <option key={a.instanceId} value={a.instanceId}>
-                      {a.displayName}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className={field}>
-                {t("Model")}
-                <select
-                  className={select}
-                  disabled={!models.length || busy}
-                  value={slug ?? ""}
-                  onChange={(e) => setModel(e.target.value)}
-                >
-                  {!models.length && <option value="">{t("No models available")}</option>}
-                  {models.map((m) => (
-                    <option key={m.slug} value={m.slug}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
+            </>
           )}
           {provider && permission && (
             <p className="text-xs text-muted-foreground">
@@ -429,24 +493,26 @@ export function TaskDispatchDialog({
             </p>
           )}
         </DialogPanel>
-        <DialogFooter>
-          <Button
-            variant="outline"
-            size="sm-touch"
-            disabled={saved ? busy : disabled}
-            onClick={() => (saved ? close() : void submit(false))}
-          >
-            {saved ? t("Cancel") : t("Save only")}
-          </Button>
-          <Button size="sm-touch" disabled={cannotRun} onClick={() => void submit(true)}>
-            {busy
-              ? t("Starting…")
-              : saved
-                ? continuing
-                  ? t("Continue task")
-                  : t("Start task")
-                : t("Create and run")}
-          </Button>
+        <DialogFooter variant="bare">
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="touch"
+              disabled={saved ? busy : disabled}
+              onClick={() => (saved ? close() : void submit(false))}
+            >
+              {saved ? t("Cancel") : pending === "save" ? t("Saving…") : t("Save only")}
+            </Button>
+            <Button size="touch" disabled={cannotRun} onClick={() => void submit(true)}>
+              {pending === "run"
+                ? t("Starting…")
+                : saved
+                  ? continuing
+                    ? t("Continue task")
+                    : t("Start task")
+                  : t("Create and run")}
+            </Button>
+          </div>
         </DialogFooter>
       </DialogPopup>
     </Dialog>
