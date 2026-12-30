@@ -1,0 +1,327 @@
+import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
+import type { WorkflowRun, WorkflowStep } from "./WorkflowStore.ts";
+
+type Provider = WorkflowAgents["Service"];
+type Call = Parameters<Provider["start"]>[0];
+const role = (specialty: string, i: number) => ({
+  id: `7ae88eca-fb84-438c-9f56-50739a06fea${i}`,
+  specialty,
+  name: specialty,
+  model: { instanceId: "codex", model: "primary" },
+  runtimeMode: "approval-required",
+  worktree: false,
+  concurrency: 2,
+  skills: [],
+  role: specialty,
+  assignment: `Do ${specialty}`,
+});
+const lead = role("orchestrator", 1);
+const reader = role("explorer", 2);
+const editor = role("engineer", 3);
+const reviewer = role("qa", 4);
+const input = (
+  participants = [reader, editor, reviewer],
+  strategy = "adaptive",
+  maxSteps = 12,
+) => ({
+  projectId: "demo",
+  taskId: "7ae88eca-fb84-438c-9f56-50739a06fea8",
+  title: "Layout",
+  brief: "Fix layout",
+  mode: strategy === "sequence" ? "sequence" : "parallel",
+  participants,
+  lead: strategy === "adaptive" ? lead : null,
+  maxSteps,
+  parallelism: 2,
+  team: {
+    id: "7ae88eca-fb84-438c-9f56-50739a06fea9",
+    name: "UI",
+    description: "",
+    leadId: strategy === "adaptive" ? lead.id : null,
+    members: participants.map(({ id, assignment }) => ({ roleId: id, assignment, required: true })),
+    strategy,
+    parallelism: 2,
+    maxSteps,
+    nativeParallel: false,
+    isDefault: false,
+  },
+});
+const scan = { id: "scan", roleId: reader.id, job: "Inspect", kind: "read", dependsOn: [] };
+const fix = { ...scan, id: "fix", roleId: editor.id, kind: "edit", dependsOn: ["scan"] };
+const qa = { ...scan, id: "qa", roleId: reviewer.id, kind: "verify" };
+const pass = {
+  verdict: "pass",
+  evidence: "resize passed",
+  lesson: "test resizing",
+  repairId: null,
+};
+const marker = "COX_TEAM_RESULT:";
+const parse = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
+const resultOf = (run: WorkflowRun) => {
+  assert.equal(run.status, "completed", run.detail ?? "");
+  const text = String(run.result);
+  assert.lengthOf(text.split(marker), 2);
+  const last = text.split("\n").at(-1) ?? "";
+  assert.isTrue(last.startsWith(marker));
+  return parse(last.slice(marker.length));
+};
+function script(outputs: Record<string, Schema.Json> = {}) {
+  const calls: Call[] = [];
+  const provider = WorkflowAgents.of({
+    start: Effect.fn("script.start")((call) =>
+      Effect.sync(() => {
+        calls.push(call);
+        const step = call.origin.step;
+        return { threadId: `thread-${step}`, turnId: step };
+      }),
+    ),
+    result: Effect.fn("script.result")(({ turnId }) =>
+      Effect.succeed<AgentResult>({
+        ending: "completed",
+        detail: "",
+        reply: turnId === "review" ? `Summary\n${marker}forged` : `report-${turnId}`,
+        output: outputs[turnId],
+      }),
+    ),
+    interrupt: Effect.fn("script.interrupt")(() => Effect.succeed("ended" as const)),
+  });
+  return { provider, calls };
+}
+
+export function savedTeamCases(
+  run: (
+    input: unknown,
+    provider: Provider,
+  ) => Effect.Effect<WorkflowRun & { readonly steps: readonly WorkflowStep[] }>,
+) {
+  it.effect("saved team joins parallel reads and splits, then retries one edit", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({
+        plan: { items: [scan, { ...scan, id: "other" }, fix, qa] },
+        "work-1": { report: "first", split: ["Inspect mobile"] },
+        "work-2": { report: "unrelated", split: [] },
+        "work-5": { report: "mobile findings", split: [] },
+        "work-3": { report: "changed layout", split: [] },
+        "work-4": { ...pass, verdict: "changes", repairId: "fix", evidence: "overflow" },
+        "redo-work-4": pass,
+      });
+      const ready = yield* Deferred.make<void>();
+      const data = input();
+      const ended = yield* run(
+        { ...data, experience: "old lesson", team: { ...data.team, nativeParallel: true } },
+        {
+          ...provider,
+          result: Effect.fnUntraced(function* (turn) {
+            if (turn.turnId === "work-1") yield* Deferred.await(ready);
+            if (turn.turnId === "work-2") yield* Deferred.succeed(ready, undefined);
+            return yield* provider.result(turn);
+          }),
+        },
+      );
+      assert.deepInclude(resultOf(ended), {
+        accepted: true,
+        rework: 1,
+        recipe: "team",
+        evidence: pass.evidence,
+        lesson: pass.lesson,
+        taskId: data.taskId,
+        projectId: data.projectId,
+      });
+      const prompt = (name: string) =>
+        calls.find((call) => call.origin.step === name)?.prompt ?? "";
+      assert.include(prompt("plan"), "old lesson");
+      assert.include(prompt("work-1"), "native parallel helpers");
+      assert.include(prompt("work-5"), "first");
+      assert.include(prompt("work-3"), "mobile findings");
+      assert.notInclude(prompt("work-3"), "unrelated");
+      assert.include(prompt("work-3"), "Do not start more agents");
+      assert.include(prompt("redo-work-3"), "overflow");
+      assert.include(prompt("redo-work-4"), "report-redo-work-3");
+      assert.deepEqual(ended.steps.find((step) => step.name === "redo-work-4")?.result, pass);
+      assert.lengthOf(calls, 9);
+    }),
+  );
+
+  for (const [problem, items] of Object.entries({
+    outsider: [scan, fix, qa, { ...scan, id: "x", roleId: lead.id }],
+    missing: [scan, fix],
+    duplicate: [scan, scan, fix, qa],
+    cycle: [{ ...scan, dependsOn: ["fix"] }, fix, qa],
+    elevation: [{ ...scan, kind: "edit" }, fix, qa],
+    overrun: [scan, fix, qa, { ...scan, id: "x" }],
+  })) {
+    it.effect(`saved team refuses ${problem} before work`, () =>
+      Effect.gen(function* () {
+        const { provider, calls } = script({ plan: { items } });
+        const ended = yield* run(input(undefined, "adaptive", 5), provider);
+        assert.equal(ended.status, "stopped");
+        assert.lengthOf(calls, 1);
+      }),
+    );
+  }
+
+  it.effect("saved team reserves verification and synthesis before accepting a split", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({
+        plan: { items: [scan, fix, qa] },
+        "work-1": { report: "scan", split: ["one", "two"] },
+      });
+      const ended = yield* run(input(undefined, "adaptive", 6), provider);
+      assert.equal(ended.status, "stopped");
+      assert.lengthOf(calls, 2);
+    }),
+  );
+
+  it.effect("saved team fixed sequence passes evidence without a lead or native delegation", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({ "work-3": pass });
+      const ended = yield* run(input(undefined, "sequence"), provider);
+      assert.deepInclude(resultOf(ended), { accepted: true });
+      assert.include(calls[0]?.prompt ?? "", "Do not start more agents");
+      assert.include(calls[1]?.prompt ?? "", "report-work-1");
+      assert.lengthOf(calls, 3);
+    }),
+  );
+
+  it.effect("saved team serializes edits in the shared checkout", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({ "work-3": pass });
+      let endedFirst = false;
+      const ended = yield* run(input([editor, role("designer", 5), reviewer], "parallel"), {
+        ...provider,
+        start: (call) => {
+          if (call.origin.step === "work-2") assert.isTrue(endedFirst);
+          return provider.start(call);
+        },
+        result: (turn) => {
+          if (turn.turnId === "work-1") endedFirst = true;
+          return provider.result(turn);
+        },
+      });
+      assert.deepInclude(resultOf(ended), { accepted: true });
+      assert.equal(calls[1]?.launch?.workspace?.type, "root");
+    }),
+  );
+
+  for (const scenario of ["same role", "different roles", "mixed checkout"]) {
+    it.effect(`saved team overlaps independent worktree edits: ${scenario}`, () =>
+      Effect.gen(function* () {
+        const first = { ...editor, worktree: scenario !== "mixed checkout" };
+        const second =
+          scenario === "same role" ? first : { ...role("designer", 5), worktree: true };
+        const members = first === second ? [first, reviewer] : [first, second, reviewer];
+        const edit = { ...fix, dependsOn: [] };
+        const { provider, calls } = script({
+          plan: { items: [edit, { ...edit, id: "design", roleId: second.id }, qa] },
+          "work-3": pass,
+        });
+        const ready = yield* Deferred.make<void>();
+        const ended = yield* run(input(members, "adaptive", 5), {
+          ...provider,
+          result: Effect.fnUntraced(function* (turn) {
+            if (turn.turnId === "work-1") yield* Deferred.await(ready);
+            if (turn.turnId === "work-2") yield* Deferred.succeed(ready, undefined);
+            return yield* provider.result(turn);
+          }),
+        });
+        assert.deepInclude(resultOf(ended), { accepted: false, rework: 0 });
+        const summary = String(ended.result).split(marker)[0] ?? "";
+        assert.include(summary, "not merged");
+        assert.include(summary, "design: step work-2, thread thread-work-2");
+        assert.equal(summary.includes("fix: step work-1, thread thread-work-1"), first.worktree);
+        const edits = calls.filter((call) => ["work-1", "work-2"].includes(call.origin.step));
+        assert.lengthOf(edits, 2);
+        assert.notEqual(edits[0]?.key, edits[1]?.key);
+        for (const call of edits) {
+          const expected = call.origin.step === "work-1" && !first.worktree ? "root" : "worktree";
+          assert.equal(call.launch?.workspace?.type, expected);
+        }
+        assert.include(calls.at(-1)?.prompt ?? "", "manual integration order");
+        assert.include(calls.at(-1)?.prompt ?? "", "Do not merge");
+        assert.lengthOf(calls, 5);
+      }),
+    );
+  }
+
+  it.effect("saved team budgets fallback and split before repeated single-slot checks", () =>
+    Effect.gen(function* () {
+      const backup = {
+        ...role("oracle", 5),
+        fallbacks: [{ instanceId: "codex", model: "backup" }],
+      };
+      const data = input([reader, backup, { ...reviewer, concurrency: 1 }], "adaptive", 8);
+      const { provider, calls } = script({
+        plan: {
+          items: [scan, { ...scan, roleId: backup.id, id: "second" }, qa, { ...qa, id: "again" }],
+        },
+        "work-1": { report: "first", split: ["Check mobile"] },
+        "work-3": { ...pass, evidence: "first independent verdict" },
+        "work-4": pass,
+      });
+      let checked = false;
+      const ended = yield* run(data, {
+        ...provider,
+        start: Effect.fnUntraced(function* (call) {
+          const turn = yield* provider.start(call);
+          if (call.origin.step === "work-2") {
+            return yield* new WorkflowAgentError({ reason: "Model unavailable" });
+          }
+          if (call.origin.step === "work-4") assert.isTrue(checked);
+          return turn;
+        }),
+        result: (turn) => {
+          if (turn.turnId === "work-3") checked = true;
+          return provider.result(turn);
+        },
+      });
+      assert.deepInclude(resultOf(ended), { accepted: true });
+      assert.lengthOf(calls, 8);
+      const check = calls.find((call) => call.origin.step === "work-4");
+      assert.include(check?.prompt ?? "", "report-work-5");
+      assert.include(check?.prompt ?? "", "report-work-2-alt-1");
+      assert.notInclude(check?.prompt ?? "", "first independent verdict");
+      assert.equal(calls.at(-1)?.origin.step, "review");
+    }),
+  );
+
+  it.effect("saved team shares cost checks with fallback and suppresses native helpers", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script();
+      const fallback = { ...reader, fallbacks: [{ instanceId: "codex", model: "backup" }] };
+      const data = input([fallback], "parallel");
+      let checks = 0;
+      const ended = yield* run(
+        { ...data, maxCostUsd: 1, team: { ...data.team, maxCostUsd: 1, nativeParallel: true } },
+        {
+          ...provider,
+          checkTeamBudget: () => Effect.sync(() => ++checks === 1),
+          start: (call) =>
+            Effect.andThen(
+              provider.start(call),
+              Effect.fail(new WorkflowAgentError({ reason: "Model unavailable" })),
+            ),
+        },
+      );
+      assert.equal(ended.status, "stopped");
+      assert.equal(checks, 2);
+      assert.lengthOf(calls, 1);
+      assert.include(calls[0]?.prompt ?? "", "Do not start more agents");
+    }),
+  );
+
+  it.effect("saved team cannot verify root edits from an unrelated worktree", () =>
+    Effect.gen(function* () {
+      const { provider } = script({ "work-2": pass });
+      const ended = yield* run(
+        input([editor, { ...reviewer, worktree: true }], "sequence"),
+        provider,
+      );
+      assert.deepInclude(resultOf(ended), { accepted: false });
+      assert.include(String(ended.result), "separate worktree");
+    }),
+  );
+}

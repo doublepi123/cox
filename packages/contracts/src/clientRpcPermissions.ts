@@ -128,6 +128,21 @@ export function clientRpcRequiredScopes(
   }
   if (method === WS_METHODS.projectsPrepareTaskAttachments)
     return [AuthFilesystemReadScope, AuthOrchestrationOperateScope];
+  if (
+    method === WS_METHODS.projectsKnowledgeWrite &&
+    typeof input === "object" &&
+    input !== null &&
+    "change" in input &&
+    typeof input.change === "object" &&
+    input.change !== null &&
+    "fromTeamRun" in input.change
+  )
+    return [
+      AuthFilesystemReadScope,
+      AuthFilesystemWriteScope,
+      AuthTerminalOperateScope,
+      AuthOrchestrationReadScope,
+    ];
   if (method === WS_METHODS.projectsAgentDirectoryWrite) {
     const global =
       typeof input === "object" && input !== null && "scope" in input && input.scope === "global";
@@ -169,7 +184,7 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.workflowsStudio && input !== undefined) {
     const payload = decodeWorkflowStudioInput(input);
     const { action } = payload;
-    if (action === "taskTeam") {
+    if (action === "taskTeam" || action === "chatTeam") {
       const members = [...payload.team.participants, payload.team.lead];
       return [
         AuthTerminalOperateScope,

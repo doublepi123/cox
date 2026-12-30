@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { PullRequestRef } from "./pullRequest.ts";
 import { TurnTokenUsage } from "./providerRuntime.ts";
 import { TaskTeamInput } from "./projectKnowledge.ts";
+import { ThreadId } from "./baseSchemas.ts";
 
 export const WorkflowRunStatus = Schema.Literals([
   "running",
@@ -449,7 +450,15 @@ export type WorkflowStudioResult = typeof WorkflowStudioResult.Type;
 
 export const WorkflowStudioInput = Schema.Union([
   Schema.Struct({
+    action: Schema.Literal("chatTeam"),
+    key: Schema.String.check(Schema.isUUID()),
+    threadId: ThreadId,
+    team: TaskTeamInput,
+    revision: Schema.String,
+  }),
+  Schema.Struct({
     action: Schema.Literal("taskTeam"),
+    threadId: Schema.optionalKey(ThreadId),
     key: Schema.String.check(Schema.isUUID()),
     team: TaskTeamInput,
     revision: Schema.String,

@@ -5,6 +5,7 @@ import { RunContext, title, within, workflow, WorkflowStop } from "./workflow.ts
 import { agent } from "./workflowAgent.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import { managedTeam } from "./ManagedTeam.ts";
+import { savedTeam } from "./SavedTeam.ts";
 import { taskRoleOptions } from "./TaskRoleAgent.ts";
 
 const fingerprint = "cox-task-team-v1";
@@ -36,7 +37,12 @@ export const taskTeamWorkflow = {
       phases: ["Plan", "Work", "Review"],
       stepPhases: {
         plan: "Plan",
-        ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`work-${i + 1}`, "Work"])),
+        ...Object.fromEntries(
+          Array.from({ length: 24 }, (_, i) => [
+            [`work-${i + 1}`, "Work"],
+            [`redo-work-${i + 1}`, "Review"],
+          ]).flat(),
+        ),
         review: "Review",
       },
     },
@@ -59,6 +65,7 @@ export const taskTeamWorkflow = {
           };
         }
         yield* title(team.title);
+        if (team.team) return yield* savedTeam(team, roleAgents);
         if (team.recipe) return yield* managedTeam(team, roleAgents);
         const run = (step: string, member: TaskParticipant, job: string, evidence: string) =>
           within(
