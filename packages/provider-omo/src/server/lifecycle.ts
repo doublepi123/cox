@@ -38,7 +38,12 @@ function omoNothingToWake(lifecycle: PiRpcRecord): boolean {
     Array.isArray(waits.background) &&
     waits.background.every((wait) => {
       const source = record(wait).source;
-      return typeof source === "string" && source.length > 0 && !source.startsWith("delivery:");
+      return (
+        typeof source === "string" &&
+        source.length > 0 &&
+        !source.startsWith("delivery:") &&
+        source !== "loop-guard-hard-stop"
+      );
     }) &&
     Array.isArray(waits.human) &&
     waits.human.every(omoSyntheticHumanWait)
