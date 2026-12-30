@@ -14,7 +14,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
-import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
+import { useWorkflowStudio, type WorkflowStudio } from "../workflows/useWorkflowStudio";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { inspectTeam, type TeamHistory, type TeamHistoryEntry } from "./TeamInsights.logic";
 
@@ -69,6 +69,41 @@ type Results = {
   readonly rows: readonly (Loaded | null | undefined)[];
 };
 
+function loadHistory(
+  environmentId: Section["environmentId"],
+  targets: string,
+  attempt: number,
+  current: {
+    readonly details: ReadonlyMap<string, WorkflowRunDetail>;
+    readonly call: WorkflowStudio["call"];
+  },
+) {
+  return Effect.forEach(
+    decodeTargets(targets),
+    ([id, owner]) =>
+      Effect.gen(function* () {
+        const local = current.details.get(id);
+        const atom = serverEnvironment.workflowRun({ environmentId, input: { runId: id } });
+        if (!local && attempt && appAtomRegistry.get(atom)._tag === "Failure")
+          appAtomRegistry.refresh(atom);
+        const detail =
+          local ??
+          (yield* AtomRegistry.getResult(appAtomRegistry, atom, { suspendOnWaiting: true }));
+        if (detail.run.runId !== id) return undefined;
+        if (!completedTeam(detail)) return null;
+        const result = yield* Effect.tryPromise(() =>
+          current.call({ action: "inspect", runId: id }),
+        );
+        if (result.runId !== id || !result.inspection) return undefined;
+        return { id, owner, detail, inspection: result.inspection };
+      }).pipe(
+        Effect.timeout("15 seconds"),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    { concurrency: 4 },
+  );
+}
+
 export function useTeamHistory(
   details: ReadonlyMap<string, WorkflowRunDetail>,
   { environmentId, projectId, data }: Section,
@@ -92,32 +127,8 @@ export function useTeamHistory(
   const requestContext = useEffectEvent(() => ({ details, call }));
   useEffect(() => {
     if (targets === "[]") return;
-    const current = requestContext();
     const controller = new AbortController();
-    const load = Effect.forEach(
-      decodeTargets(targets),
-      ([id, owner]) =>
-        Effect.gen(function* () {
-          const local = current.details.get(id);
-          const atom = serverEnvironment.workflowRun({ environmentId, input: { runId: id } });
-          if (!local && attempt && appAtomRegistry.get(atom)._tag === "Failure")
-            appAtomRegistry.refresh(atom);
-          const detail =
-            local ??
-            (yield* AtomRegistry.getResult(appAtomRegistry, atom, { suspendOnWaiting: true }));
-          if (detail.run.runId !== id) return undefined;
-          if (!completedTeam(detail)) return null;
-          const result = yield* Effect.tryPromise(() =>
-            current.call({ action: "inspect", runId: id }),
-          );
-          if (result.runId !== id || !result.inspection) return undefined;
-          return { id, owner, detail, inspection: result.inspection };
-        }).pipe(
-          Effect.timeout("15 seconds"),
-          Effect.orElseSucceed(() => undefined),
-        ),
-      { concurrency: 4 },
-    );
+    const load = loadHistory(environmentId, targets, attempt, requestContext());
     void Effect.runPromiseExit(load, { signal: controller.signal }).then((exit) => {
       if (!controller.signal.aborted) {
         setResults({ key, rows: exit._tag === "Success" ? exit.value : [undefined] });

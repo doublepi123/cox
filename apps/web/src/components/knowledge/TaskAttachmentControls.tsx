@@ -160,9 +160,8 @@ function TaskAttachmentChip({
       if (button.isConnected) downloadBlob(blob, name);
     } catch {
       setFailed(true);
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   }
 
   return (

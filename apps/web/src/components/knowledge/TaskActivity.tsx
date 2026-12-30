@@ -226,9 +226,8 @@ export function TaskActivity({
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("Could not update task."));
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   const activityFiles = (items?: readonly TaskAttachment[]) =>
     items?.length ? (

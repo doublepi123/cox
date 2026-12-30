@@ -144,7 +144,7 @@ export function useKnowledgeActions(props: KnowledgeSectionProps): KnowledgeActi
       if (files) files.attach(target, write);
       else write();
     };
-    try {
+    const prepareDraft = async () => {
       if (entry.task?.attachments?.length) files = await prepareTaskDraftFiles(projectRef, entry);
       if (destination === "current") {
         const ref = threadId ? scopeThreadRef(environmentId, threadId) : null;
@@ -195,12 +195,15 @@ export function useKnowledgeActions(props: KnowledgeSectionProps): KnowledgeActi
         }
         prepare(opened.draftId, opened.threadId);
       }
-    } catch (error) {
-      warn(t("Could not prepare the draft."), error);
-      return;
-    } finally {
-      files?.release();
-    }
+      return true;
+    };
+    const prepared = await prepareDraft()
+      .catch((error: unknown) => {
+        warn(t("Could not prepare the draft."), error);
+        return false;
+      })
+      .finally(() => files?.release());
+    if (!prepared) return;
     onClose();
     toastManager.add({
       type: prompt.hiddenCharacters > 0 ? "warning" : "info",

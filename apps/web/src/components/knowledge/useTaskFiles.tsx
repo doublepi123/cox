@@ -78,24 +78,28 @@ export function useTaskFiles(project: ScopedProjectRef, disabled: boolean, entry
     const controller = new AbortController();
     transfer.current = controller;
     const uploaded: TaskAttachment[] = [];
-    try {
-      setFraction(0);
-      const files = await uploadTaskFiles(
-        items,
-        { environmentId, signal: controller.signal, progress: setFraction },
-        uploaded,
-      );
-      transfer.current = null;
-      setFraction(null);
-      return await commit(files);
-    } catch (error) {
-      if (controller.signal.aborted) throw new Error(t("Upload cancelled"), { cause: error });
-      throw error;
-    } finally {
-      transfer.current = null;
-      setFraction(null);
-      releaseTaskUploads(environmentId, uploaded);
-    }
+    setFraction(0);
+    return uploadTaskFiles(
+      items,
+      { environmentId, signal: controller.signal, progress: setFraction },
+      uploaded,
+    )
+      .then((files) => {
+        transfer.current = null;
+        setFraction(null);
+        return commit(files);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) throw new Error(t("Upload cancelled"), { cause: error });
+        throw error;
+      })
+      .finally(() => {
+        if (transfer.current === controller) {
+          transfer.current = null;
+          setFraction(null);
+        }
+        releaseTaskUploads(environmentId, uploaded);
+      });
   }
 
   return {
@@ -171,9 +175,8 @@ export function TaskFilesSection({
       files.clear();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("Could not update task."));
-    } finally {
-      setPending(false);
     }
+    setPending(false);
   };
   if (!section.canWrite && !files.items.length) return null;
   return (

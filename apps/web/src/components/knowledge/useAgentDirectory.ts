@@ -40,9 +40,9 @@ export function useAgentDirectory(environmentId: EnvironmentId, projectId: Proje
       throw new Error(t("Could not save agent."));
     lock.current = true;
     setSaving(true);
-    let current = revision;
-    let saved = 0;
-    try {
+    const applyChanges = async () => {
+      let current = revision;
+      let saved = 0;
       for (const change of changes) {
         const result = await editAgent.run(registry, {
           environmentId,
@@ -59,7 +59,8 @@ export function useAgentDirectory(environmentId: EnvironmentId, projectId: Proje
         current = result.value.revision;
         saved++;
       }
-    } finally {
+    };
+    await applyChanges().finally(() => {
       lock.current = false;
       setSaving(false);
       registry.refresh(query);
@@ -72,7 +73,7 @@ export function useAgentDirectory(environmentId: EnvironmentId, projectId: Proje
         if (project.id !== projectId)
           registry.refresh(agentDirectory({ environmentId, input: { projectId: project.id } }));
       }
-    }
+    });
   };
   return {
     local: view.data?.local ?? [],

@@ -61,14 +61,14 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
     lock.current = true;
     setBusy(true);
     setError("");
-    try {
-      await work();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("Could not start the workflow."));
-    } finally {
-      setBusy(false);
-      lock.current = false;
-    }
+    await work()
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : t("Could not start the workflow."));
+      })
+      .finally(() => {
+        setBusy(false);
+        lock.current = false;
+      });
   };
   const record = async (id: string, name: string) => {
     setUnlinked({ id, name });
