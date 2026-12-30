@@ -139,6 +139,35 @@ export const en = {
   "Inspect the desktop and mobile layouts and propose specific fixes for usability issues.":
     "Inspect the desktop and mobile layouts and propose specific fixes for usability issues.",
   "Agent presets": "Agent presets",
+  "Team roles": "Team roles",
+  Orchestrator: "Orchestrator",
+  Explorer: "Explorer",
+  Librarian: "Librarian",
+  Oracle: "Oracle",
+  Engineer: "Engineer",
+  Designer: "Designer",
+  Reviewer: "Reviewer",
+  QA: "QA",
+  "Team workflows try these models in order when the primary model is unavailable.":
+    "Team workflows try these models in order when the primary model is unavailable.",
+  "Use different models for the primary and fallback choices.":
+    "Use different models for the primary and fallback choices.",
+  "Default team": "Default team",
+  "Preview default team": "Preview default team",
+  "Install team": "Install team",
+  "Add missing agents to all projects. Existing agents stay unchanged unless you select an upgrade.":
+    "Add missing agents to all projects. Existing agents stay unchanged unless you select an upgrade.",
+  "Upgrade original presets": "Upgrade original presets",
+  "Upgrades replace the original role, instructions and quick actions. Custom settings and assignments are kept.":
+    "Upgrades replace the original role, instructions and quick actions. Custom settings and assignments are kept.",
+  "{count} new · {upgrades} upgrades": "{count} new · {upgrades} upgrades",
+  "No changes to install.": "No changes to install.",
+  "Not enough room for the default team. Remove a global agent or add roles individually.":
+    "Not enough room for the default team. Remove a global agent or add roles individually.",
+  "{count} agents saved. Refresh the team before trying again.":
+    "{count} agents saved. Refresh the team before trying again.",
+  Upgrade: "Upgrade",
+  "Modified preset · kept": "Modified preset · kept",
   "Quick actions": "Quick actions",
   "Use a whole number from 1 to 8 for concurrent requests.":
     "Use a whole number from 1 to 8 for concurrent requests.",

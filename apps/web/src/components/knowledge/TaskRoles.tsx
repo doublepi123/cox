@@ -13,10 +13,14 @@ import type { KnowledgeSectionProps } from "./KnowledgePanel";
 export { taskSelect, useAgentOptions };
 
 export function useTaskRoster({ environmentId, projectId, data }: KnowledgeSectionProps) {
-  return useAgentOptions(environmentId, projectId, [
+  const { t } = useTranslation();
+  const roster = useAgentOptions(environmentId, projectId, [
     ...(data.taskRoles ?? []),
     ...(data.globalTaskRoles ?? []),
   ]);
+  const scopeFor = (id: string) =>
+    data.taskRoles?.some((role) => role.id === id) ? t("Project") : t("Global");
+  return { ...roster, scopeFor };
 }
 
 export type TaskRoster = ReturnType<typeof useTaskRoster>;
@@ -33,7 +37,7 @@ export function TaskRoles({
   request: (role: TaskRole, text?: string) => void;
 }) {
   const { t } = useTranslation();
-  const { roles } = roster;
+  const { roles, scopeFor } = roster;
   const { environmentId, projectId, data, canWrite, saving } = section;
   const [managing, setManaging] = useState(false);
   const [error, setError] = useState("");
@@ -41,8 +45,6 @@ export function TaskRoles({
   const ownerId = todo.task?.ownerId;
   const owner = roles.find((r) => r.id === ownerId);
   const issue = owner && roster.issueFor(owner);
-  const scope = (role: TaskRole) =>
-    data.globalTaskRoles?.some((r) => r.id === role.id) ? t("Global") : t("Project");
   const assign = async (id: string) => {
     setError("");
     try {
@@ -74,7 +76,7 @@ export function TaskRoles({
               )}
               {roles.map((r) => (
                 <option key={r.id} value={r.id}>
-                  @{r.name} · {scope(r)}
+                  @{r.name} · {scopeFor(r.id)}
                   {!roster.resolve(r) && <> · {t("Unavailable")}</>}
                 </option>
               ))}
@@ -126,7 +128,7 @@ export function TaskRoles({
                 <span className="truncate">
                   @{r.name} · {action.name}
                   {roles.some((other) => other.id !== r.id && other.name === r.name) && (
-                    <> · {scope(r)}</>
+                    <> · {scopeFor(r.id)}</>
                   )}
                 </span>
               </Button>

@@ -11,6 +11,7 @@ import { RefreshIcon } from "../ui/refresh-icon";
 import { Spinner } from "../ui/spinner";
 import { AgentDirectory, type AgentGroup, useAgentOptions } from "./AgentDirectory";
 import { AgentEditor, canAddAgent } from "./AgentEditor";
+import { AgentTeamPreview } from "./AgentTeamPreview";
 import { useAgentDirectory } from "./useAgentDirectory";
 
 type Edit = {
@@ -32,6 +33,7 @@ export function AgentManager({
   const directory = useAgentDirectory(environmentId, projectId);
   const { local, globals, revision, loading, error, saving, canWrite, canWriteGlobal } = directory;
   const [edit, setEdit] = useState<Edit | null>(null);
+  const [preview, setPreview] = useState(false);
   const [removeError, setRemoveError] = useState("");
   useHistoryBackDismiss(edit !== null, () => setEdit(null));
   const groups: AgentGroup[] = [];
@@ -90,7 +92,7 @@ export function AgentManager({
                 {t("Team")} <Badge variant="secondary">{roster.roles.length}</Badge>
                 {!writable && <Badge variant="outline">{t("Read-only")}</Badge>}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:ms-auto">
                 {openProviders && (
                   <Button
                     aria-label={t("Open provider settings")}
@@ -113,6 +115,20 @@ export function AgentManager({
                 >
                   <RefreshIcon />
                 </Button>
+                {canWriteGlobal && (
+                  <Button
+                    size="touch"
+                    variant="outline"
+                    aria-label={t("Preview default team")}
+                    disabled={saving}
+                    onClick={() => {
+                      setRemoveError("");
+                      setPreview(true);
+                    }}
+                  >
+                    {t("Default team")}
+                  </Button>
+                )}
                 {writable && (
                   <Button
                     size="touch"
@@ -161,6 +177,13 @@ export function AgentManager({
           </>
         )}
       </div>
+      {preview && (
+        <AgentTeamPreview
+          environmentId={environmentId}
+          directory={directory}
+          close={() => setPreview(false)}
+        />
+      )}
       {edit && (
         <AgentEditor
           initial={edit.initial}

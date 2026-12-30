@@ -136,6 +136,34 @@ export const zh = {
   "Inspect the desktop and mobile layouts and propose specific fixes for usability issues.":
     "检查桌面和手机布局，针对可用性问题给出具体修改建议。",
   "Agent presets": "角色预设",
+  "Team roles": "团队分工",
+  Orchestrator: "统筹",
+  Explorer: "代码探查",
+  Librarian: "文档调研",
+  Oracle: "架构诊断",
+  Engineer: "开发修复",
+  Designer: "界面设计",
+  Reviewer: "代码审查",
+  QA: "质量验收",
+  "Team workflows try these models in order when the primary model is unavailable.":
+    "团队工作流会在主模型不可用时按顺序尝试这些模型。",
+  "Use different models for the primary and fallback choices.": "主模型和各个备用模型不能重复。",
+  "Default team": "默认团队",
+  "Preview default team": "预览默认团队",
+  "Install team": "安装团队",
+  "Add missing agents to all projects. Existing agents stay unchanged unless you select an upgrade.":
+    "将缺少的成员添加到所有项目。除非勾选升级，否则不会改动已有成员。",
+  "Upgrade original presets": "升级未修改的旧版预设",
+  "Upgrades replace the original role, instructions and quick actions. Custom settings and assignments are kept.":
+    "升级会更新旧版分工、职责和快捷操作，保留自定义设置和已分配的任务。",
+  "{count} new · {upgrades} upgrades": "新增 {count} 个 · 升级 {upgrades} 个",
+  "No changes to install.": "没有需要安装的变更。",
+  "Not enough room for the default team. Remove a global agent or add roles individually.":
+    "全局成员名额不足。请先移除不需要的全局成员，或逐个添加所需角色。",
+  "{count} agents saved. Refresh the team before trying again.":
+    "已保存 {count} 个成员。请刷新团队后重试。",
+  Upgrade: "升级",
+  "Modified preset · kept": "已修改，保留原样",
   "Quick actions": "快捷操作",
   "Use a whole number from 1 to 8 for concurrent requests.": "同时执行上限请填写 1 到 8 的整数。",
   "Set a token reminder from 1 to 1,000,000,000 or leave it blank.":

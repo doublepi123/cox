@@ -1,9 +1,7 @@
-import { DEFAULT_RUNTIME_MODE, type RuntimeMode, type TaskRole } from "@t3tools/contracts";
-import { createModelSelection } from "@t3tools/shared/model";
-import { FolderIcon, GlobeIcon, InfoIcon } from "lucide-react";
+import { DEFAULT_RUNTIME_MODE, type TaskRole } from "@t3tools/contracts";
+import { FolderIcon, GlobeIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
-import { randomUUID } from "~/lib/utils";
 import { runtimeModeLimitsTarget, useProviderRuntimeModeLimits } from "~/state/runtimeModeLimits";
 import { resolveCompatibleRuntimeMode, resolveRuntimeModeOptions } from "../chat/runtimeModeConfig";
 import { Button } from "../ui/button";
@@ -19,13 +17,14 @@ import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import type { AgentGroup, useAgentOptions } from "./AgentDirectory";
+import { AgentModels } from "./AgentModels";
 import { AgentOptions, taskSelect } from "./AgentOptions";
-import { AgentPresets, presetProfile, type AgentPreset, type AgentProfile } from "./AgentPresets";
+import { AgentPresets, useAgentDraft } from "./AgentPresets";
+import { sameModel } from "./AgentRouting";
 import { AgentSkills } from "./AgentSkills";
 
 export { taskSelect };
 const field = "grid min-w-0 gap-1.5 text-sm font-medium";
-type AgentDraft = Omit<TaskRole, "runtimeMode"> & { runtimeMode: RuntimeMode | null };
 const defaultModes = [
   DEFAULT_RUNTIME_MODE,
   "auto",
@@ -57,31 +56,9 @@ export function AgentEditor({
   const { t } = useTranslation();
   const [scope, setScope] = useState(initialScope);
   const group = groups.find((g) => g.scope === scope);
-  const [preset, setPreset] = useState<AgentPreset>("Develop");
-  const [drafts, setDrafts] = useState(new Map<AgentPreset, AgentProfile>());
-  const [draft, set] = useState<AgentDraft>(
-    () =>
-      initial ?? {
-        id: randomUUID(),
-        ...presetProfile(preset, group?.roles ?? [], t),
-        model: roster.newAgentModel(),
-        skills: "all",
-        worktree: false,
-        runtimeMode: null,
-        concurrency: 1,
-        budget: null,
-      },
-  );
+  const { draft, patch, preset, choose } = useAgentDraft(initial, roster, group?.roles ?? []);
   const [error, setError] = useState("");
-  const { agents, skillsFor, modelsFor, preferred, defaultLabel } = roster;
-  const patch = (change: Partial<AgentDraft>) => set({ ...draft, ...change });
-  const choose = (next: AgentPreset) => {
-    if (next === preset) return;
-    const { name, instructions, shortcuts } = draft;
-    setDrafts(new Map(drafts).set(preset, { name, instructions, shortcuts }));
-    patch(drafts.get(next) ?? presetProfile(next, group?.roles ?? [], t));
-    setPreset(next);
-  };
+  const { agents, skillsFor, preferred } = roster;
   const model = draft.model ?? preferred;
   const agent = agents.find((a) => a.instanceId === model?.instanceId);
   const project = scope === "project" ? roster.project : null;
@@ -101,7 +78,6 @@ export function AgentEditor({
   const available = options.filter((option) => !option.disabledReason).map((option) => option.mode);
   const runtimeMode = draft.runtimeMode ?? defaultModes.find((mode) => available.includes(mode));
   const role: TaskRole = { ...draft, runtimeMode: runtimeMode ?? "approval-required" };
-  const models = agent ? modelsFor(agent.instanceId) : [];
   const skills = model ? skillsFor(model.instanceId) : [];
   const blocked = options.find((option) => option.mode === role.runtimeMode)?.disabledReason;
   const issue = blocked ? t(blocked) : roster.issueFor(role);
@@ -118,6 +94,13 @@ export function AgentEditor({
         ? t(blocked)
         : t("This provider does not support the selected permission mode.");
     if (duplicate) return t("An Agent with this name already exists in this scope.");
+    if (
+      role.fallbacks?.some(
+        (item, index, all) =>
+          sameModel(item, model) || all.slice(0, index).some((other) => sameModel(other, item)),
+      )
+    )
+      return t("Use different models for the primary and fallback choices.");
     if (!Number.isInteger(role.concurrency) || role.concurrency < 1 || role.concurrency > 8)
       return t("Use a whole number from 1 to 8 for concurrent requests.");
     if (
@@ -197,65 +180,7 @@ export function AgentEditor({
                 onChange={(e) => patch({ instructions: e.target.value })}
               />
             </label>
-            {noProvider ? (
-              <p className="flex items-start gap-2 text-sm text-muted-foreground">
-                <InfoIcon className="mt-0.5 size-4 shrink-0" />
-                {t("You can save now. Connect a provider in Settings before running this agent.")}
-              </p>
-            ) : (
-              <div className="grid min-w-0 grid-cols-2 gap-3">
-                <label className={field}>
-                  {t("Provider")}
-                  <select
-                    className={taskSelect}
-                    value={role.model?.instanceId ?? ""}
-                    onChange={(e) => {
-                      const next = agents.find((a) => a.instanceId === e.target.value);
-                      patch({ model: next ? roster.defaultFor(next.instanceId) : null });
-                    }}
-                  >
-                    <option value="">{defaultLabel}</option>
-                    {role.model && !agent && (
-                      <option disabled value={role.model.instanceId}>
-                        {role.model.instanceId}
-                      </option>
-                    )}
-                    {agents.map((a) => (
-                      <option
-                        disabled={!roster.defaultFor(a.instanceId)}
-                        key={a.instanceId}
-                        value={a.instanceId}
-                      >
-                        {a.displayName}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className={field}>
-                  {t("Model")}
-                  <select
-                    className={taskSelect}
-                    disabled={!agent || !models.length}
-                    value={model?.model ?? ""}
-                    onChange={(e) =>
-                      agent &&
-                      patch({ model: createModelSelection(agent.instanceId, e.target.value) })
-                    }
-                  >
-                    {(!model || !models.some((m) => m.slug === model.model)) && (
-                      <option disabled value={model?.model ?? ""}>
-                        {model?.model ?? defaultLabel}
-                      </option>
-                    )}
-                    {models.map((m) => (
-                      <option key={m.slug} value={m.slug}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            )}
+            <AgentModels role={role} roster={roster} patch={patch} />
 
             <AgentSkills
               available={skills}

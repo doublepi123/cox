@@ -34,21 +34,34 @@ export function useAgentDirectory(environmentId: EnvironmentId, projectId: Proje
   const write = async (
     scope: AgentDirectoryWrite["scope"],
     revision: string,
-    change: AgentDirectoryWrite["change"],
+    changes: readonly AgentDirectoryWrite["change"][],
   ) => {
     if (lock.current || !canWrite || (scope === "global" && !settings))
       throw new Error(t("Could not save agent."));
     lock.current = true;
     setSaving(true);
+    let current = revision;
+    let saved = 0;
     try {
-      const result = await editAgent.run(registry, {
-        environmentId,
-        input: { ...target, scope, revision, change },
-      });
-      if (result._tag === "Failure") {
-        const message = formatEnvironmentQueryError(result.cause);
-        throw new Error(t(message));
+      for (const change of changes) {
+        const result = await editAgent.run(registry, {
+          environmentId,
+          input: { ...target, scope, revision: current, change },
+        });
+        if (result._tag === "Failure") {
+          const message = t(formatEnvironmentQueryError(result.cause));
+          if (changes.length === 1) throw new Error(message);
+          const progress = t("{count} agents saved. Refresh the team before trying again.", {
+            count: saved,
+          });
+          throw new Error(`${message} ${progress}`);
+        }
+        current = result.value.revision;
+        saved++;
       }
+    } finally {
+      lock.current = false;
+      setSaving(false);
       registry.refresh(query);
       if (scope === "global" && projectId)
         registry.refresh(agentDirectory({ environmentId, input: {} }));
@@ -59,9 +72,6 @@ export function useAgentDirectory(environmentId: EnvironmentId, projectId: Proje
         if (project.id !== projectId)
           registry.refresh(agentDirectory({ environmentId, input: { projectId: project.id } }));
       }
-    } finally {
-      lock.current = false;
-      setSaving(false);
     }
   };
   return {
@@ -74,9 +84,15 @@ export function useAgentDirectory(environmentId: EnvironmentId, projectId: Proje
     canWrite,
     canWriteGlobal: canWrite && settings,
     refresh: view.refresh,
+    install: (roles: readonly TaskRole[], revision: string) =>
+      write(
+        "global",
+        revision,
+        roles.map((role) => ({ type: "save", role })),
+      ),
     save: (role: TaskRole, scope: AgentDirectoryWrite["scope"], revision: string) =>
-      write(scope, revision, { type: "save", role }),
+      write(scope, revision, [{ type: "save", role }]),
     remove: (role: TaskRole, scope: AgentDirectoryWrite["scope"], revision: string) =>
-      write(scope, revision, { type: "remove", roleId: role.id }),
+      write(scope, revision, [{ type: "remove", roleId: role.id }]),
   };
 }

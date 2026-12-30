@@ -279,8 +279,14 @@ available across projects on this server; project agents belong to one project. 
 connection is still configured in **Settings → Providers**. Pick a saved owner when creating
 a task, address a team member in **Activity**, or select a drafting agent in the workflow editor.
 
-In **Add agent**, choose Develop, Review, Test, Plan or Design to fill in the name, instructions
-and quick action, or choose **Custom** to start blank. New agents prefer an available Codex
+Connect providers first. Use **Default team** to preview eight global specialties: Orchestrator, Explorer, Librarian,
+Oracle, Engineer, Designer, Reviewer and QA. Existing specialties stay in place. Opt in to
+upgrade original presets while retaining IDs and assignments. Upgrading a full-access Orchestrator
+switches it to supervised mode. Modified instructions or shortcuts
+are left for manual review. Installation never starts a task. Check the suggested models and
+permissions: Engineer and Designer prefer full access; the other six prefer supervision.
+
+In **Add agent**, select one specialty, a general preset or **Custom**. General presets prefer an available Codex
 instance and default to **Full access**, allowing commands and file edits without prompting.
 If unavailable, the first supported alternative is **Auto**, **Auto-accept edits**, then
 **Supervised**. Choose a lower level in **Run settings → Permissions**. Switching presets
@@ -308,6 +314,35 @@ ones and open a filtered task list. Dependencies must stay within one plan. From
 choose **Save result** on a reply, comment or workflow result to review it and save a linked
 note or decision. Unlinking does not delete the document. **Action inbox** opens the task
 for acceptance, the conversation for a question, or the workflow run that needs attention.
+
+### Team execution
+
+With workflows enabled, open **Activity → Team and workflows**. Automatic suggests a recipe
+from the request, preferring available project roles before global ones. Preview the assignments,
+permissions, models and limits before starting. Managed recipes share the current checkout.
+Choose manual mode for separate worktrees or custom handoffs.
+
+- **Quick fix** calls the Engineer. **Standard** adds independent review and QA. **Interface
+  design** pairs Designer and QA. **Complex task** lets the lead select additional specialists
+  from the approved list. If checks request changes and the budget allows, the implementer gets
+  one repair pass, followed by fresh checks. A second rejection needs a human decision.
+- **Model council** requires a supervised lead and at least two supervised voters using different
+  models. Voters do not receive one another's opinions or switch models. The lead synthesizes
+  their reports. A council opinion is not acceptance.
+- Calls include fallback and rework (default 16, maximum 24). Council parallelism defaults to two
+  and is capped at four. An optional USD limit serializes calls and stops before the next call if
+  reported spend is unknown or at the limit. It cannot cap an in-flight request. Up to three
+  fallback models are tried only for confirmed pre-launch unavailability. Cox dispatch tools
+  cannot start recursive work from team threads.
+
+The panel summarizes role outcomes, rework, independent checks, duration, reported costs and
+estimates for the task and up to 30 recent other project runs. Managed previews can reorder
+configured candidates with sufficient evidence (at least three observations on each side),
+without changing saved settings. Manual teams retain their selections.
+
+Completing or approving a task can save a linked project decision from the latest independently
+verified run. Later managed runs receive up to three relevant findings as reference material.
+Reopening the task, unlinking the decision or editing its contents invalidates automatic reuse.
 
 ## Project knowledge
 

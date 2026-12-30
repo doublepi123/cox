@@ -1,5 +1,6 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
+import { formatSelectedEffort } from "@t3tools/client-runtime/state/thread-execution";
 import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
@@ -19,6 +20,7 @@ import { useEnvironmentScope } from "~/state/session";
 import { resolveCompatibleRuntimeMode } from "../chat/runtimeModeConfig";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { specialists } from "./AgentSpecialists";
 
 export type AgentGroup = {
   scope: "project" | "global";
@@ -107,9 +109,14 @@ export function useAgentOptions(
     if (!model) return defaultLabel;
     const provider = entries.find((a) => a.instanceId === model.instanceId);
     const choice = choices.get(model.instanceId)?.find((m) => m.slug === model.model);
+    const effort = formatSelectedEffort(
+      model,
+      provider?.models.find((m) => m.slug === model.model)?.capabilities?.optionDescriptors,
+    );
     return [
       provider?.displayName ?? model.instanceId,
       choice?.name ?? model.model,
+      ...(effort ? [effort] : []),
       ...(!role.model ? [defaultLabel] : []),
     ].join(" · ");
   };
@@ -156,6 +163,7 @@ export function AgentDirectory({
       <ul className="min-w-0 divide-y rounded-xl border bg-card">
         {group.roles.map((role) => {
           const issue = roster.issueFor(role);
+          const specialty = role.specialty ? t(specialists[role.specialty].title) : null;
           return (
             <li key={role.id} className="flex min-w-0 items-start gap-2 p-3 sm:gap-3 sm:p-4">
               <span
@@ -172,7 +180,11 @@ export function AgentDirectory({
                   </Badge>
                 </div>
                 <p className="text-xs text-muted-foreground wrap-anywhere">
+                  {specialty && specialty !== role.name ? `${specialty} · ` : null}
                   {roster.modelLabel(role)}
+                  {role.fallbacks?.length
+                    ? ` · ${t("Fallback models: {count}", { count: role.fallbacks.length })}`
+                    : null}
                   {role.skills === "all"
                     ? ` · ${t("All skills")}`
                     : role.skills.length
