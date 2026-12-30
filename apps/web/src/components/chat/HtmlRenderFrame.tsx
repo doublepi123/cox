@@ -103,7 +103,7 @@ export function HtmlRenderFrame(props: {
   const recover = async (download: boolean) => {
     if (busy) return;
     setBusy(true);
-    try {
+    const perform = async () => {
       const url = await (download ? downloadUrl() : refresh());
       if (!url) throw new Error(t("Reconnect to the environment and try again."));
       if (download) {
@@ -114,15 +114,18 @@ export function HtmlRenderFrame(props: {
         setLoaded({ src: url, expiresAt: 0 });
         setGeneration((value) => value + 1);
       }
-    } catch {
-      toastManager.add({
-        type: "error",
-        title: download ? t("Could not save file") : t("Page unavailable"),
-        description: t("Reconnect to the environment and try again."),
+    };
+    await perform()
+      .catch(() => {
+        toastManager.add({
+          type: "error",
+          title: download ? t("Could not save file") : t("Page unavailable"),
+          description: t("Reconnect to the environment and try again."),
+        });
+      })
+      .finally(() => {
+        setBusy(false);
       });
-    } finally {
-      setBusy(false);
-    }
   };
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
   const { onFullscreenChange } = props;

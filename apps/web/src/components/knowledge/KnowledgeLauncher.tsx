@@ -80,6 +80,7 @@ export function KnowledgeMenuItems({ environmentId, projectId, threadId }: Launc
           {pins.map((pin) => (
             <MenuItem
               key={pin.id}
+              aria-label={pin.title}
               aria-haspopup="dialog"
               onClick={() => openKnowledge({ environmentId, projectId, entryId: pin.id })}
             >

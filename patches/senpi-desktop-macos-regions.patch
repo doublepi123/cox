@@ -1,0 +1,553 @@
+diff --git a/crates/senpi-desktop-backend-macos/src/ax/mod.rs b/crates/senpi-desktop-backend-macos/src/ax/mod.rs
+index d599208..ac9b658 100644
+--- a/crates/senpi-desktop-backend-macos/src/ax/mod.rs
++++ b/crates/senpi-desktop-backend-macos/src/ax/mod.rs
+@@ -10,6 +10,7 @@ mod foreground;
+ pub(crate) mod menus;
+ mod point_owner;
+ mod popup;
++mod panel;
+ pub(crate) mod element;
+ mod props;
+ mod retained;
+@@ -190,6 +191,10 @@ impl AxBackend for MacAx {
+         Ok(tree::parent(element(h)?).map(handle))
+     }
+
++    fn file_panel_press(&mut self, h: &AxHandle, win: &DesktopWindow) -> CoreResult<()> {
++        panel::press(element(h)?, win)
++    }
++
+     fn perform(&mut self, h: &AxHandle, action: &str) -> CoreResult<()> {
+         self.show_target(h);
+         actions::perform_requested(element(h)?, action)
+diff --git a/crates/senpi-desktop-backend-macos/src/ax/panel.rs b/crates/senpi-desktop-backend-macos/src/ax/panel.rs
+new file mode 100644
+index 0000000..41bbf08
+--- /dev/null
++++ b/crates/senpi-desktop-backend-macos/src/ax/panel.rs
+@@ -0,0 +1,197 @@
++//! AXWindow on a remote file picker control can be absent. Prove the
++//! attachment through the exact registered sheet, never PID or title alone.
++use super::{
++    actions::{self, AxRequests},
++    element::*,
++    tree,
++};
++use objc2_application_services::{AXError, AXUIElement};
++use objc2_core_foundation::{CFArray, CFRetained, CFString};
++use senpi_desktop_core::{
++    error::{CoreResult, DesktopError},
++    intervention::check_press,
++    types::DesktopWindow,
++};
++use std::{ptr::NonNull, time::Duration};
++
++type Node = CFRetained<AXUIElement>;
++fn role(e: &AXUIElement) -> Option<String> {
++    copy_string(e, "AXRole")
++}
++fn ident(e: &AXUIElement) -> Option<String> {
++    copy_string(e, "AXIdentifier")
++}
++fn parent(e: &AXUIElement, expected: &str) -> Option<Node> {
++    let p = copy_element(e, "AXParent")?;
++    (role(&p)? == expected).then_some(p)
++}
++fn only(nodes: &[Node], r: &str, id: &str) -> Option<Node> {
++    let mut matches = nodes
++        .iter()
++        .filter(|n| role(n).as_deref() == Some(r) && ident(n).as_deref() == Some(id));
++    let first = matches.next()?;
++    matches.next().is_none().then(|| first.clone())
++}
++fn attached(host: &AXUIElement) -> Option<Vec<Node>> {
++    let mut sheets = vec![];
++    for n in copy_elements(host, "AXChildren")? {
++        if role(&n)? == "AXSheet" {
++            sheets.push(n)
++        }
++    }
++    Some(sheets)
++}
++#[derive(PartialEq)]
++enum Operation {
++    Button(String),
++    Select(Node, Node, String),
++}
++#[derive(PartialEq)]
++struct Target {
++    host: Node,
++    sheet: Node,
++    operation: Operation,
++}
++fn resolve(control: &AXUIElement, win: &DesktopWindow) -> Option<Target> {
++    let mut pid = 0;
++    // SAFETY: control is retained and pid is writable for the call.
++    if unsafe { control.pid(NonNull::from(&mut pid)) } != AXError::Success
++        || u32::try_from(pid).ok()? != win.pid?
++        || copy_bool(control, "AXEnabled") != Some(true)
++    {
++        return None;
++    }
++    let (split, operation) = match role(control)?.as_str() {
++        "AXButton" => {
++            let id = ident(control)?;
++            if !matches!(id.as_str(), "OKButton" | "CancelButton") {
++                return None;
++            }
++            (parent(control, "AXSplitGroup")?, Operation::Button(id))
++        }
++        "AXTextField" => {
++            let row = parent(control, "AXGroup")?;
++            let list = parent(&row, "AXList")?;
++            let column = parent(&list, "AXScrollArea")?;
++            let columns = parent(&column, "AXScrollArea")?;
++            let browser = parent(&columns, "AXBrowser")?;
++            if ident(&browser)? != "ColumnView"
++                || !attribute_settable(&list, "AXSelectedChildren")
++                || !copy_elements(&list, "AXChildren")?.contains(&row)
++            {
++                return None;
++            }
++            let value = copy_string(control, "AXValue")?;
++            if value.is_empty() || value.contains('/') {
++                return None;
++            }
++            (
++                parent(&*parent(&browser, "AXSplitGroup")?, "AXSplitGroup")?,
++                Operation::Select(list, row, value),
++            )
++        }
++        _ => return None,
++    };
++    let sheet = parent(&split, "AXSheet")?;
++    let host = parent(&sheet, "AXWindow")?;
++    if window_id(&sheet)? != win.id.parse::<u32>().ok()?
++        || window_id(&host)? == window_id(&sheet)?
++        || !tree::bounds_matches_window(bounds(&sheet)?, win)
++        || !matches!(ident(&sheet)?.as_str(), "open-panel" | "save-panel")
++        || copy_elements(&sheet, "AXChildren")? != [split.clone()]
++        || attached(&host)? != [sheet.clone()]
++    {
++        return None;
++    }
++    let buttons = copy_elements(&split, "AXChildren")?;
++    if buttons.iter().any(|e| tree::is_sheet(e)) {
++        return None;
++    }
++    let ok = only(&buttons, "AXButton", "OKButton")?;
++    let cancel = only(&buttons, "AXButton", "CancelButton")?;
++    only(&buttons, "AXPopUpButton", "where popup")?;
++    if let Operation::Button(ref id) = operation {
++        let button = if id == "OKButton" { ok } else { cancel };
++        if *button != *control {
++            return None;
++        }
++    }
++    Some(Target {
++        host,
++        sheet,
++        operation,
++    })
++}
++pub(super) fn press(control: &AXUIElement, win: &DesktopWindow) -> CoreResult<()> {
++    let target = resolve(control, win).ok_or_else(|| {
++        DesktopError::background_unavailable(
++            "Expected a current, attached Open or Save sheet control. No action sent.",
++        )
++    })?;
++    if resolve(control, win).as_ref() != Some(&target) {
++        return Err(DesktopError::stale_ref(
++            "File panel changed before the action",
++        ));
++    }
++    if selected(&target, control) {
++        return Ok(());
++    }
++    let result = match &target.operation {
++        Operation::Button(_) => actions::perform_requested(control, "press"),
++        Operation::Select(list, row, _) => crate::skylight::reporting_partial(|| {
++            let selection = CFArray::from_retained_objects(std::slice::from_ref(row));
++            check_press()?;
++            let result = actions::sent(
++                list.write_attribute(&CFString::from_str("AXSelectedChildren"), &selection),
++            );
++            // Remote AppKit columns may report unsupported even after committing.
++            // Only the exact retained row and name can establish delivery.
++            if may_have_selected(result) {
++                crate::skylight::mark_sent();
++                Ok(())
++            } else {
++                actions::request_result(result, "select file row", "File selection refused")
++            }
++        }),
++    };
++    // A timed-out request may already have arrived. Only read, never replay.
++    for delay in [0, 40, 100, 200] {
++        if delay > 0 {
++            std::thread::sleep(Duration::from_millis(delay));
++        }
++        let observed = match target.operation {
++            Operation::Button(_) => attached(&target.host).is_some_and(|s| s.is_empty()),
++            Operation::Select(..) => selected(&target, control),
++        };
++        if observed {
++            return result;
++        }
++    }
++    result?;
++    Err(DesktopError::ax_unconfirmed("File panel action sent. Inspect the current selection or dialog before further input. Do not repeat."))
++}
++
++fn selected(target: &Target, control: &AXUIElement) -> bool {
++    let Operation::Select(list, row, name) = &target.operation else {
++        return false;
++    };
++    copy_elements(list, "AXSelectedChildren").as_deref() == Some(std::slice::from_ref(row))
++        && copy_string(control, "AXValue").as_ref() == Some(name)
++        && attached(&target.host).as_deref() == Some(std::slice::from_ref(&target.sheet))
++        && attached(&target.sheet).is_some_and(|children| children.is_empty())
++}
++
++fn may_have_selected(error: AXError) -> bool {
++    matches!(
++        error,
++        AXError::Success | AXError::AttributeUnsupported | AXError::CannotComplete
++    )
++}
++
++#[test]
++fn cox_panel_readback_only_for_ambiguous_selection() {
++    assert!(may_have_selected(AXError::AttributeUnsupported));
++    assert!(may_have_selected(AXError::CannotComplete));
++    assert!(!may_have_selected(AXError::APIDisabled));
++    assert!(!may_have_selected(AXError::InvalidUIElement));
++}
+diff --git a/crates/senpi-desktop-backend-macos/src/ax/scroll.rs b/crates/senpi-desktop-backend-macos/src/ax/scroll.rs
+index aa1e3ec..4bc0870 100644
+--- a/crates/senpi-desktop-backend-macos/src/ax/scroll.rs
++++ b/crates/senpi-desktop-backend-macos/src/ax/scroll.rs
+@@ -1,5 +1,6 @@
+-//! A narrow, wheel-free path for a visible AppKit text document.
+-//! Never guess a page size, direct an event at a PID, or walk up to an outer scroller.
++//! Resolve the window-local point inside the authorized AX tree. External
++//! occlusion is harmless for AXValue writes. Overlapping siblings, sheets,
++//! unknown document geometry and ambiguous nesting are not.
+ use super::{
+     actions::{self, AxRequests},
+     element::*,
+@@ -7,6 +8,7 @@ use super::{
+ };
+ use objc2_application_services::{AXError, AXUIElement};
+ use objc2_core_foundation::{CFNumber, CFRetained, CFString};
++use senpi_desktop_core::types::DesktopWindow;
+ use senpi_desktop_core::{
+     ax::AxBounds,
+     error::{CoreResult, DesktopError},
+@@ -16,6 +18,7 @@ use std::ptr::NonNull;
+
+ #[derive(PartialEq)]
+ struct View {
++    path: Vec<(CFRetained<AXUIElement>, AxBounds)>,
+     doc: CFRetained<AXUIElement>,
+     bar: CFRetained<AXUIElement>,
+     viewport: AxBounds,
+@@ -24,45 +27,111 @@ struct View {
+     value: f64,
+ }
+
+-fn inspect(pid: i32, wid: u32, x: f64, y: f64) -> Option<View> {
+-    let doc = tree::element_at(x, y).ok()??;
++fn contains(b: &AxBounds, x: f64, y: f64) -> bool {
++    b.width > 0. && b.height > 0. && x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
++}
++
++fn owned(node: &AXUIElement, pid: i32, wid: u32) -> bool {
+     let mut owner = 0;
+-    // SAFETY: owner is writable and the hit is retained throughout the call.
+-    if unsafe { doc.pid(NonNull::from(&mut owner)) } != AXError::Success
+-        || owner != pid
+-        || owner_window_id(&doc)? != wid
+-        || copy_string(&doc, "AXRole")? != "AXTextArea"
+-    {
+-        return None;
+-    }
+-    let area = copy_element(&doc, "AXParent")?;
+-    let root = copy_element(&area, "AXParent")?;
+-    if copy_string(&area, "AXRole")? != "AXScrollArea"
++    // SAFETY: the PID destination lives through the AX call.
++    let err = unsafe { node.pid(NonNull::from(&mut owner)) };
++    err == AXError::Success && owner == pid && owner_window_id(node) == Some(wid)
++}
++
++fn inspect(window: &DesktopWindow, pid: i32, wid: u32, x: f64, y: f64) -> Option<View> {
++    let app = create_application(pid).ok()?;
++    set_timeout(&app).ok()?;
++    let mut roots = copy_elements(&app, "AXWindows")?
++        .into_iter()
++        .filter(|w| window_id(w) == Some(wid));
++    let root = roots.next()?;
++    if roots.next().is_some()
+         || copy_string(&root, "AXRole")? != "AXWindow"
+-        || window_id(&root)? != wid
+-        || copy_elements(&root, "AXChildren")?
+-            .iter()
+-            .any(|e| tree::is_sheet(e))
++        || !tree::bounds_matches_window(bounds(&root)?, window)
+     {
+         return None;
+     }
+-    let children = copy_elements(&area, "AXChildren")?;
+-    if children.len() != 2 || !children.contains(&doc) {
+-        return None;
+-    }
+-    let bar = children.into_iter().find(|e| **e != *doc)?;
+-    if copy_string(&bar, "AXRole")? != "AXScrollBar"
+-        || copy_string(&bar, "AXOrientation")? != "AXVerticalOrientation"
+-        || owner_window_id(&bar)? != wid
+-        || !attribute_settable(&bar, "AXValue")
+-    {
++    let mut path = Vec::new();
++    let mut area = root;
++    let (doc, bar, role, dual) = loop {
++        if path.len() >= 8 || !owned(&area, pid, wid) {
++            return None;
++        }
++        let rect = bounds(&area)?;
++        if !contains(&rect, x, y) {
++            return None;
++        }
++        path.push((area.clone(), rect));
++        let children = copy_elements(&area, "AXChildren")?;
++        if children.len() > 64 {
++            return None;
++        }
++        let mut hit = None;
++        for child in &children {
++            if copy_string(child, "AXRole")? == "AXSheet" {
++                return None;
++            }
++            if contains(&bounds(child)?, x, y) && hit.replace(child.clone()).is_some() {
++                return None;
++            }
++        }
++        let child = hit?;
++        if *copy_element(&child, "AXParent")? != *area || !owned(&child, pid, wid) {
++            return None;
++        }
++        let role = copy_string(&child, "AXRole")?;
++        match role.as_str() {
++            "AXScrollArea" | "AXGroup" | "AXSplitGroup" => area = child,
++            "AXTextArea" | "AXTable" | "AXOutline" | "AXList"
++                if (2..=3).contains(&children.len())
++                    && copy_string(&area, "AXRole")? == "AXScrollArea" =>
++            {
++                let mut vertical = None;
++                let mut horizontal = false;
++                for item in children.into_iter().filter(|item| **item != *child) {
++                    if copy_string(&item, "AXRole")? != "AXScrollBar"
++                        || *copy_element(&item, "AXParent")? != *area
++                        || !owned(&item, pid, wid)
++                    {
++                        return None;
++                    }
++                    match copy_string(&item, "AXOrientation")?.as_str() {
++                        "AXVerticalOrientation" if vertical.is_none() => vertical = Some(item),
++                        "AXHorizontalOrientation" if !horizontal => horizontal = true,
++                        _ => return None,
++                    }
++                }
++                break (child, vertical?, role, horizontal);
++            }
++            _ => return None,
++        }
++    };
++    if !attribute_settable(&bar, "AXValue") {
+         return None;
+     }
+     let viewport = bounds(&area)?;
+     let track = bounds(&bar)?;
++    // Two overlay scrollbars share a corner in TextEdit.
++    let track_tolerance = if dual { 8. } else { 3. };
+     let body = bounds(&doc)?;
+-    let height = body.height;
+-    let offset = viewport.y - body.y;
++    // AppKit tables can expose a one-point border outside the document.
++    // Require matching horizontal and vertical evidence, never estimate a row height.
++    let inset = if role == "AXTextArea" {
++        0.
++    } else {
++        let edge = viewport.x - body.x;
++        if edge != 0. && edge != 1. {
++            return None;
++        }
++        if matches!(role.as_str(), "AXTable" | "AXOutline")
++            && copy_elements(&doc, "AXVisibleRows")?.is_empty()
++        {
++            return None;
++        }
++        edge
++    };
++    let height = body.height - 2. * inset;
++    let offset = viewport.y - body.y - inset;
+     let value = copy_attribute(&bar, "AXValue")?
+         .downcast::<CFNumber>()
+         .ok()?
+@@ -74,7 +143,7 @@ fn inspect(pid: i32, wid: u32, x: f64, y: f64) -> Option<View> {
+         && track.width > 0.
+         && track.height > track.width
+         && (track.y - viewport.y).abs() <= 2.
+-        && (track.height - viewport.height).abs() <= 3.
++        && (track.height - viewport.height).abs() <= track_tolerance
+         && (track.x + track.width - viewport.x - viewport.width).abs() <= 2.
+         && x >= viewport.x
+         && x < track.x
+@@ -90,6 +159,7 @@ fn inspect(pid: i32, wid: u32, x: f64, y: f64) -> Option<View> {
+         return None;
+     }
+     Some(View {
++        path,
+         doc,
+         bar,
+         viewport,
+@@ -107,11 +177,19 @@ fn destination(current: f64, range: f64, dx: f64, dy: f64) -> Option<f64> {
+     ((end - current).abs() >= 0.5).then_some(end)
+ }
+
+-pub(crate) fn apply(pid: i32, wid: u32, x: f64, y: f64, dx: f64, dy: f64) -> CoreResult<()> {
+-    let inspect = || inspect(pid, wid, x, y);
++pub(crate) fn apply(
++    window: &DesktopWindow,
++    pid: i32,
++    wid: u32,
++    x: f64,
++    y: f64,
++    dx: f64,
++    dy: f64,
++) -> CoreResult<()> {
++    let inspect = || inspect(window, pid, wid, x, y);
+     let before = inspect().ok_or_else(|| {
+         DesktopError::background_unavailable(
+-            "Need one uncovered, top-level text area with a measurable vertical scrollbar",
++            "Cannot verify one native text or list region and its vertical range in this window",
+         )
+     })?;
+     let range = before.height - before.viewport.height;
+@@ -132,9 +210,10 @@ pub(crate) fn apply(pid: i32, wid: u32, x: f64, y: f64, dx: f64, dy: f64) -> Cor
+             .bar
+             .write_attribute(&CFString::from_str("AXValue"), &number),
+     );
+-    actions::request_result(result, "scroll", "Scroll rejected")?;
++    let reply = actions::request_result(result, "scroll", "Scroll rejected");
+     if inspect().is_some_and(|after| {
+-        after.doc == before.doc
++        after.path == before.path
++            && after.doc == before.doc
+             && after.bar == before.bar
+             && after.viewport == before.viewport
+             && after.height == before.height
+@@ -142,8 +221,9 @@ pub(crate) fn apply(pid: i32, wid: u32, x: f64, y: f64, dx: f64, dy: f64) -> Cor
+             && (after.value * range - end).abs() <= 1.
+             && (after.offset - before.offset) * dy > 0.
+     }) {
+-        return Ok(());
++        return reply;
+     }
++    reply?;
+     Err(DesktopError::input_failed(
+         "Scroll sent but displacement unconfirmed. Inspect before any further input.",
+     ))
+@@ -158,3 +238,17 @@ fn cox_scroll_bounds() {
+         assert_eq!(destination(0., 500., x, y), None);
+     }
+ }
++
++#[test]
++fn cox_scroll_hit_boundaries() {
++    let b = AxBounds {
++        x: 40.,
++        y: 90.,
++        width: 30.,
++        height: 80.,
++    };
++    assert!(contains(&b, 40., 90.));
++    assert!(!contains(&b, 70., 90.));
++    assert!(!contains(&b, 41., 170.));
++    assert!(!contains(&b, f64::NAN, 100.));
++}
+diff --git a/crates/senpi-desktop-backend-macos/src/input/mod.rs b/crates/senpi-desktop-backend-macos/src/input/mod.rs
+index 6cf887c..28a3cd9 100644
+--- a/crates/senpi-desktop-backend-macos/src/input/mod.rs
++++ b/crates/senpi-desktop-backend-macos/src/input/mod.rs
+@@ -153,7 +153,7 @@ impl MacInput {
+             let (pid, wid) = window_identity(&window)?;
+             return skylight::reporting_partial(|| {
+                 guard::guard(&window, "scroll", None)?;
+-                crate::ax::scroll::apply(pid, wid, *x, *y, *dx, *dy)
++                crate::ax::scroll::apply(&window, pid, wid, *x, *y, *dx, *dy)
+             });
+         }
+         match target {
+diff --git a/crates/senpi-desktop-core/src/backend.rs b/crates/senpi-desktop-core/src/backend.rs
+index c73af05..8ff57b2 100644
+--- a/crates/senpi-desktop-core/src/backend.rs
++++ b/crates/senpi-desktop-core/src/backend.rs
+@@ -374,6 +374,9 @@ pub trait AxBackend {
+     fn children(&mut self, h: &AxHandle) -> CoreResult<Vec<AxHandle>>;
+     fn parent(&mut self, h: &AxHandle) -> CoreResult<Option<AxHandle>>;
+     fn perform(&mut self, h: &AxHandle, action: &str) -> CoreResult<()>;
++    fn file_panel_press(&mut self, _h: &AxHandle, _win: &DesktopWindow) -> CoreResult<()> {
++        Err(DesktopError::background_unavailable("File panel control unavailable"))
++    }
+     fn set_value(&mut self, h: &AxHandle, value: &str) -> CoreResult<()>;
+     fn focus(&mut self, h: &AxHandle) -> CoreResult<()>;
+     fn element_at(&mut self, x: f64, y: f64) -> CoreResult<Option<AxHandle>>;
+diff --git a/crates/senpi-desktop-core/src/protocol_results.rs b/crates/senpi-desktop-core/src/protocol_results.rs
+index 5d68278..f58c8f4 100644
+--- a/crates/senpi-desktop-core/src/protocol_results.rs
++++ b/crates/senpi-desktop-core/src/protocol_results.rs
+@@ -32,6 +32,8 @@ pub struct HelloResult {
+ pub struct SessionOpenResult {
+     #[serde(default)]
+     pub semantic_scroll: bool,
++    #[serde(default)]
++    pub file_panel_press: bool,
+     pub capabilities: DesktopCapabilities,
+     pub resume_token: String,
+ }
+diff --git a/crates/senpi-desktop-engine/src/engine.rs b/crates/senpi-desktop-engine/src/engine.rs
+index b4d3291..9c7142b 100644
+--- a/crates/senpi-desktop-engine/src/engine.rs
++++ b/crates/senpi-desktop-engine/src/engine.rs
+@@ -268,6 +268,7 @@ impl Started {
+                 self.trace.configure(&open.options);
+                 to_result(SessionOpenResult {
+                     semantic_scroll: cfg!(target_os = "macos"),
++                    file_panel_press: cfg!(target_os = "macos"),
+                     capabilities: open.report.stamp(capabilities),
+                     resume_token: open.resume_token,
+                 })
+diff --git a/crates/senpi-desktop-session/src/worker_ax.rs b/crates/senpi-desktop-session/src/worker_ax.rs
+index 92e83ae..fe39b26 100644
+--- a/crates/senpi-desktop-session/src/worker_ax.rs
++++ b/crates/senpi-desktop-session/src/worker_ax.rs
+@@ -112,11 +112,17 @@ impl Worker {
+             self.ref_target(reference),
+             DeliveryMode::Background,
+         );
+-        mutation.ax_actionability = Some((reference, Some(action)));
++        let panel = action == "cox.filePanelPress";
++        mutation.ax_actionability = Some((reference, Some(if panel { "press" } else { action })));
+         let baseline = Cell::new(None);
+         let audited = self.mutate(&mutation, cancelled, |worker| {
+             let handle = worker.registry.resolve(reference)?;
+             baseline.set(worker.element_surface_baseline(&handle));
++            if panel {
++                let window = worker.window(&Target::parse(&mutation.target))?;
++                worker.ax_parts()?.0.file_panel_press(&handle, &window)?;
++                return Ok(Response::Unit);
++            }
+             let backend = worker.ax_parts()?.0;
+             if action.eq_ignore_ascii_case("press") {
+                 ax::ax_press(backend, &handle)?;

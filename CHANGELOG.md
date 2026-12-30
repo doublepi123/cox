@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.130 — 2026-12-30
+
+- Scroll verified Mac text views, tables and outlines in the background, including nested regions and windows behind other apps. Check displacement without sending wheel events or raising the window. Stop if the target or its range is ambiguous.
+- Select a visible file in a supported Mac column view and confirm or cancel an existing Open or Save sheet. Recheck the sheet, selection and control identity. Opening a picker or using Go to Folder can still require manual interaction or an explicit foreground choice.
+- Show recovery hints in the compact control panel when permissions are missing, the target changes or an action needs verification before retrying.
+
 ## 0.2.128 — 2026-12-29
 
 - Scroll uncovered Mac text views in the background when Cox can verify the window, scrollbar and document range. Check actual displacement against the screenshot scale. Stop on ambiguous targets without raising the app or sending a wheel event.

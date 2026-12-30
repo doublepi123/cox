@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   ComputerPanelAction,
   ComputerPanelSnapshot,
@@ -65,6 +65,16 @@ type AuthorizedWindow = {
   threadId: string;
   identity: DesktopComputerWorkflowIdentity;
 };
+// Remote pickers can reuse a row when its contents change. Keep only an
+// in-memory comparison key for the observed label, never the filename.
+function panelControlKey(node: Record<string, unknown>) {
+  if (isProtectedComputerNode(node)) return undefined;
+  const role = node.nativeRole ?? node.role;
+  if (typeof role !== "string" || !/^(?:AX)?(?:Button|TextField)$/i.test(role)) return undefined;
+  return createHash("sha256")
+    .update(JSON.stringify([role, node.title, node.value]))
+    .digest("hex");
+}
 type ForegroundHandback = {
   targetWindowId: string;
   target: DesktopComputerWorkflowIdentity;
@@ -383,7 +393,7 @@ export class ComputerExecutor {
     | { threadId: string; reserved: boolean; owner: { threadId: string } }
     | undefined;
   private roles = new Map<string, string>();
-  private elementWindows = new Map<string, AuthorizedWindow>();
+  private elementWindows = new Map<string, AuthorizedWindow & { panelKey?: string }>();
   private approvedWindows = new Map<string, AuthorizedWindow>();
   private activeCancels = new Map<string, (error: unknown) => void>();
   private executions = new Map<string, ActiveExecution>();
@@ -2017,7 +2027,8 @@ export class ComputerExecutor {
       const node = asComputerRecord(next);
       if (!node) continue;
       if (typeof node.ref === "string" && node.ref.length > 0) {
-        this.elementWindows.set(node.ref, target);
+        const panelKey = this.client.filePanelPress ? panelControlKey(node) : undefined;
+        this.elementWindows.set(node.ref, panelKey ? { ...target, panelKey } : target);
         if (this.elementWindows.size > 4096) {
           const oldest = this.elementWindows.keys().next().value;
           if (oldest !== undefined) this.elementWindows.delete(oldest);
@@ -2570,13 +2581,27 @@ export class ComputerExecutor {
             node,
             action.action === "click" ? "click" : "select",
           );
+        // Only the native checked route can act on an attached file picker.
+        // Never turn its refusal into a generic press or a foreground retry.
+        const panelPress =
+          mac &&
+          !!authorized &&
+          this.client.filePanelPress === true &&
+          action.action === "press" &&
+          this.delivery(action.delivery) === "background" &&
+          this.elementWindows.get(action.ref)?.panelKey !== undefined;
+        if (panelPress && panelControlKey(node) !== this.elementWindows.get(action.ref)?.panelKey)
+          throw {
+            code: "stale-ref",
+            message: "The file panel control changed. Inspect the current selection again.",
+          };
         if (authorized) {
           const ordinaryText = [node.role, node.nativeRole].some(
             (role) => typeof role === "string" && ORDINARY_TEXT_ROLE.test(role),
           );
           const requiresForeground =
             action.action === "focus" ||
-            action.action === "press" ||
+            (action.action === "press" && !panelPress) ||
             (action.action === "setValue" && (!ordinaryText || platform === "win32")) ||
             (mac && (action.action === "click" || action.action === "typeText"));
           if (requiresForeground && action.delivery !== "foreground")
@@ -2642,7 +2667,7 @@ export class ComputerExecutor {
             : action.action === "setValue"
               ? { ref: action.ref, value: action.value ?? "" }
               : method === "ax.perform"
-                ? { ref: action.ref, action: "press" }
+                ? { ref: action.ref, action: panelPress ? "cox.filePanelPress" : "press" }
                 : { ref: action.ref, opts: { deliveryMode: this.delivery(action.delivery) } };
         return this.rpc(request.threadId, method, params);
       }

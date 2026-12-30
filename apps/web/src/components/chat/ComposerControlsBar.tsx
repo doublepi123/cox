@@ -227,7 +227,7 @@ export function ComposerControlsBar(props: {
         MODEL_TRIGGER_STATES,
         composerControlsCollapsed
           ? "min-w-13 shrink text-xs!"
-          : "min-w-13 max-[359px]:px-1 max-sm:[&_[data-composer-effort-suffix]]:hidden",
+          : "min-w-13 max-[359px]:min-w-18 max-[359px]:px-1 max-[359px]:[&_[data-chat-provider-model-picker-icon]]:hidden max-sm:[&_[data-composer-effort-suffix]]:hidden",
       )}
       triggerSuffix={effort.suffix}
       triggerDetail={effort.detail}

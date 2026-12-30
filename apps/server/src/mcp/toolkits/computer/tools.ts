@@ -345,7 +345,7 @@ const PressTool = Tool.make("computer_press", {
 
 const ScrollTool = Tool.make("computer_scroll", {
   ...shared,
-  description: `Scroll at a point in a window; dx and dy are pixels and positive dy scrolls toward the end. On Mac, background scrolling requires an uncovered native text area with a measurable vertical scrollbar. Use dx=0 and a current capture. If blocked, stop or use an already shared tab. ${BACKGROUND}`,
+  description: `Scroll at a point in a window; dx and dy are pixels and positive dy scrolls toward the end. On Mac use dx=0 and a current capture for a unique native text or list region with a verifiable vertical range. If blocked, stop or use an already shared tab. ${BACKGROUND}`,
   parameters: Schema.Struct({ ...Point, dx: Schema.Number, dy: Schema.Number, delivery: Delivery }),
   success: Result,
 })
@@ -354,7 +354,7 @@ const ScrollTool = Tool.make("computer_scroll", {
 
 const ElementTool = Tool.make("computer_element", {
   ...shared,
-  description: `Act on a fresh accessibility ref from computer_ui_tree. Prefer background macOS text setValue. Focus, press, Windows value writes, other value writes, and Mac click or typeText can change focus and require explicit foreground delivery. ${BACKGROUND}`,
+  description: `Act on a fresh accessibility ref from computer_ui_tree. Prefer background macOS text setValue. On a verified existing Mac Open or Save sheet, press can select one named file row or operate the specific Open, Save or Cancel button. Inspect the selection before confirming. Do not use setValue on file rows. Never confirm security or overwrite prompts. Other presses, focus, Windows and non-text writes, Mac click and typeText require explicit foreground delivery. ${BACKGROUND}`,
   parameters: Schema.Struct({
     ref: Schema.String,
     action: Schema.Literals(["press", "click", "focus", "setValue", "typeText"]),

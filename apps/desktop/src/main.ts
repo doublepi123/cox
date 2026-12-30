@@ -91,7 +91,11 @@ import {
   permissionState,
 } from "./computer/executor.ts";
 import { macAppIdentityResolver } from "./computer/app-identity.ts";
-import { createComputerOverlayPage, type ComputerOverlayState } from "./computer/overlay-page.ts";
+import {
+  computerFailureStep,
+  createComputerOverlayPage,
+  type ComputerOverlayState,
+} from "./computer/overlay-page.ts";
 import {
   buildComputerPanelSnapshot,
   ComputerControlGate,
@@ -3398,7 +3402,14 @@ async function start() {
               environmentId: request.environmentId,
               threadTitle: request.threadTitle,
               agent: request.agent,
-              step: detail.message ?? "",
+              step:
+                computerFailureStep(
+                  detail.code,
+                  request.action.kind === "native"
+                    ? request.action.command.op
+                    : request.action.kind,
+                ) ||
+                (detail.message ?? ""),
               state: failedState,
             });
           return {

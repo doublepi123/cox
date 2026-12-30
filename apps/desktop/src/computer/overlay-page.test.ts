@@ -1,6 +1,10 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vite-plus/test";
-import { createComputerOverlayPage, type ComputerOverlayState } from "./overlay-page.ts";
+import {
+  computerFailureStep,
+  createComputerOverlayPage,
+  type ComputerOverlayState,
+} from "./overlay-page.ts";
 
 const actionNames = [
   "pause",
@@ -755,4 +759,18 @@ describe("computer overlay page", () => {
       stopped.button("dismiss")?.getAttribute("aria-label"),
     ]).toEqual(["恢复", "关闭"]);
   });
+});
+
+it("distinguishes a blocked action from uncertain delivery in compact feedback", () => {
+  const overlay = loadOverlay(createComputerOverlayPage("zh-CN", base));
+  for (const [code, op, hint] of [
+    ["background-unavailable", "file_dialog", "请手动选择或授权前台"],
+    ["background-unavailable", "scroll", "无法安全滚动"],
+    ["ax-action-failed", "file_dialog", "请先核对结果"],
+    ["permission", "press", "请检查系统权限"],
+    ["stale-ref", "element", "请重新查看目标"],
+  ] as const) {
+    overlay.update({ ...base, state: "failed", step: computerFailureStep(code, op) });
+    expect(overlay.element("step").textContent).toBe("失败 · " + hint);
+  }
 });

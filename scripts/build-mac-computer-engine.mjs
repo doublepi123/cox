@@ -81,6 +81,11 @@ try {
     "--index",
     resolve(import.meta.dirname, "../patches/senpi-desktop-macos-scroll.patch"),
   ]);
+  run("git", [
+    "apply",
+    "--index",
+    resolve(import.meta.dirname, "../patches/senpi-desktop-macos-regions.patch"),
+  ]);
   const binary = "senpi-desktop-engine";
   const helper = join(work, "senpi-desktop-capture-helper");
   run("/usr/bin/clang", [
@@ -126,6 +131,7 @@ try {
     "rekey",
     "cox_sheet",
     "cox_scroll",
+    "cox_panel",
   ]);
   run("cargo", ["build", "--release", "--locked", "--target", target, "-p", binary]);
   await mkdir(dirname(output), { recursive: true });

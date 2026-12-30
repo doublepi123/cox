@@ -44,23 +44,26 @@ export function WorkflowArchiveButton({
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
-    try {
+    const perform = async () => {
       await call({
         action: "archive",
         runId: run.runId,
         updatedAt: run.updatedAt,
         archived: !run.archived,
       });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: t("Could not update the archive. Refresh the list."),
-        description: error instanceof Error ? error.message : String(error),
+    };
+    await perform()
+      .catch((error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: t("Could not update the archive. Refresh the list."),
+          description: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => {
+        lock.current = false;
+        setBusy(false);
       });
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
   };
   const Icon = run.archived ? ArchiveRestoreIcon : ArchiveIcon;
   return (
