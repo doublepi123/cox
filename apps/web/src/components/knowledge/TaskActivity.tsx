@@ -290,7 +290,7 @@ export function TaskActivity({
     lock.current = true;
     setBusy(true);
     setError("");
-    try {
+    const run = async () => {
       if (note)
         await mutate(
           { type: "task", id: todo.id, action: "note", text: text.trim() },
@@ -370,12 +370,15 @@ export function TaskActivity({
       setText("");
       setHandoff(new Map());
       choose("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("Could not update task."));
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
+    };
+    await run()
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : t("Could not update task."));
+      })
+      .finally(() => {
+        lock.current = false;
+        setBusy(false);
+      });
   }
   const items = [
     ...(todo.task?.notes ?? []).map((n) => ({ at: n.at, note: n.text })),
