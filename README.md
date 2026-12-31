@@ -323,8 +323,13 @@ is 50 MiB per file; supported images are prepared for the 10 MiB image limit.
 Open **Task details** to link a plan, notes or decisions. A plan can create tasks, link existing
 ones and open a filtered task list. Dependencies must stay within one plan. From **Activity**,
 choose **Save result** on a reply, comment or workflow result to review it and save a linked
-note or decision. Unlinking does not delete the document. **Action inbox** opens the task
-for acceptance, the conversation for a question, or the workflow run that needs attention.
+note or decision. Unlinking does not delete the document.
+
+**Pending decisions** appears in the sidebar when an approval, question, plan or delivery
+needs your input. Blocking requests come before task reviews. Read the latest delivery evidence,
+accept the result or return it with a reason without leaving the conversation. Returning a task
+does not start another run. Passive failures and automatic retries stay at their source. Search
+the command palette for **Action inbox** to open the list even when it is empty.
 
 ### Team execution
 

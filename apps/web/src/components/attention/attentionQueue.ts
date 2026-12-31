@@ -1,10 +1,10 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
+import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import type { ProjectId } from "@t3tools/contracts";
 
 export function threadAttentionLabel(thread: EnvironmentThreadShell) {
   if (thread.deletedAt || thread.archivedAt) return null;
-  const status = resolveThreadListRowStatus(thread);
+  const status = resolveThreadRequest(thread);
   switch (status) {
     case "approval":
       return "Awaiting approval";
@@ -12,10 +12,6 @@ export function threadAttentionLabel(thread: EnvironmentThreadShell) {
       return "Question";
     case "request":
       return "Request";
-    case "limited":
-      return "Usage limit reached";
-    case "failed":
-      return "Failed";
     case "action":
       return "Needs you";
     default:
@@ -23,10 +19,9 @@ export function threadAttentionLabel(thread: EnvironmentThreadShell) {
   }
 }
 
-export function attentionQueue<T extends { key: string; projectId: string | null; at: string }>(
-  rows: readonly T[],
-  projectId: ProjectId | string,
-) {
+export function attentionQueue<
+  T extends { key: string; projectId: string | null; at: string; kind?: string },
+>(rows: readonly T[], projectId: ProjectId | string) {
   const seen = new Set<string>();
   return rows
     .filter((row) => {
@@ -34,7 +29,12 @@ export function attentionQueue<T extends { key: string; projectId: string | null
       seen.add(row.key);
       return true;
     })
-    .sort((a, b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
+    .sort(
+      (a, b) =>
+        Number(a.kind === "review") - Number(b.kind === "review") ||
+        a.at.localeCompare(b.at) ||
+        a.key.localeCompare(b.key),
+    );
 }
 
 export function nextAttentionKey(

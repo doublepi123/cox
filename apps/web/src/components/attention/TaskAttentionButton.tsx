@@ -7,7 +7,6 @@ import {
   type ProjectId,
   type ScopedThreadRef,
   type WorkflowQuestion,
-  type WorkflowRun,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { InboxIcon } from "lucide-react";
@@ -32,7 +31,7 @@ export type AttentionItem = {
 } & (
   | { kind: "thread"; ref: ScopedThreadRef }
   | { kind: "review"; id: string; projectId: ProjectId }
-  | { kind: "workflow"; runId: string; question?: WorkflowQuestion; run?: WorkflowRun }
+  | { kind: "workflow"; runId: string; question: WorkflowQuestion }
 );
 
 export function useAttentionRows(environmentId: EnvironmentId | null) {
@@ -53,15 +52,6 @@ export function useAttentionRows(environmentId: EnvironmentId | null) {
     ),
   );
   const items: AttentionItem[] = [];
-  const archived = new Map<string, WorkflowRun>();
-  const archivedIds = new Set<string>();
-  for (const { result } of live) {
-    for (const run of AsyncResult.getOrElse(result, () => null)?.runs ?? []) {
-      if (!run.archived) continue;
-      archivedIds.add(run.runId);
-      archived.set(JSON.stringify(["paused", run.runId, run.updatedAt]), run);
-    }
-  }
   let incomplete = pending.incomplete;
   if (environmentId && !isGuestPage()) {
     const workflowProjects = new Map<string, ProjectId>();
@@ -70,11 +60,14 @@ export function useAttentionRows(environmentId: EnvironmentId | null) {
       if (thread.workflowRun) workflowProjects.set(thread.workflowRun.runId, thread.projectId);
       const reason = threadAttentionLabel(thread);
       if (!reason) continue;
-      if (reason === "Failed" && thread.workflowRun && archivedIds.has(thread.workflowRun.runId))
-        continue;
       items.push({
         kind: "thread",
-        key: JSON.stringify(["thread", thread.id, thread.latestRun?.runId, reason]),
+        key: JSON.stringify([
+          "thread",
+          thread.id,
+          thread.source.pendingRuntimeRequest?.id ?? thread.latestRun?.runId,
+          reason,
+        ]),
         ref: scopeThreadRef(environmentId, thread.id),
         projectId: thread.projectId,
         title: thread.title,
@@ -93,9 +86,7 @@ export function useAttentionRows(environmentId: EnvironmentId | null) {
     for (const { result } of live) {
       const data = AsyncResult.getOrElse(result, () => null);
       if (!data || data.unlisted?.runs) incomplete = true;
-      const asked = new Set<string>();
       for (const q of data?.questions ?? []) {
-        asked.add(q.runId);
         const projectId =
           workflowProjects.get(q.runId) ??
           threads.find((th) => th.environmentId === environmentId && th.id === q.thread?.threadId)
@@ -112,29 +103,11 @@ export function useAttentionRows(environmentId: EnvironmentId | null) {
           at: q.askedAt,
         });
       }
-      for (const run of data?.runs ?? []) {
-        if (
-          asked.has(run.runId) ||
-          run.archived ||
-          run.resumesAt ||
-          run.retired ||
-          !(run.recoverable || (run.status === "paused" && !run.pauseKind && run.pauses > 0))
-        )
-          continue;
-        items.push({
-          kind: "workflow",
-          key: JSON.stringify(["paused", run.runId, run.updatedAt]),
-          run,
-          projectId: workflowProjects.get(run.runId) ?? null,
-          runId: run.runId,
-          title: run.title || run.workflow,
-          label: run.status === "paused" ? t("Paused") : t("Failed"),
-          at: run.updatedAt,
-        });
-      }
     }
   }
-  return { projects, filter, online, incomplete, archived, rows: attentionQueue(items, filter) };
+  const all = attentionQueue(items, "");
+  const rows = filter ? all.filter((item) => item.projectId === filter) : all;
+  return { projects, filter, online, incomplete, rows, total: all.length };
 }
 
 export function TaskAttentionButton({
@@ -145,9 +118,8 @@ export function TaskAttentionButton({
   closeDrawer: () => void;
 }) {
   const { t } = useTranslation();
-  const { rows, online, incomplete } = useAttentionRows(environmentId);
-  const returning = useAttention((s) => s.returning);
-  if (!environmentId || isGuestPage()) return null;
+  const { total, online } = useAttentionRows(environmentId);
+  if (!environmentId || isGuestPage() || !online || total === 0) return null;
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
@@ -158,16 +130,8 @@ export function TaskAttentionButton({
         }}
       >
         <InboxIcon aria-hidden className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">
-          {returning ? t("Back to inbox") : t("Action inbox")}
-        </span>
-        <span className="text-xs tabular-nums text-muted-foreground">
-          {!online
-            ? t("Offline")
-            : rows.length || incomplete
-              ? `${rows.length || ""}${incomplete ? "…" : ""}`
-              : null}
-        </span>
+        <span className="min-w-0 flex-1 truncate">{t("Pending decisions")}</span>
+        <span className="text-xs tabular-nums text-muted-foreground">{total}</span>
       </SidebarMenuButton>
     </SidebarMenuItem>
   );

@@ -1628,8 +1628,14 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:attention",
-    searchTerms: ["inbox", "approvals", t("Awaiting approval"), t("Awaiting review")],
-    title: t("Action inbox"),
+    searchTerms: [
+      "inbox",
+      "approvals",
+      t("Action inbox"),
+      t("Awaiting approval"),
+      t("Awaiting review"),
+    ],
+    title: t("Pending decisions"),
     icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
     run: async () => openAttention(),
   });

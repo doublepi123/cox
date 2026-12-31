@@ -65,24 +65,10 @@ const statuses = {
   rolled_back: "Interrupted",
 } as const;
 
-function Turn({
-  section,
-  todo,
-  turn,
-  open,
-  reply,
-  attach,
-  attached,
-  files,
-}: Props & {
-  turn: TaskExecution;
-  reply: () => void;
-  attach: (text: string) => void;
-  attached: boolean;
-  files: React.ReactNode;
-}) {
-  const { t } = useTranslation();
-  const { environmentId, projectId } = section;
+export function useTaskReply(
+  { environmentId, projectId }: Pick<KnowledgeSectionProps, "environmentId" | "projectId">,
+  turn: TaskExecution,
+) {
   const ref = scopeThreadRef(environmentId, turn.threadId);
   const shell = useThreadShell(ref);
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
@@ -109,11 +95,32 @@ function Turn({
             (m) => m.runId === run.id && m.role === "assistant" && m.text.trim(),
           )
         : null;
+  return { answer, run, shell: available ? shell : null };
+}
+
+function Turn({
+  section,
+  todo,
+  turn,
+  open,
+  reply,
+  attach,
+  attached,
+  files,
+}: Props & {
+  turn: TaskExecution;
+  reply: () => void;
+  attach: (text: string) => void;
+  attached: boolean;
+  files: React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { answer, run, shell } = useTaskReply(section, turn);
   return (
     <article className="grid min-w-0 gap-1 py-3">
       <div className="flex flex-wrap items-baseline gap-2">
         <strong className="min-w-0 truncate font-medium">
-          {turn.request?.agent ?? (available ? shell.title : t("This thread is unavailable."))}
+          {turn.request?.agent ?? shell?.title ?? t("This thread is unavailable.")}
         </strong>
         <span className="text-xs text-muted-foreground">
           {run ? t(statuses[run.status]) : t("Unknown")}
@@ -133,7 +140,7 @@ function Turn({
       {answer && (
         <p className="max-h-60 overflow-auto whitespace-pre-wrap wrap-anywhere">{answer.text}</p>
       )}
-      {available && (
+      {shell && (
         <div className="flex flex-wrap gap-3">
           <Button
             size="sm-touch"

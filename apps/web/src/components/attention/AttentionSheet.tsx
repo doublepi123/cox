@@ -9,7 +9,6 @@ import { openTasks } from "../knowledge/taskViewEvents";
 import { Button } from "../ui/button";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
 import { useAttention } from "./attentionEvents";
-import { WorkflowArchiveButton } from "../workflows/WorkflowArchiveButton";
 import { nextAttentionKey } from "./attentionQueue";
 import { useAttentionRows, type AttentionItem } from "./TaskAttentionButton";
 
@@ -19,6 +18,7 @@ const Question = lazy(() =>
 const ThreadActions = lazy(() =>
   import("./ThreadAttentionActions").then((m) => ({ default: m.ThreadAttentionActions })),
 );
+const TaskReview = lazy(() => import("./TaskReview"));
 
 export function AttentionSheet() {
   const primary = usePrimaryEnvironmentId();
@@ -30,7 +30,7 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const environments = useEnvironmentIdentities();
-  const { filter, rows, online, incomplete, projects, archived } = useAttentionRows(environmentId);
+  const { filter, rows, online, incomplete, projects } = useAttentionRows(environmentId);
   const [selection, setSelection] = useState<{ key: string; order: string[] } | null>(null);
   const [resolved, setResolved] = useState("");
   const list = useRef<HTMLDivElement>(null);
@@ -55,7 +55,6 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
       resume: key ? { key, top: scroll.current } : null,
     });
   const active = rows.find((item) => item.key === selection?.key);
-  const archivedRun = selection ? archived.get(selection.key) : undefined;
   const hasNext = rows.some((item) => item.key !== selection?.key);
   const openThread = (ref: ScopedThreadRef, key?: string) => {
     leaveQueue(key);
@@ -84,7 +83,7 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
   };
   const sourceLabel = (item: AttentionItem) =>
     item.kind === "review"
-      ? t("Review result")
+      ? t("Task details")
       : item.kind === "thread"
         ? t("Open thread")
         : t("Open run");
@@ -92,12 +91,13 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
     <Sheet
       open
       onOpenChange={(open) => {
-        if (!open) useAttention.setState({ open: false, returning: false, resume: null });
+        if (!open)
+          useAttention.setState({ open: false, returning: false, resume: null, filter: "" });
       }}
     >
       <SheetPopup side="right" variant="right-panel" width="wide">
         <SheetHeader>
-          <SheetTitle>{t("Action inbox")}</SheetTitle>
+          <SheetTitle>{t("Pending decisions")}</SheetTitle>
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
           <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -120,7 +120,9 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
                 </option>
               ))}
             </select>
-            <span className="text-xs text-muted-foreground">{t("Grouped by source")}</span>
+            <span className="ms-auto text-xs text-muted-foreground tabular-nums">
+              {t("Pending decisions")} · {rows.length}
+            </span>
           </div>
           {(!online || incomplete) && (
             <p role="status" className="text-xs text-muted-foreground">
@@ -158,11 +160,6 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
                     </span>
                     <span className="wrap-anywhere">{item.title}</span>
                   </button>
-                  {!selection && online && (
-                    <Button size="sm-touch" variant="outline" onClick={() => openSource(item)}>
-                      {sourceLabel(item)}
-                    </Button>
-                  )}
                 </div>
               ))}
             </div>
@@ -185,51 +182,39 @@ function Queue({ environmentId }: { environmentId: EnvironmentId }) {
                     <Button variant="outline" size="sm-touch" onClick={advance}>
                       {t("Next")}
                     </Button>
-                  ) : archivedRun ? (
-                    <Button
-                      size="sm-touch"
-                      onClick={() =>
-                        useAttention.setState({ open: false, returning: false, resume: null })
-                      }
-                    >
-                      {t("Done")}
-                    </Button>
                   ) : null}
                 </div>
                 {!online ? (
                   <p>{t("Offline")}</p>
-                ) : archivedRun ? (
-                  <div className="grid justify-items-start gap-2">
-                    <h3 className="font-medium wrap-anywhere">
-                      {archivedRun.title || archivedRun.workflow}
-                    </h3>
-                    <p role="status">{t("Run archived. History and logs are kept.")}</p>
-                    <WorkflowArchiveButton environmentId={environmentId} run={archivedRun} undo />
-                  </div>
                 ) : !active || active.key === resolved ? (
                   <p role="status">{t("Request closed or already handled.")}</p>
                 ) : (
                   <>
-                    <h3 className="font-medium wrap-anywhere">{active.title}</h3>
-                    {active.kind === "workflow" && active.run?.detail && (
-                      <p className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere text-muted-foreground">
-                        {active.run.detail}
-                      </p>
-                    )}
-                    <Button variant="outline" size="sm-touch" onClick={() => openSource(active)}>
-                      {sourceLabel(active)}
-                    </Button>
-                    {active.kind === "workflow" && active.run && (
-                      <WorkflowArchiveButton environmentId={environmentId} run={active.run} />
-                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="min-w-0 flex-1 font-medium wrap-anywhere">{active.title}</h3>
+                      <Button variant="outline" size="sm-touch" onClick={() => openSource(active)}>
+                        {sourceLabel(active)}
+                      </Button>
+                    </div>
                     <Suspense key={active.key} fallback={<p>{t("Loading…")}</p>}>
+                      {active.kind === "review" && (
+                        <TaskReview
+                          environmentId={environmentId}
+                          review={active}
+                          onResolved={() =>
+                            setSelection((current) =>
+                              current?.key === active.key ? null : current,
+                            )
+                          }
+                        />
+                      )}
                       {active.kind === "thread" && (
                         <ThreadActions
                           threadRef={active.ref}
                           onResolved={() => setResolved(active.key)}
                         />
                       )}
-                      {active.kind === "workflow" && active.question && (
+                      {active.kind === "workflow" && (
                         <Question
                           question={active.question}
                           environmentId={environmentId}

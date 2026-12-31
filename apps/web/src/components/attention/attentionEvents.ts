@@ -10,11 +10,14 @@ export const useAttention = create<{
 }>(() => ({ open: false, returning: false, environmentId: null, filter: "", resume: null }));
 
 export function openAttention(environmentId?: EnvironmentId | null) {
-  useAttention.setState((s) => ({
-    open: true,
-    returning: false,
-    resume: environmentId && s.environmentId !== environmentId ? null : s.resume,
-    environmentId: environmentId ?? s.environmentId,
-    filter: environmentId && s.environmentId !== environmentId ? "" : s.filter,
-  }));
+  useAttention.setState((s) => {
+    const returning = s.returning && (!environmentId || s.environmentId === environmentId);
+    return {
+      open: true,
+      returning: false,
+      resume: returning ? s.resume : null,
+      environmentId: environmentId ?? s.environmentId,
+      filter: returning ? s.filter : "",
+    };
+  });
 }
