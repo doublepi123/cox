@@ -3,10 +3,13 @@ import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
+import { setLanguagePreference } from "../../i18n";
 import { TeamEditor } from "./TeamEditor";
 import { newTeamDraft, type TeamGroup } from "./TeamManagerData";
 
 it("shows legacy team queue defaults and saves independent validated limits", async () => {
+  setLanguagePreference("en");
+  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
   const role: TaskRole = {
     id: "7ae88eca-fb84-438c-9f56-50739a06fea1",
     name: "Research",
@@ -42,6 +45,7 @@ it("shows legacy team queue defaults and saves independent validated limits", as
       }}
     />,
   );
+  await expect.element(page.getByText("Advanced settings & limits", { exact: true })).toBeVisible();
   const tasks = page.getByRole("spinbutton", { name: /Active tasks/ });
   const workers = page.getByRole("spinbutton", { name: /Team workers/ });
   const save = page.getByRole("button", { name: "Save", exact: true });

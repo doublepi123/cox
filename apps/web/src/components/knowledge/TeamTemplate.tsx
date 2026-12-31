@@ -1,4 +1,4 @@
-import type { TaskRole, TaskSpecialty, TeamProfile } from "@t3tools/contracts";
+import type { EnvironmentId, TaskRole, TaskSpecialty, TeamProfile } from "@t3tools/contracts";
 import {
   BookOpenIcon,
   BoxesIcon,
@@ -28,6 +28,7 @@ import { presetProfile } from "./AgentPresets";
 import { specialistRoute } from "./AgentRouting";
 import { specialistNames, specialists } from "./AgentSpecialists";
 import { copy, teamQueueDefaults, type TeamGroup, type TeamScope } from "./TeamManagerData";
+import { TeamReadiness } from "./TeamReadiness";
 
 type LocalText = { readonly zh: string; readonly en: string };
 type TemplateMember = {
@@ -51,11 +52,13 @@ type PlanRow = {
   readonly existing: boolean;
   readonly assignment: string;
   readonly lead: boolean;
+  readonly change: "added" | "assignment" | null;
 };
 type TemplatePlan = {
   readonly team: TeamProfile;
   readonly roles: readonly TaskRole[];
   readonly rows: readonly PlanRow[];
+  readonly existingTeam: TeamProfile | null;
 };
 
 const definitions: readonly Definition[] = [
@@ -286,6 +289,15 @@ const definitions: readonly Definition[] = [
   },
 ];
 
+export type TeamTemplateId = Definition["id"];
+
+export function teamTemplateId(team: TeamProfile): TeamTemplateId | undefined {
+  const name = team.name.trim().toLowerCase();
+  return definitions.find((definition) =>
+    [definition.name.zh, definition.name.en].some((candidate) => candidate.toLowerCase() === name),
+  )?.id;
+}
+
 function buildTemplatePlan(
   definition: Definition,
   group: TeamGroup,
@@ -296,8 +308,18 @@ function buildTemplatePlan(
   const roles = [...group.availableRoles];
   const added: TaskRole[] = [];
   const rows: PlanRow[] = [];
-  const findRole = (specialty: TaskSpecialty) => {
-    const existing = roles.find((role) => role.specialty === specialty);
+  const existingTeam = group.teams.find((team) => teamTemplateId(team) === definition.id) ?? null;
+  const findRole = (
+    specialty: TaskSpecialty,
+    teamToFill?: Pick<TeamProfile, "leadId" | "members">,
+  ) => {
+    const existing = roles.find(
+      (role) =>
+        role.specialty === specialty &&
+        (!teamToFill ||
+          (teamToFill.leadId !== role.id &&
+            !teamToFill.members.some((member) => member.roleId === role.id))),
+    );
     if (existing) return { role: existing, existing: true };
     const profile = presetProfile(specialty, roles, translation);
     const used = new Set(roles.map((role) => role.name.trim().toLowerCase()));
@@ -319,56 +341,129 @@ function buildTemplatePlan(
     added.push(role);
     return { role, existing: false };
   };
-  const lead = definition.lead ? findRole(definition.lead) : null;
-  if (definition.lead && lead) {
-    rows.push({ specialty: definition.lead, ...lead, assignment: "", lead: true });
+  if (!existingTeam) {
+    const lead = definition.lead ? findRole(definition.lead) : null;
+    if (definition.lead && lead) {
+      rows.push({
+        specialty: definition.lead,
+        ...lead,
+        assignment: "",
+        lead: true,
+        change: null,
+      });
+    }
+    for (const member of definition.members) {
+      const found = findRole(member.specialty);
+      rows.push({
+        specialty: member.specialty,
+        ...found,
+        assignment: member.assignment[language],
+        lead: false,
+        change: null,
+      });
+    }
+    const team: TeamProfile = {
+      id: randomUUID(),
+      name: definition.name[language],
+      description: definition.description[language],
+      leadId: lead?.role.id ?? null,
+      members: definition.members.map((member) => ({
+        roleId: rows.find((row) => !row.lead && row.specialty === member.specialty)?.role.id ?? "",
+        assignment: member.assignment[language],
+        required: member.required,
+      })),
+      strategy: definition.strategy,
+      parallelism: definition.parallelism,
+      ...teamQueueDefaults,
+      maxSteps:
+        definition.strategy === "adaptive"
+          ? 16
+          : definition.strategy === "parallel"
+            ? 12
+            : definition.members.length,
+      nativeParallel: false,
+      isDefault: group.teams.length === 0,
+    };
+    return { team, roles: added, rows, existingTeam: null };
+  }
+  let leadId = existingTeam.leadId;
+  const members = existingTeam.members.map((member) => ({ ...member }));
+  if (existingTeam.strategy === "adaptive" && !leadId && definition.lead) {
+    const found = findRole(definition.lead, { leadId, members });
+    leadId = found.role.id;
+    rows.push({
+      specialty: definition.lead,
+      ...found,
+      assignment: "",
+      lead: true,
+      change: "added",
+    });
   }
   for (const member of definition.members) {
-    const found = findRole(member.specialty);
+    const index = members.findIndex(
+      (candidate) =>
+        roles.find((role) => role.id === candidate.roleId)?.specialty === member.specialty,
+    );
+    const current = index >= 0 ? members[index] : undefined;
+    if (current) {
+      const role = roles.find((candidate) => candidate.id === current.roleId);
+      if (role && !current.assignment.trim() && member.assignment[language].trim()) {
+        const assignment = member.assignment[language];
+        members[index] = { ...current, assignment };
+        rows.push({
+          specialty: member.specialty,
+          role,
+          existing: true,
+          assignment,
+          lead: false,
+          change: "assignment",
+        });
+      }
+      continue;
+    }
+    const found = findRole(member.specialty, { leadId, members });
+    const assignment = member.assignment[language];
+    members.push({
+      roleId: found.role.id,
+      assignment,
+      required: member.required,
+    });
     rows.push({
       specialty: member.specialty,
       ...found,
-      assignment: member.assignment[language],
+      assignment,
       lead: false,
+      change: "added",
     });
   }
-  const team: TeamProfile = {
-    id: randomUUID(),
-    name: definition.name[language],
-    description: definition.description[language],
-    leadId: lead?.role.id ?? null,
-    members: definition.members.map((member) => ({
-      roleId: rows.find((row) => !row.lead && row.specialty === member.specialty)?.role.id ?? "",
-      assignment: member.assignment[language],
-      required: member.required,
-    })),
-    strategy: definition.strategy,
-    parallelism: definition.parallelism,
-    ...teamQueueDefaults,
-    maxSteps:
-      definition.strategy === "adaptive"
-        ? 16
-        : definition.strategy === "parallel"
-          ? 12
-          : definition.members.length,
-    nativeParallel: false,
-    isDefault: group.teams.length === 0,
-  };
-  return { team, roles: added, rows };
+  const team: TeamProfile = { ...existingTeam, leadId, members };
+  return { team, roles: added, rows, existingTeam };
 }
 
 export function TeamTemplateDialog({
+  environmentId,
   groups,
   roster,
+  workflowsEnabled,
   saving,
   revision,
+  initialTemplateId,
+  initialScope,
+  repairTeam,
+  refresh,
   close,
   save,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly groups: readonly TeamGroup[];
   readonly roster: ReturnType<typeof useAgentOptions>;
+  readonly workflowsEnabled: boolean;
   readonly saving: boolean;
   readonly revision: string;
+  readonly initialTemplateId?: TeamTemplateId | undefined;
+  readonly initialScope?: TeamScope | undefined;
+  readonly repairTeam?: ((team: TeamProfile) => void) | undefined;
+  readonly refresh?: (() => void) | undefined;
   readonly close: () => void;
   readonly save: (
     team: TeamProfile,
@@ -379,33 +474,67 @@ export function TeamTemplateDialog({
 }) {
   const translation = useTranslation();
   const { t, language } = translation;
-  const initialScope =
-    groups.find((group) => group.canWrite && group.teams.length < 32)?.scope ??
-    groups[0]?.scope ??
-    "global";
-  const [scope, setScope] = useState<TeamScope>(initialScope);
-  const [selected, setSelected] = useState<Definition["id"] | null>(null);
-  const [plan, setPlan] = useState<TemplatePlan | null>(null);
+  const initialGroup =
+    groups.find((group) => group.scope === initialScope) ??
+    groups.find((group) => group.canWrite && group.teams.length < 32) ??
+    groups[0];
+  const [scope, setScope] = useState<TeamScope>(initialGroup?.scope ?? "global");
+  const [selected, setSelected] = useState<TeamTemplateId | null>(initialTemplateId ?? null);
+  const [previewRevision, setPreviewRevision] = useState(revision);
+  const [plan, setPlan] = useState<TemplatePlan | null>(() => {
+    const definition = definitions.find((item) => item.id === initialTemplateId);
+    return definition && initialGroup
+      ? buildTemplatePlan(definition, initialGroup, roster, translation)
+      : null;
+  });
   const [error, setError] = useState("");
   const say = (zh: string, en: string) => copy(language, zh, en);
   const group = groups.find((item) => item.scope === scope);
+  const hasChanges = Boolean(plan && (!plan.existingTeam || plan.rows.length > 0));
+  const stale = plan !== null && previewRevision !== revision;
+  const requiredSteps = plan ? plan.team.members.length + (plan.team.leadId ? 2 : 0) : 0;
+  const templateIssue =
+    plan && plan.team.members.length > 8
+      ? say(
+          "模板升级会超过 8 位成员，请先调整现有分工。",
+          "This upgrade would exceed 8 members. Adjust the existing assignments first.",
+        )
+      : plan?.existingTeam && requiredSteps > plan.existingTeam.maxSteps
+        ? say(
+            `此升级需要至少 ${requiredSteps} 步，但现有上限为 ${plan.existingTeam.maxSteps}。为保留已有上限，请先调整分工，本次未保存。`,
+            `This upgrade needs ${requiredSteps} steps, but the existing cap is ${plan.existingTeam.maxSteps}. The cap will not be changed. Adjust assignments before syncing; nothing was saved.`,
+          )
+        : "";
   const choose = (definition: Definition) => {
     if (!group) return;
     setSelected(definition.id);
+    setPreviewRevision(revision);
     setPlan(buildTemplatePlan(definition, group, roster, translation));
     setError("");
   };
+  const recheck = () => {
+    refresh?.();
+    const definition = definitions.find((item) => item.id === selected);
+    if (definition) choose(definition);
+  };
   const submit = async () => {
-    if (!plan || !group?.canWrite || group.teams.length >= 32 || saving) return;
+    if (
+      !plan ||
+      stale ||
+      !hasChanges ||
+      templateIssue ||
+      !group?.canWrite ||
+      (group.teams.length >= 32 && !plan.existingTeam) ||
+      saving
+    )
+      return;
     setError("");
     try {
-      await save(plan.team, scope, revision, plan.roles);
+      await save(plan.team, scope, previewRevision, plan.roles);
       close();
     } catch (cause) {
       setError(
-        cause instanceof Error
-          ? cause.message
-          : say("无法创建团队。", "Could not create the team."),
+        cause instanceof Error ? cause.message : say("无法保存团队。", "Could not save the team."),
       );
     }
   };
@@ -429,6 +558,7 @@ export function TeamTemplateDialog({
                   );
                   if (!next) return;
                   setScope(next.scope);
+                  setPreviewRevision(revision);
                   const definition = definitions.find((item) => item.id === selected);
                   if (definition) setPlan(buildTemplatePlan(definition, next, roster, translation));
                 }}
@@ -470,60 +600,125 @@ export function TeamTemplateDialog({
                 );
               })}
             </div>
-            {plan && (
-              <section
-                className="grid min-w-0 gap-3 rounded-xl border bg-muted/20 p-3 sm:p-4"
-                aria-label={say("创建预览", "Creation preview")}
-              >
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-medium">{say("创建预览", "Creation preview")}</h3>
-                  <Badge variant="secondary">
-                    {plan.roles.length
+            {plan && group && (
+              <>
+                <section
+                  className="grid min-w-0 gap-3 rounded-xl border bg-muted/20 p-3 sm:p-4"
+                  aria-label={
+                    plan.existingTeam
+                      ? say("升级差异", "Upgrade preview")
+                      : say("创建预览", "Creation preview")
+                  }
+                >
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-medium">
+                      {plan.existingTeam
+                        ? say("只保存以下差异", "Save only these changes")
+                        : say("创建预览", "Creation preview")}
+                    </h3>
+                    <Badge variant="secondary">
+                      {plan.existingTeam
+                        ? say("升级现有团队", "Upgrade existing team")
+                        : plan.roles.length
+                          ? say(
+                              `将新增 ${plan.roles.length} 位成员`,
+                              `${plan.roles.length} new members`,
+                            )
+                          : say("复用现有成员", "Existing members only")}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground wrap-anywhere">
+                    {plan.existingTeam
                       ? say(
-                          `将新增 ${plan.roles.length} 位成员`,
-                          `${plan.roles.length} new members`,
+                          "保留已有分工、模型、权限和高级设置；只补充缺失项和空白分工。",
+                          "Existing assignments, models, permissions and advanced settings stay intact. Only missing roles and blank assignments are added.",
                         )
-                      : say("复用现有成员", "Existing members only")}
-                  </Badge>
-                </div>
-                <p className="text-xs text-muted-foreground wrap-anywhere">
-                  {say(
-                    "同一专长优先使用已有岗位，不会覆盖原配置。",
-                    "Existing roles with the same specialty keep their settings.",
-                  )}
-                </p>
-                <ol className="grid min-w-0 divide-y rounded-lg border bg-card">
-                  {plan.rows.map((row) => (
-                    <li
-                      key={`${row.lead ? "lead" : "member"}-${row.specialty}`}
-                      className="grid min-w-0 gap-1 p-3"
-                    >
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium wrap-anywhere">{row.role.name}</span>
-                        {row.lead && <Badge variant="outline">{say("负责人", "Lead")}</Badge>}
-                        <Badge variant="secondary">
-                          {row.existing ? say("已有", "Existing") : say("新增", "New")}
-                        </Badge>
-                        <span className="text-xs text-muted-foreground">
-                          {t(runtimeModeConfig[row.role.runtimeMode].label)}
-                        </span>
-                      </div>
-                      {row.assignment && (
-                        <p className="text-xs text-muted-foreground wrap-anywhere">
-                          {row.assignment}
-                        </p>
+                      : say(
+                          "同一专长优先使用已有岗位，不会覆盖原配置。",
+                          "Existing roles with the same specialty keep their settings.",
+                        )}
+                  </p>
+                  {!hasChanges && (
+                    <p className="text-sm text-muted-foreground wrap-anywhere">
+                      {say(
+                        "没有需要写入的模板差异，现有自定义内容保持不变。",
+                        "No template changes are needed. Your customizations stay unchanged.",
                       )}
-                    </li>
-                  ))}
-                </ol>
-              </section>
+                    </p>
+                  )}
+                  {plan.rows.length > 0 && (
+                    <ol className="grid min-w-0 divide-y rounded-lg border bg-card">
+                      {plan.rows.map((row) => (
+                        <li
+                          key={`${row.lead ? "lead" : "member"}-${row.specialty}-${row.change ?? "preview"}`}
+                          className="grid min-w-0 gap-1 p-3"
+                        >
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <span className="text-sm font-medium wrap-anywhere">
+                              {row.role.name}
+                            </span>
+                            {row.lead && <Badge variant="outline">{say("负责人", "Lead")}</Badge>}
+                            <Badge variant="secondary">
+                              {row.change === "assignment"
+                                ? say("补充空白分工", "Fill blank assignment")
+                                : row.change === "added" && row.existing
+                                  ? say("加入现有岗位", "Add existing role")
+                                  : row.change === "added"
+                                    ? say("新增岗位", "New role")
+                                    : row.existing
+                                      ? say("已有", "Existing")
+                                      : say("新增", "New")}
+                            </Badge>
+                            <span className="min-w-0 text-xs text-muted-foreground wrap-anywhere">
+                              {roster.modelLabel(row.role)} ·{" "}
+                              {t(runtimeModeConfig[row.role.runtimeMode].label)}
+                            </span>
+                          </div>
+                          {row.assignment && (
+                            <p className="text-xs text-muted-foreground wrap-anywhere">
+                              {row.assignment}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+                <TeamReadiness
+                  environmentId={environmentId}
+                  team={plan.team}
+                  roles={[...group.availableRoles, ...plan.roles]}
+                  roster={roster}
+                  workflowsEnabled={workflowsEnabled}
+                  canWrite={group.canWrite}
+                  repairTeam={
+                    plan.existingTeam && repairTeam
+                      ? () => repairTeam(plan.existingTeam as TeamProfile)
+                      : undefined
+                  }
+                  recheck={recheck}
+                  showSaveNote
+                />
+              </>
             )}
           </fieldset>
         </DialogPanel>
-        {error && (
-          <p role="alert" className="px-6 pb-3 text-sm text-destructive-foreground wrap-anywhere">
-            {error}
-          </p>
+        {stale ? (
+          <div className="flex flex-wrap items-center gap-2 px-6 pb-3 text-sm" role="alert">
+            {say(
+              "团队配置已更改，请重新核对差异。",
+              "Team settings changed. Review the differences again.",
+            )}
+            <Button size="sm-touch" variant="outline" onClick={recheck}>
+              {say("更新预览", "Update preview")}
+            </Button>
+          </div>
+        ) : (
+          (templateIssue || error) && (
+            <p role="alert" className="px-6 pb-3 text-sm text-destructive-foreground wrap-anywhere">
+              {templateIssue || error}
+            </p>
+          )
         )}
         <DialogFooter>
           <div className="grid grid-cols-2 gap-2">
@@ -532,10 +727,24 @@ export function TeamTemplateDialog({
             </Button>
             <Button
               size="touch"
-              disabled={!plan || saving || !group?.canWrite || group.teams.length >= 32}
+              disabled={
+                !plan ||
+                stale ||
+                !hasChanges ||
+                Boolean(templateIssue) ||
+                saving ||
+                !group?.canWrite ||
+                (group.teams.length >= 32 && !plan.existingTeam)
+              }
               onClick={() => void submit()}
             >
-              {saving ? t("Saving…") : say("创建团队", "Create team")}
+              {saving
+                ? t("Saving…")
+                : !hasChanges
+                  ? say("没有差异", "No changes")
+                  : plan?.existingTeam
+                    ? say("保存差异", "Save changes")
+                    : say("创建团队", "Create team")}
             </Button>
           </div>
         </DialogFooter>

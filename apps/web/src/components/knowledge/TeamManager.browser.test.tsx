@@ -9,8 +9,12 @@ import * as Effect from "effect/Effect";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { CLAUDE_PROVIDER, CODEX_PROVIDER } from "../../../test/fakeEnvironment";
-import { answerRpc, openWorkflowApp, PROJECT_ID } from "../../../test/workflowApp";
+import { render } from "../../../test/render";
+import { answerRpc, ENVIRONMENT_ID, openWorkflowApp, PROJECT_ID } from "../../../test/workflowApp";
 import { setLanguagePreference } from "../../i18n";
+import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
+
+const { TeamManager } = await import("./TeamManager");
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const textbox = (name: string) => page.getByRole("textbox", { name, exact: true });
@@ -75,7 +79,7 @@ function directory({
     teams: [...teams],
     globalTeams: [...globalTeams],
   };
-  const read = answerRpc(WS_METHODS.projectsAgentDirectory, () => Effect.succeed(snapshot));
+  const read = answerRpc(WS_METHODS.projectsAgentDirectory, () => Effect.succeed({ ...snapshot }));
   const write = answerRpc(WS_METHODS.projectsAgentDirectoryWrite, (input: AgentDirectoryWrite) => {
     writes.push(input);
     if (writes.length === failAt) {
@@ -298,5 +302,234 @@ it("keeps template preview within mobile and desktop widths without writing", as
   await page.viewport(1280, 800);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   await button("Cancel").click();
+  expect(directoryState.writes).toEqual([]);
+});
+
+it("opens the development template once for the empty-home shortcut in Chinese", async () => {
+  using _directory = directory({ local: [], language: "zh" });
+  const app = await openWorkflowApp({ route, width: 390, height: 844 });
+  await using _app = app;
+  await app.screen.unmount();
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <TeamManager environmentId={ENVIRONMENT_ID} projectId={PROJECT_ID} startWithTemplate />
+    </AppAtomRegistryProvider>,
+  );
+  const dialog = page.getByRole("dialog");
+  await expect
+    .element(dialog.getByRole("button", { name: /研发团队/ }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByText("创建预览", { exact: true })).toBeVisible();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  await page.viewport(1280, 800);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  await button("取消").click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(button("用研发模板开始")).toBeVisible();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(_directory.writes).toEqual([]);
+});
+
+it("saves a first team without promising it can run and links each preflight fix", async () => {
+  using directoryState = directory({ local: [] });
+  await using _app = await openWorkflowApp({
+    route,
+    providers: [],
+    settings: { workflowsEnabled: false },
+    width: 390,
+    height: 844,
+  });
+  await button("Use development team template").click();
+  await expect.element(page.getByText("Creation preview", { exact: true })).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  const providerLink = dialog.getByRole("link", { name: "Connect model", exact: true });
+  await expect.element(providerLink).toHaveAttribute("target", "_blank");
+  expect(providerLink.elements()).toHaveLength(1);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  await expect
+    .element(page.getByRole("link", { name: "Open workflow settings", exact: true }))
+    .toHaveAttribute("target", "_blank");
+  await expect
+    .element(
+      page.getByText(
+        "You can save this configuration, but it cannot run yet. Saving does not start work.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+  await button("Create team").click();
+  await expect.poll(() => directoryState.writes.length).toBe(1);
+  const change = directoryState.writes[0]?.change;
+  if (change?.type !== "saveTeam") throw new Error("Missing template save");
+  expect(change.team.name).toBe("Development team");
+  expect(change.roles).toHaveLength(4);
+  expect(change.roles?.every((role) => role.model === null)).toBe(true);
+  await expect
+    .element(page.getByText("Team saved; it cannot run yet.", { exact: true }))
+    .toBeVisible();
+});
+
+it("upgrades only template differences while preserving custom assignments, models and permissions", async () => {
+  const model = {
+    instanceId: CODEX_PROVIDER.instanceId,
+    model: CODEX_PROVIDER.models[0]!.slug,
+  };
+  const customLead: TaskRole = { ...lead, specialty: "orchestrator", model };
+  const customDeveloper: TaskRole = {
+    ...developer,
+    specialty: "engineer",
+    model,
+    runtimeMode: "auto-accept-edits",
+  };
+  const customReviewer: TaskRole = { ...reviewer, specialty: "reviewer", model };
+  const explorer = { ...role("role-explorer", "Explorer"), specialty: "explorer" as const };
+  const existing: TeamProfile = {
+    ...team("team-custom", "Development team", false),
+    members: [
+      { roleId: customDeveloper.id, assignment: "Keep my exact assignment", required: false },
+      { roleId: customReviewer.id, assignment: "", required: false },
+      { roleId: explorer.id, assignment: "Keep this custom role", required: true },
+    ],
+    strategy: "parallel",
+    parallelism: 3,
+    maxActiveTasks: 3,
+    workerLimit: 9,
+    maxCostUsd: 77,
+    nativeParallel: true,
+  };
+  using directoryState = directory({
+    globals: [customLead, customDeveloper, customReviewer, explorer],
+    globalTeams: [existing],
+  });
+  await using _app = await openWorkflowApp({ route, providers: [CODEX_PROVIDER] });
+  await button("Sync Development team template").click();
+  await expect
+    .element(page.getByRole("dialog").getByRole("button", { name: "Global", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByText("Save only these changes", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Fill blank assignment", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByText("Keep my exact assignment", { exact: true }))
+    .not.toBeInTheDocument();
+  await button("Save changes").click();
+  await expect.poll(() => directoryState.writes.length).toBe(1);
+  const change = directoryState.writes[0]?.change;
+  if (change?.type !== "saveTeam") throw new Error("Missing template upgrade");
+  expect(change.roles).toHaveLength(1);
+  expect(change.roles?.some((role) => role.id === customDeveloper.id)).toBe(false);
+  expect(change.team).toMatchObject({
+    id: existing.id,
+    strategy: "parallel",
+    parallelism: 3,
+    maxActiveTasks: 3,
+    workerLimit: 9,
+    maxCostUsd: 77,
+    nativeParallel: true,
+  });
+  expect(change.team.members).toHaveLength(4);
+  expect(change.team.members[0]).toEqual(existing.members[0]);
+  expect(change.team.members[1]).toMatchObject({
+    roleId: customReviewer.id,
+    required: false,
+  });
+  expect(change.team.members[1]?.assignment).not.toBe("");
+  expect(change.team.members[2]).toEqual(existing.members[2]);
+  expect(
+    directoryState.snapshot.globals.find((role) => role.id === customDeveloper.id),
+  ).toMatchObject({ model, runtimeMode: "auto-accept-edits" });
+});
+
+it("requires a fresh preview before saving over a changed global team", async () => {
+  const existing = team("global-development", "Development team", true);
+  using state = directory({
+    globals: [
+      { ...lead, specialty: "orchestrator" },
+      { ...developer, specialty: "engineer" },
+    ],
+    globalTeams: [existing],
+  });
+  await using _app = await openWorkflowApp({ route, providers: [] });
+  await button("Sync Development team template").click();
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  await expect.element(save).toBeEnabled();
+  state.snapshot.globalTeams = [{ ...existing, maxCostUsd: 8 }];
+  state.snapshot.revision = "newer";
+  await dialog.getByRole("button", { name: "Recheck" }).click();
+  await expect.element(save).toBeDisabled();
+  expect(state.writes).toHaveLength(0);
+  await button("Update preview").click();
+  await save.click();
+  await expect
+    .poll(() => state.writes)
+    .toMatchObject([
+      {
+        revision: "newer",
+        scope: "global",
+        change: { type: "saveTeam", team: { id: existing.id, maxCostUsd: 8 } },
+      },
+    ]);
+});
+
+it("blocks template upgrades that would raise an existing step cap", async () => {
+  const customLead: TaskRole = { ...lead, specialty: "orchestrator" };
+  const customDeveloper: TaskRole = { ...developer, specialty: "engineer" };
+  const existing: TeamProfile = { ...team("team-capped", "Development team", true), maxSteps: 3 };
+  using directoryState = directory({
+    local: [customLead, customDeveloper],
+    teams: [existing],
+  });
+  await using _app = await openWorkflowApp({ route, providers: [] });
+  await button("Sync Development team template").click();
+  await expect
+    .element(
+      page.getByText(
+        "This upgrade needs 5 steps, but the existing cap is 3. The cap will not be changed. Adjust assignments before syncing; nothing was saved.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+  await expect.element(button("Save changes")).toBeDisabled();
+  expect(directoryState.writes).toEqual([]);
+});
+
+it("consolidates model preflight and keeps primary team actions before diagnostics", async () => {
+  const customLead: TaskRole = { ...lead, specialty: "orchestrator" };
+  const customDeveloper: TaskRole = { ...developer, specialty: "engineer" };
+  const existing: TeamProfile = {
+    ...team("team-preflight", "Development team", true),
+    leadId: customLead.id,
+    members: [{ roleId: customDeveloper.id, assignment: "Implement", required: true }],
+  };
+  using directoryState = directory({
+    globals: [customLead, customDeveloper],
+    globalTeams: [existing],
+  });
+  await using _app = await openWorkflowApp({
+    route: "/tasks",
+    providers: [],
+    width: 390,
+    height: 844,
+  });
+  await button("My teams").click();
+  const open = button("Open Development team");
+  const diagnostic = page.getByText("Fix these items before running", { exact: true });
+  await expect.element(open).toBeVisible();
+  await expect.element(diagnostic).toBeVisible();
+  expect(open.element().getBoundingClientRect().top).toBeLessThan(
+    diagnostic.element().getBoundingClientRect().top,
+  );
+  expect(page.getByRole("link", { name: "Connect model", exact: true }).elements()).toHaveLength(1);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  await expect.element(button("Edit Lead")).not.toBeInTheDocument();
+  await button("Templates").click();
+  await page.getByRole("button", { name: /Development team/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(page.getByText("Save only these changes", { exact: true })).toBeVisible();
+  expect(dialog.getByRole("link", { name: "Connect model", exact: true }).elements()).toHaveLength(
+    1,
+  );
+  await button("Recheck").click();
+  await expect.element(page.getByText("Save only these changes", { exact: true })).toBeVisible();
   expect(directoryState.writes).toEqual([]);
 });

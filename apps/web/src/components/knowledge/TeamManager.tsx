@@ -12,7 +12,7 @@ import {
   Trash2Icon,
   UsersRoundIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useTranslation } from "~/i18n";
@@ -20,7 +20,14 @@ import { useHistoryBackDismiss } from "~/lib/historyBackDismiss";
 import { randomUUID } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "../ui/empty";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Spinner } from "../ui/spinner";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -37,7 +44,8 @@ import {
   type TeamScope,
 } from "./TeamManagerData";
 import { TeamManagerMembers } from "./TeamManagerMembers";
-import { TeamTemplateDialog } from "./TeamTemplate";
+import { teamTemplateId, TeamTemplateDialog, type TeamTemplateId } from "./TeamTemplate";
+import { teamCanRun, TeamReadiness } from "./TeamReadiness";
 import { useAgentDirectory } from "./useAgentDirectory";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 
@@ -61,6 +69,7 @@ export function TeamManager({
   onOpenTeam,
   view,
   selectedTeamId,
+  startWithTemplate = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
@@ -69,6 +78,7 @@ export function TeamManager({
   readonly onOpenTeam?: (team: TeamProfile) => void;
   readonly view?: "teams" | "members" | "settings" | undefined;
   readonly selectedTeamId?: string | undefined;
+  readonly startWithTemplate?: boolean | undefined;
 }) {
   const { t, language } = useTranslation();
   const directory = useAgentDirectory(environmentId, projectId);
@@ -79,7 +89,11 @@ export function TeamManager({
   const [edit, setEdit] = useState<Edit | null>(null);
   const [memberEdit, setMemberEdit] = useState<MemberEdit | null>(null);
   const [templates, setTemplates] = useState(false);
+  const [templateId, setTemplateId] = useState<TeamTemplateId | undefined>();
+  const [templateScope, setTemplateScope] = useState<TeamScope | undefined>();
+  const templateStarted = useRef(false);
   const [actionError, setActionError] = useState("");
+  const [actionNotice, setActionNotice] = useState("");
   const say = (zh: string, en: string) => copy(language, zh, en);
   useHistoryBackDismiss(edit !== null, () => setEdit(null));
   useHistoryBackDismiss(memberEdit !== null, () => setMemberEdit(null));
@@ -121,6 +135,17 @@ export function TeamManager({
   const firstTeamGroup = groups.find(canAddTeam);
   const firstMemberGroup = groups.find(canAddAgent);
   const templateGroup = groups.find(canAddTemplate);
+  useEffect(() => {
+    if (!startWithTemplate) {
+      templateStarted.current = false;
+      return;
+    }
+    if (templateStarted.current || loading || error || !templateGroup) return;
+    templateStarted.current = true;
+    setTemplateId("standard");
+    setTemplateScope(undefined);
+    setTemplates(true);
+  }, [error, loading, startWithTemplate, templateGroup]);
   const roleName = (id: string) =>
     [...local, ...globals].find((role) => role.id === id)?.name ??
     say("不可用成员", "Unavailable member");
@@ -138,11 +163,42 @@ export function TeamManager({
   };
   const startEdit = (group: TeamGroup, initial: TeamProfile | null) => {
     setActionError("");
+    setActionNotice("");
     setEdit({ initial, scope: group.scope, revision });
   };
   const startMemberEdit = (group: TeamGroup, initial: TaskRole | null) => {
     setActionError("");
+    setActionNotice("");
     setMemberEdit({ initial, scope: group.scope, revision });
+  };
+  const repairTeam = (team: TeamProfile) => {
+    const owner = groups.find((group) => group.teams.some((candidate) => candidate.id === team.id));
+    if (owner) startEdit(owner, team);
+  };
+  const openTemplates = (initialTemplateId?: TeamTemplateId, initialScope?: TeamScope) => {
+    setActionError("");
+    setActionNotice("");
+    setTemplateId(initialTemplateId);
+    setTemplateScope(initialScope);
+    setTemplates(true);
+  };
+  const announceSaved = (
+    team: TeamProfile,
+    scope: TeamScope,
+    addedRoles: readonly TaskRole[] = [],
+  ) => {
+    const group = groups.find((candidate) => candidate.scope === scope);
+    const runnable = teamCanRun({
+      team,
+      roles: [...(group?.availableRoles ?? []), ...addedRoles],
+      roster,
+      workflowsEnabled,
+    });
+    setActionNotice(
+      runnable
+        ? say("团队已保存，尚未启动任务。", "Team saved. No work has started.")
+        : say("团队已保存，暂不能执行。", "Team saved; it cannot run yet."),
+    );
   };
   const remove = async (group: TeamGroup, team: TeamProfile) => {
     const message =
@@ -195,21 +251,27 @@ export function TeamManager({
                       .join(team.strategy === "sequence" ? " → " : " · ")}
                   </span>
                 </div>
-                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
-                  <span>
-                    {say("最大步数", "Max steps")}: {team.maxSteps}
-                  </span>
-                  {team.strategy !== "sequence" && (
+                <details className="group min-w-0 text-xs text-muted-foreground">
+                  <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-8 [&::-webkit-details-marker]:hidden">
+                    <SettingsIcon className="size-3.5" />
+                    {say("高级设置与限制", "Advanced settings & limits")}
+                  </summary>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 pb-1 tabular-nums">
                     <span>
-                      {say("并行数", "Parallelism")}: {team.parallelism}
+                      {say("最大步数", "Max steps")}: {team.maxSteps}
                     </span>
-                  )}
-                  {team.maxCostUsd !== undefined && (
-                    <span>
-                      {say("费用上限", "Cost cap")}: ${team.maxCostUsd}
-                    </span>
-                  )}
-                </div>
+                    {team.strategy !== "sequence" && (
+                      <span>
+                        {say("并行数", "Parallelism")}: {team.parallelism}
+                      </span>
+                    )}
+                    {team.maxCostUsd !== undefined && (
+                      <span>
+                        {say("费用上限", "Cost cap")}: ${team.maxCostUsd}
+                      </span>
+                    )}
+                  </div>
+                </details>
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 {onOpenTeam && (
@@ -243,6 +305,18 @@ export function TeamManager({
                 )}
                 {group.canWrite && (
                   <>
+                    {teamTemplateId(team) && (
+                      <Button
+                        size="sm-touch"
+                        variant="outline"
+                        aria-label={say(`同步 ${team.name} 模板`, `Sync ${team.name} template`)}
+                        disabled={saving}
+                        onClick={() => openTemplates(teamTemplateId(team), group.scope)}
+                      >
+                        <LayoutTemplateIcon />
+                        <span className="max-sm:sr-only">{say("同步模板", "Sync template")}</span>
+                      </Button>
+                    )}
                     <Button
                       size="sm-touch"
                       variant="ghost-muted"
@@ -288,6 +362,16 @@ export function TeamManager({
                   </>
                 )}
               </div>
+              <TeamReadiness
+                environmentId={environmentId}
+                team={team}
+                roles={group.availableRoles}
+                roster={roster}
+                workflowsEnabled={workflowsEnabled}
+                canWrite={group.canWrite}
+                repairTeam={() => startEdit(group, team)}
+                recheck={directory.refresh}
+              />
             </li>
           ))}
         </ul>
@@ -360,7 +444,7 @@ export function TeamManager({
                         size="touch"
                         variant="outline"
                         disabled={!templateGroup || saving}
-                        onClick={() => setTemplates(true)}
+                        onClick={() => openTemplates()}
                       >
                         <LayoutTemplateIcon /> {say("模板", "Templates")}
                       </Button>
@@ -386,6 +470,11 @@ export function TeamManager({
             {actionError && (
               <p role="alert" className="text-sm text-destructive-foreground wrap-anywhere">
                 {actionError}
+              </p>
+            )}
+            {actionNotice && (
+              <p role="status" className="text-sm text-success-foreground wrap-anywhere">
+                {actionNotice}
               </p>
             )}
             {tab === "settings" ? (
@@ -425,17 +514,39 @@ export function TeamManager({
                       <EmptyTitle>{say("还没有团队", "No teams yet")}</EmptyTitle>
                       <EmptyDescription>
                         {say(
-                          "从模板快速组建团队，或先添加成员再手动配置。",
-                          "Start with a template, or add a member and configure a team yourself.",
+                          "用研发模板获得负责人、开发、审查和验收分工；也可以先保存，再补齐模型和工作流设置。",
+                          "Start with a lead, engineering, review and acceptance roles. You can save first, then connect models and enable workflows.",
                         )}
                       </EmptyDescription>
                     </EmptyHeader>
+                    <EmptyContent>
+                      <Button
+                        size="touch"
+                        disabled={!templateGroup || saving}
+                        onClick={() => openTemplates("standard")}
+                      >
+                        <LayoutTemplateIcon />{" "}
+                        {say("用研发模板开始", "Use development team template")}
+                      </Button>
+                      <Button
+                        size="sm-touch"
+                        variant="ghost-muted"
+                        disabled={(!firstTeamGroup && !firstMemberGroup) || saving}
+                        onClick={() => {
+                          if (firstTeamGroup) startEdit(firstTeamGroup, null);
+                          else if (firstMemberGroup) startMemberEdit(firstMemberGroup, null);
+                        }}
+                      >
+                        {say("自行组建", "Build your own")}
+                      </Button>
+                    </EmptyContent>
                   </Empty>
                 )}
                 {groups.map((group) => group.teams.length > 0 && teamSection(group))}
               </>
             ) : (
               <TeamManagerMembers
+                environmentId={environmentId}
                 groups={visibleGroups}
                 roster={roster}
                 saving={saving}
@@ -449,22 +560,39 @@ export function TeamManager({
       </div>
       {templates && (
         <TeamTemplateDialog
+          key={`${templateId ?? "browse"}:${templateScope ?? "auto"}`}
+          environmentId={environmentId}
           groups={groups}
           roster={roster}
+          workflowsEnabled={workflowsEnabled}
           saving={saving}
           revision={revision}
+          initialTemplateId={templateId}
+          initialScope={templateScope}
+          repairTeam={repairTeam}
+          refresh={directory.refresh}
           close={() => setTemplates(false)}
-          save={directory.saveTeam}
+          save={async (team, scope, revision, roles) => {
+            await directory.saveTeam(team, scope, revision, roles);
+            announceSaved(team, scope, roles);
+          }}
         />
       )}
       {edit && (
         <TeamEditor
+          environmentId={environmentId}
           initial={edit.initial}
           initialScope={edit.scope}
           groups={groups}
+          roster={roster}
+          workflowsEnabled={workflowsEnabled}
+          recheck={directory.refresh}
           saving={saving}
           close={() => setEdit(null)}
-          save={(team, scope) => directory.saveTeam(team, scope, edit.revision)}
+          save={async (team, scope) => {
+            await directory.saveTeam(team, scope, edit.revision);
+            announceSaved(team, scope);
+          }}
         />
       )}
       {memberEdit && (

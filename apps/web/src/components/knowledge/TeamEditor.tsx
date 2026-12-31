@@ -1,5 +1,11 @@
-import type { TeamProfile } from "@t3tools/contracts";
-import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import type { EnvironmentId, TeamProfile } from "@t3tools/contracts";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  PlusIcon,
+  SlidersHorizontalIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
 import { Button } from "../ui/button";
@@ -16,6 +22,7 @@ import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import type { useAgentOptions } from "./AgentDirectory";
 import { taskSelect } from "./AgentOptions";
 import {
   copy,
@@ -24,19 +31,35 @@ import {
   type TeamGroup,
   type TeamScope,
 } from "./TeamManagerData";
+import { TeamReadiness } from "./TeamReadiness";
 
 const field = "grid min-w-0 gap-1.5 text-sm font-medium";
 
 type EditorProps = {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly initial: TeamProfile | null;
   readonly initialScope: TeamScope;
   readonly groups: readonly TeamGroup[];
+  readonly roster?: ReturnType<typeof useAgentOptions> | undefined;
+  readonly workflowsEnabled?: boolean | undefined;
+  readonly recheck?: (() => void) | undefined;
   readonly saving: boolean;
   readonly close: () => void;
   readonly save: (team: TeamProfile, scope: TeamScope) => Promise<void>;
 };
 
-export function TeamEditor({ initial, initialScope, groups, saving, close, save }: EditorProps) {
+export function TeamEditor({
+  environmentId,
+  initial,
+  initialScope,
+  groups,
+  roster,
+  workflowsEnabled = true,
+  recheck,
+  saving,
+  close,
+  save,
+}: EditorProps) {
   const { t, language } = useTranslation();
   const [scope, setScope] = useState(initialScope);
   const initialGroup = groups.find((group) => group.scope === initialScope) ?? groups[0];
@@ -243,6 +266,18 @@ export function TeamEditor({ initial, initialScope, groups, saving, close, save 
                 onChange={(event) => patch({ description: event.target.value })}
               />
             </label>
+            {roster && environmentId && (
+              <TeamReadiness
+                environmentId={environmentId}
+                team={draft}
+                roles={roles}
+                roster={roster}
+                workflowsEnabled={workflowsEnabled}
+                canWrite={group?.canWrite ?? false}
+                recheck={recheck}
+                showSaveNote
+              />
+            )}
             <div className="grid min-w-0 gap-3 rounded-xl border bg-muted/20 p-3 sm:p-4">
               <div className="grid min-w-0 gap-2 sm:grid-cols-2">
                 <label className={field}>
@@ -445,107 +480,122 @@ export function TeamEditor({ initial, initialScope, groups, saving, close, save 
                 ))}
               </ol>
             </section>
-            <div className="grid min-w-0 gap-3 sm:grid-cols-3">
-              <label className={field}>
-                {say("同时处理的任务（1–8）", "Active tasks (1–8)")}
-                <Input
-                  type="number"
-                  min={1}
-                  max={8}
-                  step={1}
-                  value={Number.isFinite(maxActiveTasks) ? maxActiveTasks : ""}
-                  onChange={(event) => patch({ maxActiveTasks: event.target.valueAsNumber })}
-                />
-              </label>
-              <label className={field}>
-                {say("全队并发数（1–16）", "Team workers (1–16)")}
-                <Input
-                  type="number"
-                  min={1}
-                  max={16}
-                  step={1}
-                  value={Number.isFinite(workerLimit) ? workerLimit : ""}
-                  onChange={(event) => patch({ workerLimit: event.target.valueAsNumber })}
-                />
-              </label>
-              <label className={field}>
-                {say("单任务并行数（1–8）", "Parallelism (1–8)")}
-                <Input
-                  type="number"
-                  min={1}
-                  max={8}
-                  step={1}
-                  disabled={draft.strategy === "sequence"}
-                  value={Number.isFinite(draft.parallelism) ? draft.parallelism : ""}
-                  onChange={(event) => patch({ parallelism: event.target.valueAsNumber })}
-                />
-              </label>
-              <p className="text-xs text-muted-foreground wrap-anywhere sm:col-span-3">
+            <section
+              className="grid min-w-0 gap-3 rounded-xl border bg-muted/20 p-3 sm:p-4"
+              aria-label={say("高级设置与限制", "Advanced settings & limits")}
+            >
+              <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                <SlidersHorizontalIcon className="size-4" />
+                <h3>{say("高级设置与限制", "Advanced settings & limits")}</h3>
+              </div>
+              <p className="text-xs text-muted-foreground wrap-anywhere">
                 {say(
-                  "任务和工作流共用全队名额，满员后排队。单任务并行数只限制该任务内同时工作的岗位数。",
-                  "Tasks and workflows share team capacity and queue when full. Parallelism limits workers within one task.",
+                  "这些限制不会改变成员的模型或权限；日常分工优先使用上面的成员设置。",
+                  "These limits do not change role models or permissions. Use the assignments above for day-to-day setup.",
                 )}
               </p>
-            </div>
-            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-              <label className={field}>
-                {say(`最大步数（至少 ${minimumSteps}）`, `Max steps (minimum ${minimumSteps})`)}
-                <Input
-                  type="number"
-                  min={minimumSteps}
-                  max={24}
-                  step={1}
-                  value={Number.isFinite(draft.maxSteps) ? draft.maxSteps : ""}
-                  onChange={(event) => patch({ maxSteps: event.target.valueAsNumber })}
-                />
-              </label>
-              <div className={field}>
-                <label className="flex items-center gap-2">
-                  <Checkbox
-                    aria-label={say("启用费用上限", "Limit cost")}
-                    checked={costEnabled}
-                    onCheckedChange={setCostEnabled}
+              <div className="grid min-w-0 gap-3 sm:grid-cols-3">
+                <label className={field}>
+                  {say("同时处理的任务（1–8）", "Active tasks (1–8)")}
+                  <Input
+                    type="number"
+                    min={1}
+                    max={8}
+                    step={1}
+                    value={Number.isFinite(maxActiveTasks) ? maxActiveTasks : ""}
+                    onChange={(event) => patch({ maxActiveTasks: event.target.valueAsNumber })}
                   />
-                  {say("费用上限（美元）", "Cost limit (USD)")}
                 </label>
-                <Input
-                  aria-label={say("费用上限金额", "Cost limit amount")}
-                  type="number"
-                  min={0.01}
-                  max={1000}
-                  step={0.01}
-                  disabled={!costEnabled}
-                  value={cost}
-                  onChange={(event) => setCost(event.target.value)}
-                />
+                <label className={field}>
+                  {say("全队并发数（1–16）", "Team workers (1–16)")}
+                  <Input
+                    type="number"
+                    min={1}
+                    max={16}
+                    step={1}
+                    value={Number.isFinite(workerLimit) ? workerLimit : ""}
+                    onChange={(event) => patch({ workerLimit: event.target.valueAsNumber })}
+                  />
+                </label>
+                <label className={field}>
+                  {say("单任务并行数（1–8）", "Parallelism (1–8)")}
+                  <Input
+                    type="number"
+                    min={1}
+                    max={8}
+                    step={1}
+                    disabled={draft.strategy === "sequence"}
+                    value={Number.isFinite(draft.parallelism) ? draft.parallelism : ""}
+                    onChange={(event) => patch({ parallelism: event.target.valueAsNumber })}
+                  />
+                </label>
+                <p className="text-xs text-muted-foreground wrap-anywhere sm:col-span-3">
+                  {say(
+                    "任务和工作流共用全队名额，满员后排队。单任务并行数只限制该任务内同时工作的岗位数。",
+                    "Tasks and workflows share team capacity and queue when full. Parallelism limits workers within one task.",
+                  )}
+                </p>
               </div>
-            </div>
-            <div className="grid min-w-0 gap-3 rounded-xl border bg-muted/20 p-3 sm:p-4">
-              <label className="flex min-w-0 items-start gap-3 text-sm font-medium">
-                <Switch
-                  aria-label={say("允许原生并行", "Allow native parallel")}
-                  checked={draft.nativeParallel}
-                  onCheckedChange={(nativeParallel) => patch({ nativeParallel })}
-                />
-                <span className="grid min-w-0 gap-1">
-                  {say("允许原生并行", "Allow native parallel")}
-                  <span className="text-xs font-normal text-muted-foreground wrap-anywhere">
-                    {say(
-                      "允许只读步骤请求执行器的子代理。团队并行数只约束 Cox 直接派发的工作，不限制执行器内部调用。设置费用上限后不再请求子代理。",
-                      "Read-only steps may request native helpers. The concurrency limit covers Cox workers, not provider internals. Cost limits disable these requests.",
-                    )}
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                <label className={field}>
+                  {say(`最大步数（至少 ${minimumSteps}）`, `Max steps (minimum ${minimumSteps})`)}
+                  <Input
+                    type="number"
+                    min={minimumSteps}
+                    max={24}
+                    step={1}
+                    value={Number.isFinite(draft.maxSteps) ? draft.maxSteps : ""}
+                    onChange={(event) => patch({ maxSteps: event.target.valueAsNumber })}
+                  />
+                </label>
+                <div className={field}>
+                  <label className="flex items-center gap-2">
+                    <Checkbox
+                      aria-label={say("启用费用上限", "Limit cost")}
+                      checked={costEnabled}
+                      onCheckedChange={setCostEnabled}
+                    />
+                    {say("费用上限（美元）", "Cost limit (USD)")}
+                  </label>
+                  <Input
+                    aria-label={say("费用上限金额", "Cost limit amount")}
+                    type="number"
+                    min={0.01}
+                    max={1000}
+                    step={0.01}
+                    disabled={!costEnabled}
+                    value={cost}
+                    onChange={(event) => setCost(event.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="grid min-w-0 gap-3 rounded-xl border bg-muted/20 p-3 sm:p-4">
+                <label className="flex min-w-0 items-start gap-3 text-sm font-medium">
+                  <Switch
+                    aria-label={say("允许原生并行", "Allow native parallel")}
+                    checked={draft.nativeParallel}
+                    onCheckedChange={(nativeParallel) => patch({ nativeParallel })}
+                  />
+                  <span className="grid min-w-0 gap-1">
+                    {say("允许原生并行", "Allow native parallel")}
+                    <span className="text-xs font-normal text-muted-foreground wrap-anywhere">
+                      {say(
+                        "允许只读步骤请求执行器的子代理。团队并行数只约束 Cox 直接派发的工作，不限制执行器内部调用。设置费用上限后不再请求子代理。",
+                        "Read-only steps may request native helpers. The concurrency limit covers Cox workers, not provider internals. Cost limits disable these requests.",
+                      )}
+                    </span>
                   </span>
-                </span>
-              </label>
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <Switch
-                  aria-label={say("设为默认团队", "Default team")}
-                  checked={draft.isDefault}
-                  onCheckedChange={(isDefault) => patch({ isDefault })}
-                />
-                {say("设为当前范围的默认团队", "Make this the default team in its scope")}
-              </label>
-            </div>
+                </label>
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <Switch
+                    aria-label={say("设为默认团队", "Default team")}
+                    checked={draft.isDefault}
+                    onCheckedChange={(isDefault) => patch({ isDefault })}
+                  />
+                  {say("设为当前范围的默认团队", "Make this the default team in its scope")}
+                </label>
+              </div>
+            </section>
           </fieldset>
         </DialogPanel>
         {(invalid || error) && (

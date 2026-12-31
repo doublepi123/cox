@@ -1,4 +1,5 @@
-import type { TaskRole } from "@t3tools/contracts";
+import type { EnvironmentId, TaskRole } from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { PencilIcon, Trash2Icon, UsersRoundIcon } from "lucide-react";
 import { useState } from "react";
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -9,8 +10,10 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 import { copy, type TeamGroup, type TeamScope } from "./TeamManagerData";
 import type { useAgentOptions } from "./AgentDirectory";
 import { runtimeModeConfig } from "../chat/runtimeModeConfig";
+import { roleModelUnavailable } from "./TeamReadiness";
 
 export function TeamManagerMembers({
+  environmentId,
   groups,
   roster,
   saving,
@@ -18,6 +21,7 @@ export function TeamManagerMembers({
   edit,
   remove,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly groups: readonly TeamGroup[];
   readonly roster: ReturnType<typeof useAgentOptions>;
   readonly saving: boolean;
@@ -112,7 +116,20 @@ export function TeamManagerMembers({
                           {roster.modelLabel(role)} · {t(runtimeModeConfig[role.runtimeMode].label)}
                         </p>
                         {issue && (
-                          <p className="text-xs text-warning-foreground wrap-anywhere">{issue}</p>
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                            <p className="text-xs text-warning-foreground wrap-anywhere">{issue}</p>
+                            {roleModelUnavailable(roster, role) && (
+                              <Link
+                                className="min-h-11 content-center text-xs font-medium underline underline-offset-2 sm:min-h-8"
+                                to="/settings/providers"
+                                search={{ environmentId }}
+                                target="_blank"
+                                rel="noopener"
+                              >
+                                {say("连接模型", "Connect model")}
+                              </Link>
+                            )}
+                          </div>
                         )}
                       </div>
                       {group.canWrite && (
