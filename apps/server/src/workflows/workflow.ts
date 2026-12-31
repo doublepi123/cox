@@ -72,9 +72,10 @@ export class WorkflowStop extends Schema.TaggedError<WorkflowStop>()("WorkflowSt
 export class RunContext extends Context.Service<
   RunContext,
   {
+    readonly projectId: string | undefined;
+    readonly teamSteps: Map<string, { revision: string; count: number }>;
     readonly runId: string;
     readonly workflow: string;
-    readonly projectId?: string | undefined;
     readonly store: WorkflowStore.WorkflowStore["Service"];
     readonly inherited: (
       name: string,
@@ -1438,8 +1439,9 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
           RunContext,
           RunContext.of({
             runId,
-            workflow: definition.name,
             projectId: definition.projectId,
+            teamSteps: new Map(),
+            workflow: definition.name,
             store,
             inherited: Effect.fn("RunContext.inherited")(function* (name: string) {
               if (currentRun.recovered_from === null) return;

@@ -10,6 +10,10 @@ const button = (name: string) => page.getByRole("button", { name, exact: true })
 const textbox = (name: string) => page.getByRole("textbox", { name, exact: true });
 const permissions = () => page.getByRole("combobox", { name: "Permissions" });
 const openSettings = () => page.getByText(/^Run settings/).click();
+const addAgent = async () => {
+  await button("Members").click();
+  await button("Add member").click();
+};
 const route = `/agents?project=${PROJECT_ID}`;
 const skill = (name: string) => ({ name, enabled: true, path: `/skills/${name}` });
 const alternate = {
@@ -57,7 +61,7 @@ it("applies a full-access preset with the Codex driver before another default", 
     settings,
     providers: [CLAUDE_PROVIDER, alternate],
   });
-  await button("Add agent").click();
+  await addAgent();
   await button("Review").click();
   await button("Save").click();
   await expect.poll(() => team.writes.length).toBe(1);
@@ -75,7 +79,7 @@ it("applies a full-access preset with the Codex driver before another default", 
   await button("Edit Code reviewer").click();
   await expect.element(textbox("Role instructions")).toHaveValue(saved.role.instructions);
   await button("Cancel").click();
-  await button("Add agent").click();
+  await addAgent();
   await button("Review").click();
   await expect.element(textbox("Name")).toHaveValue("Code reviewer 2");
   expect(team.writes).toHaveLength(1);
@@ -88,7 +92,7 @@ it("keeps provider choices and per-preset edits when switching away and back", a
     settings,
     providers: [CLAUDE_PROVIDER, alternate],
   });
-  await button("Add agent").click();
+  await addAgent();
   await button("Custom").click();
   await textbox("Name").fill("Accessibility");
   await textbox("Role instructions").fill("Check screen reader navigation");
@@ -115,7 +119,7 @@ it("inherits the project default rather than selecting a signed-out Codex", asyn
     settings,
     providers: [CLAUDE_PROVIDER, { ...alternate, auth: { status: "unauthenticated" } }],
   });
-  await button("Add agent").click();
+  await addAgent();
   await button("Save").click();
   await expect.poll(() => team.writes.length).toBe(1);
   expect(team.writes[0]?.change).toMatchObject({
@@ -126,7 +130,7 @@ it("inherits the project default rather than selecting a signed-out Codex", asyn
 it("defaults every preset to full access but keeps a manual downgrade across presets and edits", async () => {
   using team = directory();
   await using _app = await openWorkflowApp({ route });
-  await button("Add agent").click();
+  await addAgent();
   await openSettings();
   expect(permissions().element()).toHaveValue("full-access");
   for (const preset of ["Review", "Plan", "Design", "Custom", "Test"]) {
@@ -154,7 +158,7 @@ it("keeps a workspace-write Codex even when it cannot run supervised", async () 
       { ...alternate, supportedRuntimeModes: ["auto-accept-edits", "auto"] },
     ],
   });
-  await button("Add agent").click();
+  await addAgent();
   await button("Save").click();
   await expect.poll(() => team.writes.length).toBe(1);
   expect(team.writes[0]?.change).toMatchObject({
@@ -178,7 +182,7 @@ it("uses the best available fallback for the selected provider and project", asy
       { ...alternate, supportedRuntimeModes: ["approval-required"] },
     ],
   });
-  await button("Add agent").click();
+  await addAgent();
   await openSettings();
   await expect.element(permissions()).toHaveValue("approval-required");
   await page.getByRole("combobox", { name: "Provider" }).selectOptions("claudeAgent");
@@ -196,7 +200,7 @@ it("never upgrades an explicit downgrade when switching to a full-access-only pr
     settings,
     providers: [CLAUDE_PROVIDER, { ...alternate, supportedRuntimeModes: ["full-access"] }],
   });
-  await button("Add agent").click();
+  await addAgent();
   await openSettings();
   const provider = page.getByRole("combobox", { name: "Provider" });
   expect(provider.element()).toHaveValue("office-codex");
@@ -218,7 +222,7 @@ it("follows new usable skills across reloads without saving a snapshot or forcin
   const skills = Array.from({ length: 12 }, (_, index) => skill(`skill-${index}`));
   {
     await using _app = await openWorkflowApp({ route, providers: [{ ...CODEX_PROVIDER, skills }] });
-    await button("Add agent").click();
+    await addAgent();
     await textbox("Name").fill("Engineer");
     await expect.element(button("All skills")).toHaveAttribute("aria-pressed", "true");
     await button("Save").click();
@@ -245,6 +249,7 @@ it("follows new usable skills across reloads without saving a snapshot or forcin
       },
     ],
   });
+  await button("Members").click();
   await button("Edit Engineer").click();
   await button("13 available").click();
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
@@ -279,6 +284,7 @@ it("retains legacy pins, allows removing missing skills and respects the explici
     },
   ]);
   await using _app = await openWorkflowApp({ route, providers: [{ ...CODEX_PROVIDER, skills }] });
+  await button("Members").click();
   await button("Edit Legacy").click();
   const last = page.getByRole("checkbox", { name: "skill-11" });
   await expect.element(last).toBeDisabled();

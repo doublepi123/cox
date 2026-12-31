@@ -24,6 +24,17 @@ type Specialist = {
   readonly concurrency: number;
 } & Record<Language, Brief>;
 
+export const specialistNames = {
+  orchestrator: { zh: "技术负责人", en: "Orchestrator" },
+  explorer: { zh: "代码分析师", en: "Explorer" },
+  librarian: { zh: "技术研究员", en: "Librarian" },
+  oracle: { zh: "系统架构师", en: "Oracle" },
+  engineer: { zh: "开发工程师", en: "Engineer" },
+  designer: { zh: "UI/UX 设计师", en: "Designer" },
+  reviewer: { zh: "代码审查员", en: "Reviewer" },
+  qa: { zh: "测试工程师", en: "QA" },
+} as const satisfies Record<TaskSpecialty, Record<Language, string>>;
+
 export const specialists = {
   orchestrator: {
     title: "Orchestrator",

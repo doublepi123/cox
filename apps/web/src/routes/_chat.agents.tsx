@@ -1,12 +1,20 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type TeamProfile } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { ListTodoIcon } from "lucide-react";
+import { useState } from "react";
 import { AgentManager } from "~/components/knowledge/AgentManager";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { useTranslation } from "~/i18n";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -30,7 +38,8 @@ export const Route = createFileRoute("/_chat/agents")({
 });
 
 function AgentsPage() {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const [dispatch, setDispatch] = useState<TeamProfile | null>(null);
   const search = Route.useSearch();
   const navigate = useNavigate();
   const primary = usePrimaryEnvironmentId();
@@ -43,10 +52,18 @@ function AgentsPage() {
   );
   const selected = projects.find((p) => p.id === search.project);
   const unavailable = Boolean(search.project && !selected);
+  const compose = (projectId: ProjectId, team: TeamProfile) => {
+    if (!environmentId) return;
+    setDispatch(null);
+    void navigate({
+      to: "/tasks",
+      search: { env: environmentId, project: projectId, compose: true, team: team.id },
+    });
+  };
   return (
     <SidebarInset viewport="dynamic" {...workspaceAreaProps("agents", 1)}>
       <WorkspacePageHeader className="gap-2 border-b">
-        <h1 className="shrink-0 text-base font-semibold">{t("Manage agents")}</h1>
+        <h1 className="shrink-0 text-base font-semibold">{t("Teams")}</h1>
         <select
           aria-label={t("Project")}
           className="min-h-9 min-w-0 max-w-72 flex-1 truncate rounded-md border bg-background px-2 text-sm max-sm:min-h-11"
@@ -101,10 +118,46 @@ function AgentsPage() {
           key={JSON.stringify([environmentId, selected?.id])}
           environmentId={environmentId}
           projectId={selected?.id ?? null}
+          {...(projects.length
+            ? {
+                onDispatch: (team: TeamProfile) =>
+                  selected ? compose(selected.id, team) : setDispatch(team),
+              }
+            : {})}
           openProviders={() =>
             void navigate({ to: "/settings/providers", search: { environmentId } })
           }
         />
+      )}
+      {dispatch && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setDispatch(null);
+          }}
+        >
+          <DialogPopup width="md" clipped>
+            <DialogHeader>
+              <DialogTitle>
+                {language === "zh" ? "选择任务项目" : "Choose a project"} · {dispatch.name}
+              </DialogTitle>
+            </DialogHeader>
+            <DialogPanel>
+              <div className="grid min-w-0 gap-1">
+                {projects.map((p) => (
+                  <Button
+                    key={p.id}
+                    size="touch"
+                    variant="ghost"
+                    onClick={() => compose(p.id, dispatch)}
+                  >
+                    <span className="min-w-0 flex-1 truncate text-start">{p.title}</span>
+                  </Button>
+                ))}
+              </div>
+            </DialogPanel>
+          </DialogPopup>
+        </Dialog>
       )}
     </SidebarInset>
   );

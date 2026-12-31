@@ -4,6 +4,8 @@ import {
 } from "@t3tools/contracts";
 import {
   AgentToolsListError,
+  TASK_TEAM_WORKFLOW,
+  TaskTeamInput,
   GitCommandError,
   KnowledgeError,
   OrchestrationDispatchCommandError,
@@ -280,6 +282,7 @@ import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
+import { exceededDispatchModeLimit } from "./orchestration-v2/DispatchModeLimit.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
@@ -943,6 +946,7 @@ function projectFileFailureContext(
   }
 }
 
+const decodeTeamRunInput = Schema.decodeUnknownOption(TaskTeamInput);
 const knowledgeStoreError = (cause: unknown) =>
   new KnowledgeError({
     message: cause instanceof Error ? cause.message : "Could not access project knowledge.",
@@ -3191,17 +3195,50 @@ export const layerWsRpc = (
             : Effect.succeed({ changed: false, problems: [problem] });
         },
         [WS_METHODS.workflowsStudio]: (input) => {
-          if (input.action !== "taskTeam") return WorkflowStudio.workflowStudio(input);
+          if (input.action !== "taskTeam" && input.action !== "chatTeam")
+            return WorkflowStudio.workflowStudio(input);
           const check = Effect.gen(function* () {
             const scope = yield* resolveKnowledgeScope(input.team.projectId);
             const data = yield* Effect.tryPromise({
               try: () => readKnowledge(scope),
               catch: knowledgeStoreError,
             });
-            if (!taskTeamReady(data, input.team, input.revision))
+            if (!taskTeamReady(data, input.team, input.revision, input.action === "chatTeam"))
               return yield* new KnowledgeError({
                 message: "Task or team changed. Review it again.",
               });
+            if (input.threadId) {
+              const origin = yield* threadManagement.getThreadShell(input.threadId).pipe(
+                Effect.tapError((cause) =>
+                  Effect.logError("Could not read the team dispatch thread.", cause),
+                ),
+                Effect.mapError(
+                  () => new KnowledgeError({ message: "Could not read the thread." }),
+                ),
+              );
+              if (
+                !origin ||
+                origin.projectId !== scope.projectId ||
+                origin.deletedAt ||
+                origin.archivedAt
+              )
+                return yield* new KnowledgeError({
+                  message: "Thread unavailable for this project.",
+                });
+              if (
+                [...input.team.participants, input.team.lead].some(
+                  (role) =>
+                    role &&
+                    exceededDispatchModeLimit(origin, {
+                      runtimeMode: role.runtimeMode,
+                      interactionMode: "default",
+                    }),
+                )
+              )
+                return yield* new KnowledgeError({
+                  message: "Team exceeds this thread's permission or plan mode.",
+                });
+            }
             for (const role of [...input.team.participants, input.team.lead]) {
               if (role) yield* checkRoleCapacity(scope.projectId, data, role.id);
             }
@@ -3998,6 +4035,27 @@ export const layerWsRpc = (
           Effect.gen(function* () {
             const scope = yield* resolveKnowledgeScope(projectId);
             yield* validateKnowledgeChange(scope.projectId, change);
+            if (change.type === "create" && change.fromTeamRun) {
+              const { runId, taskId } = change.fromTeamRun;
+              const detail = yield* workflows.get(runId).pipe(Effect.mapError(knowledgeStoreError));
+              const { inspection } = yield* WorkflowStudio.workflowStudio({
+                action: "inspect",
+                runId,
+              }).pipe(Effect.mapError(knowledgeStoreError));
+              const input = Option.getOrUndefined(decodeTeamRunInput(inspection?.input));
+              if (
+                detail.run.workflow !== TASK_TEAM_WORKFLOW ||
+                !inspection?.threadId ||
+                inspection.threadId !== change.fields.threadId ||
+                !input ||
+                input.taskId !== taskId ||
+                input.projectId !== projectId ||
+                input.attachmentIds?.length
+              )
+                return yield* new KnowledgeError({
+                  message: "Team run unavailable for this task.",
+                });
+            }
             let verifiedRun: TeamReviewRun | undefined;
             if (
               (change.type === "update" && change.fields.done) ||

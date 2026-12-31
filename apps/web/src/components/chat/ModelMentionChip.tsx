@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { useTranslation } from "~/i18n";
-import { deriveProviderInstanceEntries } from "~/providerInstances";
+import { providerInstanceEntriesFor } from "~/providerInstances";
 import { serverEnvironment } from "~/state/server";
 import { ContextChipPopover } from "../contextChipParts";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -44,7 +44,7 @@ const modelMentionPresentationAtom = Atom.family((key: string) =>
       .map((slug) => provider?.models.find((candidate) => candidate.slug === slug))
       .find((candidate) => candidate !== undefined);
     if (!config || !provider || !option) return null;
-    const [entry] = deriveProviderInstanceEntries([provider]);
+    const [entry] = providerInstanceEntriesFor([provider], config.settings, null);
     if (!entry) return null;
     const next: ModelMentionPresentation = {
       slug: option.slug,

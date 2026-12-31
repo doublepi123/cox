@@ -5,7 +5,8 @@ import { useTranslation } from "~/i18n";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
-import { taskSelect, type TaskRoster } from "./TaskRoles";
+import { taskSelect, TeamOptions, type TaskRoster } from "./TaskRoles";
+import { buildTeamRun } from "./teamDispatch";
 import { RecipeFields, TaskTeamPreview } from "./TaskTeamPreview";
 import type { TeamHistory } from "./TeamInsights.logic";
 import {
@@ -135,6 +136,11 @@ type Props = TaskTeamInputs & {
 export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props) {
   const { section, todo, roster, message, hasMessageFiles, history } = inputs;
   const { t, language } = useTranslation();
+  const profiles = [...(section.data.teams ?? []), ...(section.data.globalTeams ?? [])];
+  const [profileId, setProfileId] = useState(
+    () => todo.task?.ownerTeamId ?? profiles.find((p) => p.isDefault)?.id ?? profiles[0]?.id ?? "",
+  );
+  const profile = profiles.find((p) => p.id === profileId);
   const [choice, choose] = useState<TeamChoice>(() =>
     roster.roles.some((r) => r.specialty) ? "auto" : "manual",
   );
@@ -161,7 +167,7 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
       .filter(Boolean)
       .join("\n\n") || todo.title,
   ).text;
-  const team: TaskTeamInput = {
+  const draftTeam: TaskTeamInput = {
     projectId: section.projectId,
     taskId: todo.id,
     ...(todo.task?.attachments?.length
@@ -172,14 +178,30 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
     ...selection.members,
     ...(plan ? checks.limits : {}),
   };
+  const missing =
+    profile &&
+    [...profile.members.map((m) => m.roleId), profile.leadId].flatMap((id) => {
+      if (!id) return [];
+      const role = roster.roles.find((r) => r.id === id);
+      if (!role) return [t("Unavailable")];
+      const issue = roster.issueFor(role);
+      return issue ? [`${role.name} · ${issue}`] : [];
+    });
+  const team =
+    profile && !missing?.length
+      ? buildTeamRun({
+          ...draftTeam,
+          profile,
+          roles: roster.roles,
+          resolve: roster.resolve,
+        })
+      : draftTeam;
+  const teamReady = profileId
+    ? !!profile && !missing?.length
+    : selection.ready && (!plan || checks.valid);
   const signature = JSON.stringify([team, section.data.revision]);
   const expanded = signature === preview;
-  const ready =
-    canRun &&
-    !hasMessageFiles &&
-    selection.ready &&
-    (!plan || checks.valid) &&
-    brief.length <= 128000;
+  const ready = canRun && !hasMessageFiles && teamReady && brief.length <= 128000;
   const send = () => {
     if (!ready) return;
     if (!expanded) return setPreview(signature);
@@ -191,25 +213,42 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
   return (
     <fieldset disabled={busy} className="grid min-w-0 gap-4" onChange={() => setPreview("")}>
       <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium">
-        {language === "zh" ? "协作流程" : "Team workflow"}
+        {language === "zh" ? "执行团队" : "Team workflow"}
         <select
           className={`${taskSelect} flex-1 basis-48`}
-          value={choice}
+          value={profileId ? `team:${profileId}` : choice}
           onChange={(e) => {
+            if (e.target.value.startsWith("team:")) {
+              setProfileId(e.target.value.slice(5));
+              return;
+            }
+            setProfileId("");
             const next = teamChoices.find((item) => item === e.target.value);
             if (next) choose(next);
           }}
         >
-          {teamChoices.map((item) => (
-            <option value={item} key={item}>
-              {labels[item][language]}
-              {item === "auto" && ` · ${labels[recommended][language]}`}
+          <TeamOptions data={section.data} />
+          {profileId && !profile && (
+            <option value={`team:${profileId}`} disabled>
+              {t("Unavailable")}
             </option>
-          ))}
+          )}
+          <optgroup label={language === "zh" ? "临时组队" : "One-off team"}>
+            {teamChoices.map((item) => (
+              <option value={item} key={item}>
+                {labels[item][language]}
+                {item === "auto" && ` · ${labels[recommended][language]}`}
+              </option>
+            ))}
+          </optgroup>
         </select>
       </label>
-      {!roster.roles.length ? (
-        <p>{t("Add a team member in Manage agents first.")}</p>
+      {profileId ? (
+        !profile || missing?.length ? (
+          <p role="alert">{missing?.join(" · ") || t("Unavailable")}</p>
+        ) : null
+      ) : !roster.roles.length ? (
+        <p>{t("Add a role in Teams first.")}</p>
       ) : plan ? (
         <RecipeFields
           plan={plan}
@@ -221,7 +260,7 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
       ) : (
         <ManualFields roster={roster} value={manual} update={setManual} />
       )}
-      {selection.ready && (plan || expanded) && (
+      {teamReady && (profile || plan || expanded) && (
         <TaskTeamPreview team={team} roster={roster} required={required} expanded={expanded} />
       )}
       {brief.length > 128000 && <p role="alert">{t("Shorten the request or selected history.")}</p>}
@@ -236,7 +275,7 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
         </p>
       ) : null}
       <div className="grid justify-items-start gap-2">
-        {plan?.ready && (
+        {(profile ? teamReady : plan?.ready) && (
           <p className="text-sm text-muted-foreground">
             {language === "zh"
               ? "会参考本项目中已验证的相关经验。验收任务后，已验证的结论将保存为项目决策。"

@@ -372,7 +372,7 @@ import { providerSessionSupportsNativeSubagentConsole } from "./chat/nativeProvi
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { WorkflowChat } from "./workflows/WorkflowChat";
+import { TeamChatProvider, TeamWorkflowChat } from "./chat/TeamChat";
 import { KnowledgeMenuItems } from "./knowledge/KnowledgeLauncher";
 import { useSideChat } from "./chat/useSideChat";
 import { useNativeSideQuestions } from "./chat/useNativeSideQuestions";
@@ -4665,7 +4665,7 @@ export default function ChatView(props: ChatViewProps) {
                         />
                       ) : null}
                       {workflowsEnabled ? (
-                        <WorkflowChat
+                        <TeamWorkflowChat
                           key={`${activeThread.environmentId}:${activeThread.id}`}
                           environmentId={activeThread.environmentId}
                           threadId={isServerThread ? String(activeThread.id) : null}
@@ -5225,7 +5225,25 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <TeamChatProvider
+        environmentId={activeThread.environmentId}
+        projectId={activeThread.projectId}
+        threadId={activeThread.id}
+        enabled={
+          workflowsEnabled &&
+          isServerThread &&
+          canOperateThread &&
+          !activeEnvironmentUnavailable &&
+          !workspaceMissing &&
+          !activeProjectIsScratch &&
+          activeThread.projectId === activeProject?.id &&
+          activeThreadKey === displayedTimelineKey &&
+          activeThreadKey === routeThreadKey
+        }
+        planning={interactionMode === "plan" || activeThread.interactionMode === "plan"}
+      >
+        {content}
+      </TeamChatProvider>
     </FileMetadataThreadProvider>
   );
 }

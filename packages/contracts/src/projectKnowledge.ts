@@ -144,10 +144,55 @@ export const TaskRole = knowledgeStruct({
 });
 export type TaskRole = typeof TaskRole.Type;
 const TeamRoles = Schema.Array(TaskRole).check(Schema.isMaxLength(32));
+const TeamParallelism = PositiveInt.check(Schema.isLessThanOrEqualTo(8));
+const TeamStepLimit = PositiveInt.check(Schema.isLessThanOrEqualTo(24));
+const TeamCostLimit = Schema.Finite.check(
+  Schema.isGreaterThanOrEqualTo(0.01),
+  Schema.isLessThanOrEqualTo(1000),
+);
+export const TeamProfile = knowledgeStruct({
+  id: EntryId,
+  name: TaskRole.fields.name,
+  description: Schema.String.check(Schema.isMaxLength(500)),
+  isDefault: Schema.Boolean,
+  leadId: Schema.NullOr(EntryId),
+  strategy: Schema.Literals(["adaptive", "parallel", "sequence"]),
+  parallelism: TeamParallelism,
+  maxSteps: TeamStepLimit,
+  maxCostUsd: Schema.optionalKey(TeamCostLimit),
+  nativeParallel: Schema.Boolean,
+  members: Schema.Array(
+    knowledgeStruct({
+      roleId: EntryId,
+      assignment: TaskRole.fields.instructions,
+      required: Schema.Boolean,
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
+}).check(
+  Schema.makeFilter(
+    (team) => {
+      const ids = team.members.map((member) => member.roleId);
+      return (
+        (team.strategy !== "adaptive" || team.leadId !== null) &&
+        !ids.some((id) => id === team.leadId) &&
+        new Set(ids).size === ids.length &&
+        team.maxSteps >= ids.length + (team.leadId ? 2 : 0)
+      );
+    },
+    { expected: "distinct team roles, a lead for adaptive teams and enough steps" },
+  ),
+);
+export type TeamProfile = typeof TeamProfile.Type;
+export const TeamProfiles = Schema.Array(TeamProfile).check(Schema.isMaxLength(32));
+const teamDirectory = {
+  teams: Schema.optionalKey(TeamProfiles),
+  globalTeams: Schema.optionalKey(TeamProfiles),
+};
 export const AgentDirectoryInput = knowledgeStruct({
   projectId: Schema.optionalKey(KnowledgeProjectId),
 });
 export const AgentDirectory = knowledgeStruct({
+  ...teamDirectory,
   revision: Revision,
   local: TeamRoles,
   globals: TeamRoles,
@@ -160,6 +205,12 @@ export const AgentDirectoryWrite = knowledgeStruct({
   change: Schema.Union([
     knowledgeStruct({ type: Schema.Literal("save"), role: TaskRole }),
     knowledgeStruct({ type: Schema.Literal("remove"), roleId: EntryId }),
+    knowledgeStruct({
+      type: Schema.Literal("saveTeam"),
+      team: TeamProfile,
+      roles: Schema.optionalKey(TeamRoles),
+    }),
+    knowledgeStruct({ type: Schema.Literal("removeTeam"), teamId: EntryId }),
   ]),
 });
 export type AgentDirectoryWrite = typeof AgentDirectoryWrite.Type;
@@ -178,12 +229,11 @@ export const TaskParticipant = knowledgeStruct({
 });
 export type TaskParticipant = typeof TaskParticipant.Type;
 export const TaskTeamInput = knowledgeStruct({
+  team: Schema.optionalKey(TeamProfile),
   recipe: Schema.optionalKey(Schema.Literals(["quick", "standard", "ui", "complex", "council"])),
-  maxSteps: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(24))),
-  parallelism: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(4))),
-  maxCostUsd: Schema.optionalKey(
-    Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0.01), Schema.isLessThanOrEqualTo(1000)),
-  ),
+  maxSteps: Schema.optionalKey(TeamStepLimit),
+  parallelism: Schema.optionalKey(TeamParallelism),
+  maxCostUsd: Schema.optionalKey(TeamCostLimit),
   experience: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000))),
   projectId: KnowledgeProjectId,
   taskId: EntryId,
@@ -232,6 +282,7 @@ export const KnowledgeTodoTask = knowledgeStruct({
     ),
   ),
   ownerId: Schema.optionalKey(EntryId),
+  ownerTeamId: Schema.optionalKey(EntryId),
   reservations: Schema.optionalKey(
     Schema.Array(knowledgeStruct({ roleId: EntryId, messageId: TaskMessage, at: Timestamp })).check(
       Schema.isMaxLength(256),
@@ -326,6 +377,8 @@ export const KnowledgeEntryChanges = [
     fields: KnowledgeFields,
     attachments,
     ownerId: Schema.optionalKey(EntryId),
+    ownerTeamId: Schema.optionalKey(EntryId),
+    fromTeamRun: Schema.optionalKey(knowledgeStruct({ runId: TaskMessage, taskId: EntryId })),
   }),
   knowledgeStruct({
     type: Schema.Literal("update"),
@@ -354,8 +407,13 @@ export const KnowledgeChange = Schema.Union([
   }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("role"), role: TaskRole }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("removeRole"), roleId: EntryId }),
-  knowledgeStruct({ ...TaskKey, action: Schema.Literal("owner"), roleId: Schema.NullOr(EntryId) }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("archive"), archived: Schema.Boolean }),
+  knowledgeStruct({
+    ...TaskKey,
+    action: Schema.Literal("owner"),
+    roleId: Schema.NullOr(EntryId),
+    teamId: Schema.optionalKey(EntryId),
+  }),
   knowledgeStruct({
     ...TaskKey,
     action: Schema.Literal("reserve"),
@@ -425,6 +483,7 @@ export const KnowledgeChange = Schema.Union([
 export type KnowledgeChange = typeof KnowledgeChange.Type;
 
 export const KnowledgeSnapshot = knowledgeStruct({
+  ...teamDirectory,
   taskRoles: Schema.optionalKey(TeamRoles),
   globalTaskRoles: Schema.optionalKey(TeamRoles),
   revision: Revision,

@@ -17,6 +17,9 @@ import {
 import {
   AgentDirectory,
   AgentDirectoryWrite,
+  TeamProfiles,
+  type TeamProfile,
+  type TaskRole,
   KnowledgeChange,
   KnowledgeEntry,
   KnowledgeSnapshot,
@@ -29,7 +32,6 @@ import {
   type MemoryAgent,
   type ProjectId,
   type ProjectTaskSummary,
-  type TaskRole,
   type MemoryMaintenanceState,
   type WorkflowRun,
   ThreadId,
@@ -349,23 +351,32 @@ async function saveFile(file: string, data: unknown) {
 }
 
 const decodeGlobals = Schema.decodeUnknownSync(
-  Schema.fromJsonString(AgentDirectory.fields.globals),
+  Schema.fromJsonString(
+    Schema.Struct({ roles: AgentDirectory.fields.globals, teams: TeamProfiles }),
+  ),
 );
 const decodeAgentWrite = Schema.decodeUnknownSync(AgentDirectoryWrite);
-const globalFile = (stateDir: string) => Path.join(stateDir, "knowledge", "agents.json");
+const globalFile = (stateDir: string) => Path.join(stateDir, "knowledge", "teams.json");
 
-async function globalRoles(stateDir: string) {
+async function globalDirectory(stateDir: string) {
   const text = await readKnowledgeState(globalFile(stateDir));
-  return text ? decodeGlobals(text) : [];
+  return text ? decodeGlobals(text) : { roles: [], teams: [] };
 }
 
 function directory(stateDir: string, scope?: KnowledgeScope) {
   return Promise.all([
-    globalRoles(stateDir),
+    globalDirectory(stateDir),
     scope ? loadLocal(locations(scope).local) : empty,
-  ]).then(([globals, stored]) => {
+  ]).then(([{ roles: globals, teams: globalTeams }, stored]) => {
     const local = stored.snapshot.taskRoles ?? [];
-    return { globals, local, revision: digest([scope?.projectId, globals, local]) };
+    const teams = stored.snapshot.teams ?? [];
+    return {
+      globals,
+      local,
+      teams,
+      globalTeams,
+      revision: digest([scope?.projectId, globals, local, teams, globalTeams]),
+    };
   });
 }
 
@@ -380,6 +391,24 @@ function resolveOwners(entries: readonly KnowledgeEntry[], agents: readonly Task
     const { ownerId: _owner, ...task } = entry.task;
     return { ...entry, task };
   });
+}
+
+function usesRole(team: TeamProfile, id: string) {
+  return team.leadId === id || team.members.some((member) => member.roleId === id);
+}
+
+function checkTeamUsage(teams: readonly TeamProfile[] | undefined, id: string) {
+  if (teams?.some((team) => usesRole(team, id)))
+    throw new KnowledgeFailure("Remove this role from its teams first.");
+}
+
+function saveProfile<T extends TaskRole | TeamProfile>(records: T[], value: T) {
+  const index = records.findIndex((row) => row.id === value.id);
+  const name = value.name.trim();
+  if (records.some((row, i) => i !== index && row.name.trim().toLowerCase() === name.toLowerCase()))
+    throw new KnowledgeFailure("This name already exists in this scope.");
+  if (index === -1 && records.length >= 32) throw new KnowledgeFailure("Directory limit reached.");
+  records[index === -1 ? records.length : index] = { ...value, name };
 }
 
 export function writeAgentDirectory(
@@ -399,40 +428,82 @@ export function writeAgentDirectory(
     const current = await directory(stateDir, scope);
     if (current.revision !== revision)
       throw new KnowledgeFailure("The team changed. Refresh before saving.");
-    const roles = global ? current.globals : current.local;
-    const id = change.type === "save" ? change.role.id : change.roleId;
-    const exists = roles.some((role) => role.id === id);
-    const next = roles.filter((role) => role.id !== id);
-    if (change.type === "save") {
-      const name = change.role.name.trim();
-      if (next.some((role) => role.name.trim().toLowerCase() === name.toLowerCase()))
-        throw new KnowledgeFailure("An agent with this name already exists in this scope.");
-      if (next.length >= 32) throw new KnowledgeFailure("Agent limit reached.");
-      next.splice(exists ? roles.findIndex((role) => role.id === id) : next.length, 0, {
-        ...change.role,
-        name,
-      });
-    } else if (!exists) throw new KnowledgeFailure("Agent not found.");
+    const original = global ? current.globals : current.local;
+    const roles = [...original];
+    const teams = [...(global ? current.globalTeams : current.teams)];
+    switch (change.type) {
+      case "save":
+        saveProfile(roles, change.role);
+        break;
+      case "remove": {
+        const index = roles.findIndex((role) => role.id === change.roleId);
+        if (index < 0) throw new KnowledgeFailure("Agent not found.");
+        checkTeamUsage(teams, change.roleId);
+        roles.splice(index, 1);
+        break;
+      }
+      case "saveTeam": {
+        const { team } = change;
+        for (const role of change.roles ?? []) {
+          if (!usesRole(team, role.id) || roles.some((r) => r.id === role.id))
+            throw new KnowledgeFailure("Only new roles used by this team may be added.");
+          saveProfile(roles, role);
+        }
+        const available = new Set([...roles, ...(global ? [] : current.globals)].map((r) => r.id));
+        if (
+          (team.leadId && !available.has(team.leadId)) ||
+          team.members.some((m) => !available.has(m.roleId))
+        )
+          throw new KnowledgeFailure("Unknown role in this scope.");
+        if (team.isDefault) {
+          for (const [i, row] of teams.entries()) {
+            if (row.isDefault) teams[i] = { ...row, isDefault: false };
+          }
+        }
+        saveProfile(teams, team);
+        break;
+      }
+      case "removeTeam": {
+        const index = teams.findIndex((team) => team.id === change.teamId);
+        if (index < 0) throw new KnowledgeFailure("Team not found.");
+        teams.splice(index, 1);
+        break;
+      }
+    }
+    const newRoles = new Set(
+      roles.filter((role) => !original.some((r) => r.id === role.id)).map((r) => r.id),
+    );
+    const teamId = change.type === "saveTeam" ? change.team.id : undefined;
     if (global) {
       const file = globalFile(stateDir);
-      if (!exists) {
+      if (newRoles.size || teamId || change.type === "remove") {
         await Fs.mkdir(Path.dirname(file), { recursive: true, mode: 0o700 });
         for (const dir of await Fs.readdir(Path.dirname(file), { withFileTypes: true })) {
           if (!dir.isDirectory() || !/^[a-f0-9]{64}$/.test(dir.name)) continue;
           const stored = await loadLocal(Path.join(Path.dirname(file), dir.name, "knowledge.json"));
-          if (stored.snapshot.taskRoles?.some((r) => r.id === id))
+          if (stored.snapshot.taskRoles?.some((r) => newRoles.has(r.id)))
             throw new KnowledgeFailure("Conflicting agent ID.");
+          if (stored.snapshot.teams?.some((team) => team.id === teamId))
+            throw new KnowledgeFailure("Conflicting team ID.");
+          if (change.type === "remove") checkTeamUsage(stored.snapshot.teams, change.roleId);
         }
       }
-      if (localBytes(next) > 1024 * 1024)
+      if (localBytes({ roles, teams }) > 1024 * 1024)
         throw new KnowledgeFailure("Agent directory is too large.");
-      await saveFile(file, next);
+      await saveFile(file, { roles, teams });
     } else if (scope) {
-      if (current.globals.some((r) => r.id === id))
+      if (current.globals.some((r) => newRoles.has(r.id)))
         throw new KnowledgeFailure("Conflicting agent ID.");
+      if (current.globalTeams.some((team) => team.id === teamId))
+        throw new KnowledgeFailure("Conflicting team ID.");
       const path = locations(scope).local;
       const stored = await loadLocal(path);
-      const snapshot = { ...stored.snapshot, taskRoles: next, revision: NodeCrypto.randomUUID() };
+      const snapshot = {
+        ...stored.snapshot,
+        taskRoles: roles,
+        teams,
+        revision: NodeCrypto.randomUUID(),
+      };
       checkSnapshotSize(snapshot);
       await saveFile(path, fitStoredLocal({ ...stored, snapshot }, false));
     }
@@ -555,7 +626,7 @@ async function load(scope: KnowledgeScope) {
     loadLocal(paths.local),
     listKnowledgePlans(paths.privatePlans, remaining),
     listKnowledgePlans(paths.sharedPlans, remaining),
-    globalRoles(scope.stateDir),
+    globalDirectory(scope.stateDir),
   ]);
   const settings = local.snapshot;
   const [personal, repository] = await Promise.all([
@@ -593,10 +664,11 @@ async function load(scope: KnowledgeScope) {
   const ids = new Set(entries.map((entry) => entry.id));
   const snapshot: KnowledgeSnapshot = {
     ...settings,
-    ...(globals.length ? { globalTaskRoles: globals } : {}),
+    ...(globals.roles.length ? { globalTaskRoles: globals.roles } : {}),
+    ...(globals.teams.length ? { globalTeams: globals.teams } : {}),
     entries: resolveOwners(detachMissingPlans(entries), [
       ...(settings.taskRoles ?? []),
-      ...globals,
+      ...globals.roles,
     ]),
     pins: settings.pins.filter((pin) => ids.has(pin.entryId)),
   };
@@ -674,6 +746,7 @@ function updateTask(
       };
     }
     case "removeRole": {
+      checkTeamUsage(snapshot.teams, change.roleId);
       const taskRoles = roles.filter((r) => r.id !== change.roleId);
       return {
         ...snapshot,
@@ -682,7 +755,17 @@ function updateTask(
       };
     }
     case "owner": {
-      const { ownerId: _owner, ...others } = task;
+      const { ownerId: _owner, ownerTeamId: _team, ...others } = task;
+      if (change.teamId) {
+        if (
+          change.roleId ||
+          ![...(snapshot.teams ?? []), ...(snapshot.globalTeams ?? [])].some(
+            (team) => team.id === change.teamId,
+          )
+        )
+          throw new KnowledgeFailure("Unknown or ambiguous task team.");
+        return replace({ ...others, ownerTeamId: change.teamId });
+      }
       if (change.roleId === null) return replace(others);
       const role = allRoles.find((r) => r.id === change.roleId);
       if (!role) throw new KnowledgeFailure("Unknown task role.");
@@ -943,15 +1026,30 @@ function applyChange(
     const { kind, title } = change.fields;
     if (kind === "memory" && !snapshot.memoryEnabled)
       throw new KnowledgeFailure("Memory is disabled.");
-    const entry = newEntry(kind, title, author, NodeCrypto.randomUUID(), time);
+    const source = change.fromTeamRun;
+    if (source) {
+      if (author !== "user" || kind !== "todo" || change.attachments?.length)
+        throw new KnowledgeFailure("Only a user can convert a team run to a task.");
+      if (
+        entries.some(
+          (item) =>
+            item.id === source.taskId || item.task?.runs?.some((r) => r.id === source.runId),
+        )
+      )
+        throw new KnowledgeFailure("Workflow run already assigned to a task.");
+    }
+    const entry = newEntry(kind, title, author, source?.taskId ?? NodeCrypto.randomUUID(), time);
     const item = {
       ...entry,
       ...change.fields,
       title: title.trim(),
       ...(change.attachments?.length ? { task: { attachments: change.attachments } } : {}),
+      ...(source
+        ? { task: { runs: [{ id: source.runId, title: title.slice(0, 512), at: time }] } }
+        : {}),
     };
     const created = { ...snapshot, entries: [...entries, item] };
-    if (!change.ownerId) return created;
+    if (!change.ownerId && !change.ownerTeamId) return created;
     if (author !== "user") throw new KnowledgeFailure("Agent project knowledge access denied.");
     return updateTask(
       created,
@@ -960,7 +1058,8 @@ function applyChange(
         type: "task",
         id: entry.id,
         action: "owner",
-        roleId: change.ownerId,
+        roleId: change.ownerId ?? null,
+        ...(change.ownerTeamId ? { teamId: change.ownerTeamId } : {}),
       },
       time,
     );
@@ -1098,15 +1197,19 @@ export function readKnowledge(scope: KnowledgeScope): Promise<KnowledgeSnapshot>
 }
 
 export async function readTaskList(scope: KnowledgeScope): Promise<readonly ProjectTaskSummary[]> {
-  const { entries, taskRoles, globalTaskRoles } = await readKnowledge(scope);
+  const { entries, taskRoles, globalTaskRoles, teams, globalTeams } = await readKnowledge(scope);
+  const teamNames = new Map(
+    [...(teams ?? []), ...(globalTeams ?? [])].map((team) => [team.id, team.name]),
+  );
   const roles = new Map(
     [...(taskRoles ?? []), ...(globalTaskRoles ?? [])].map((r) => [r.id, r.name]),
   );
   const byId = indexEntries(entries);
   return entries.flatMap((entry) => {
     if (entry.kind !== "todo") return [];
-    const { archivedAt, submittedAt, executions, runs, ownerId, attachments } = entry.task ?? {};
-    const owner = ownerId && roles.get(ownerId);
+    const { archivedAt, submittedAt, executions, runs, ownerId, ownerTeamId, attachments } =
+      entry.task ?? {};
+    const owner = ownerTeamId ? teamNames.get(ownerTeamId) : ownerId && roles.get(ownerId);
     return [
       {
         id: entry.id,
@@ -1940,7 +2043,13 @@ export function writeKnowledge(
       .filter((entry) => !entry.personal && !(next.repositoryEnabled && portable(entry)))
       .map((entry) => (entry.kind === "plan" ? { ...entry, body: "" } : entry));
     privateEntries.push(...hidden);
-    const { memoryEnabled, pins, globalTaskRoles: _global, ...settings } = next;
+    const {
+      memoryEnabled,
+      pins,
+      globalTaskRoles: _global,
+      globalTeams: _globalTeams,
+      ...settings
+    } = next;
     const baseStored: Local = {
       snapshot: {
         memoryEnabled,

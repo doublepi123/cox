@@ -16,6 +16,7 @@ type Props = ReturnType<typeof useProjectKnowledge> &
   > & {
     tools: ReactNode;
     compose?: boolean | undefined;
+    composeTeam?: string | undefined;
     onComposed?: (() => void) | undefined;
     taskId: string | undefined;
     planId?: string | undefined;
@@ -70,6 +71,7 @@ export function ProjectTaskView(props: Props) {
         query={props.query}
         taskTools={props.tools}
         compose={props.compose}
+        composeTeam={props.composeTeam}
         onComposed={props.onComposed}
         onClose={props.onClose}
         taskId={documentId ? undefined : props.taskId}

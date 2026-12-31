@@ -16,7 +16,7 @@ const readReport = Schema.decodeUnknownOption(
     Schema.Struct({
       projectId: Schema.String,
       taskId: Schema.String,
-      recipe: Schema.Literals(["standard", "ui", "complex"]),
+      recipe: Schema.Literals(["standard", "ui", "complex", "team"]),
       accepted: Schema.Literal(true),
       lesson: Schema.String,
       evidence: Schema.String,
@@ -128,7 +128,7 @@ function terms(text: string) {
 }
 
 export function teamExperience(snapshot: KnowledgeSnapshot, team: TaskTeamInput) {
-  if (!team.recipe) return "";
+  if (!team.recipe && !team.team) return "";
   const query = terms(`${team.title} ${team.brief}`);
   const index = new Map(snapshot.entries.map((entry) => [entry.id, entry]));
   return snapshot.entries

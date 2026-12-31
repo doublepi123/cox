@@ -1121,6 +1121,7 @@ function RequiredMark() {
 
 export interface WorkflowFieldsProps {
   readonly schema: Schema.Json;
+  readonly teamLabels?: ReadonlyMap<string, string> | undefined;
   readonly draft: WorkflowInputDraft;
   readonly onChange: (draft: WorkflowInputDraft) => void;
   readonly problems?: readonly WorkflowFieldProblem[];
@@ -1130,6 +1131,7 @@ export interface WorkflowFieldsProps {
 
 export function WorkflowFields({
   schema,
+  teamLabels,
   draft,
   onChange,
   problems = [],
@@ -1183,10 +1185,14 @@ export function WorkflowFields({
   };
 
   const renderField = (
-    field: WorkflowFieldDescriptor,
+    descriptor: WorkflowFieldDescriptor,
     path: WorkflowFieldPath,
     options?: { readonly hideLabel?: boolean; readonly label?: string },
   ): ReactNode => {
+    const teams = path.length === 1 && path[0] === "teamId" ? teamLabels : undefined;
+    const field: WorkflowFieldDescriptor = teams
+      ? { ...descriptor, kind: "enum", values: [...teams.keys()] }
+      : descriptor;
     const hideLabel = options?.hideLabel === true;
     const label = options?.label ?? (field.title === "" ? gt("Value") : field.title);
     const id = fieldId(baseId, path);
@@ -1293,7 +1299,10 @@ export function WorkflowFields({
       case "enum": {
         const selected = field.values.findIndex((option) => option === value);
         const items = Object.fromEntries(
-          field.values.map((option, index) => [String(index), formatEnumValue(option)]),
+          field.values.map((option, index) => [
+            String(index),
+            teams?.get(String(option)) ?? formatEnumValue(option),
+          ]),
         );
         return (
           <div className="min-w-0 space-y-1.5">
@@ -1328,7 +1337,7 @@ export function WorkflowFields({
                     key={`${typeof option}:${formatEnumValue(option)}`}
                     value={String(index)}
                   >
-                    {formatEnumValue(option)}
+                    {items[String(index)]}
                   </SelectItem>
                 ))}
               </SelectPopup>

@@ -77,7 +77,7 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
   };
   const start = (team: TaskTeamInput, sent: () => void) =>
     void perform(async () => {
-      const signature = JSON.stringify([team, data.revision]);
+      const signature = JSON.stringify(team);
       if (attempt.current?.signature !== signature)
         attempt.current = { signature, key: randomUUID() };
       const { runId } = await call({
@@ -90,7 +90,7 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
       attempt.current = null;
       sent();
       onSent();
-      await record(runId, todo.title);
+      await record(runId, team.team ? `${team.team.name} · ${todo.title}` : todo.title);
     });
   const load = async () => {
     const { entries } = await call({ action: "catalog" });
@@ -140,7 +140,7 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
           ) : (
             <div className="grid min-w-0 gap-3 py-2">
               <TaskTeamForm
-                key={todo.id}
+                key={`${todo.id}:${todo.task?.ownerTeamId ?? ""}`}
                 {...inputs}
                 details={teamHistory}
                 busy={busy}

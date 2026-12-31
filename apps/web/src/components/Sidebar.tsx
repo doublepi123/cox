@@ -3966,7 +3966,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }}
                     >
                       <UsersIcon aria-hidden className="size-4 shrink-0" />
-                      <span>{t("Manage agents")}</span>
+                      <span>{t("Teams")}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 )}

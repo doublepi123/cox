@@ -63,7 +63,12 @@ export function UsageChannels({
     setManual(null);
     setPage(0);
   }
-  const sources = new Map(rows.map(({ channel }) => [channel.instanceId, channel.provider]));
+  const sources = new Map(
+    [...Map.groupBy(rows, ({ channel }) => channel.instanceId)].map(([id, group]) => {
+      const names = new Set(group.map((row) => row.instanceName ?? id));
+      return [id, { provider: group[0]?.channel.provider, label: [...names].join(" / ") }] as const;
+    }),
+  );
   const source = sources.has(selected) ? selected : "";
   const sort = manual ?? { column: metric, ascending: false };
   const services = new Map(rows.map(({ channel: c }) => [c.serviceId, c.serviceName]));
@@ -148,7 +153,7 @@ export function UsageChannels({
           </span>
         </div>
         {sources.size > 1 &&
-          (sources.size <= 3 && [...sources.keys()].join("").length <= 16 ? (
+          (sources.size <= 3 && [...sources.values()].map((s) => s.label).join("").length <= 16 ? (
             <div className="max-w-full overflow-x-auto">
               <ToggleGroup
                 aria-label={t("Channel source")}
@@ -158,7 +163,7 @@ export function UsageChannels({
                 }}
               >
                 <Toggle value=":">{t("All sources")}</Toggle>
-                {[...sources].map(([id, provider]) => (
+                {[...sources].map(([id, { provider, label }]) => (
                   <Toggle key={id} value={`:${id}`}>
                     <span
                       aria-hidden
@@ -169,7 +174,7 @@ export function UsageChannels({
                           : "currentColor",
                       }}
                     />
-                    {id}
+                    {label}
                   </Toggle>
                 ))}
               </ToggleGroup>
@@ -184,7 +189,7 @@ export function UsageChannels({
               <option value="">{t("All sources")}</option>
               {[...sources.keys()].toSorted().map((id) => (
                 <option key={id} value={id}>
-                  {id}
+                  {sources.get(id)?.label}
                 </option>
               ))}
             </select>

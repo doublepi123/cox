@@ -1,10 +1,16 @@
 import {
   TASK_TEAM_WORKFLOW,
+  ThreadId,
+  type EnvironmentId,
   type KnowledgeEntry,
+  type WorkflowStep,
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { Link } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useThreadShell } from "~/state/entities";
 import { useTranslation } from "~/i18n";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { SaveTaskResult } from "./SaveTaskResult";
@@ -25,7 +31,7 @@ const decodeResult = Schema.decodeUnknownOption(
     Schema.Struct({
       projectId: Schema.String,
       taskId: Schema.String,
-      recipe: Schema.Literals(["quick", "ui", "standard", "complex", "council"]),
+      recipe: Schema.Literals(["quick", "ui", "standard", "complex", "council", "team"]),
       accepted: Schema.NullOr(Schema.Boolean),
       evidence: Schema.String,
       lesson: Schema.String,
@@ -78,6 +84,42 @@ export function taskRunText(
     .join("\n\n");
 }
 
+function MemberStep({ step, environmentId }: { step: WorkflowStep; environmentId: EnvironmentId }) {
+  const { t, language } = useTranslation();
+  const local =
+    step.threadId && (!step.environmentId || step.environmentId === environmentId)
+      ? scopeThreadRef(environmentId, ThreadId.make(step.threadId))
+      : null;
+  const thread = useThreadShell(local);
+  const label = thread?.title.split(" · ")[0] || step.name;
+  const report =
+    step.said ??
+    (typeof step.result === "string"
+      ? step.result
+      : (step.detail ?? (step.result == null ? "" : JSON.stringify(step.result))));
+  return (
+    <details>
+      <summary className="min-h-11 cursor-pointer py-3 text-sm wrap-anywhere sm:min-h-7 sm:py-1">
+        {label} · {t(statusLabels[step.status])}
+      </summary>
+      {thread && !thread.deletedAt && (
+        <Link
+          className="inline-block py-2 text-sm text-muted-foreground underline underline-offset-2"
+          to="/$environmentId/$threadId"
+          params={{ environmentId, threadId: thread.id }}
+        >
+          {language === "zh" ? "查看执行会话" : "Open execution thread"}
+        </Link>
+      )}
+      {report && (
+        <p className="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere select-text">
+          {withoutMarker(report)}
+        </p>
+      )}
+    </details>
+  );
+}
+
 export function TaskTeamRuns({
   section,
   todo,
@@ -106,19 +148,7 @@ export function TaskTeamRuns({
         {detail?.steps
           .filter((s) => s.kind === "agent")
           .map((s) => (
-            <details key={s.name}>
-              <summary className="min-h-11 cursor-pointer py-3 text-sm sm:min-h-7 sm:py-1">
-                {s.name} · {t(statusLabels[s.status])}
-              </summary>
-              <p className="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere select-text">
-                {withoutMarker(
-                  s.said ??
-                    (typeof s.result === "string"
-                      ? s.result
-                      : (s.detail ?? JSON.stringify(s.result) ?? "")),
-                )}
-              </p>
-            </details>
+            <MemberStep key={s.name} step={s} environmentId={section.environmentId} />
           ))}
         {text && (
           <>

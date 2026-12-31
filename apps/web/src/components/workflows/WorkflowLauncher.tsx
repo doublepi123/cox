@@ -1,10 +1,11 @@
-import type {
-  EnvironmentId,
-  WorkflowInspection,
-  WorkflowRun,
-  WorkflowStudioEntry,
-  WorkflowStudioInput,
-  WorkflowStudioResult,
+import {
+  ProjectId,
+  type EnvironmentId,
+  type WorkflowInspection,
+  type WorkflowRun,
+  type WorkflowStudioEntry,
+  type WorkflowStudioInput,
+  type WorkflowStudioResult,
 } from "@t3tools/contracts";
 import type * as Schema from "effect/Schema";
 import { useNavigate } from "@tanstack/react-router";
@@ -14,7 +15,9 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import { useClientSettings } from "../../hooks/useSettings";
 import { useTranslation } from "../../i18n";
 import { randomUUID } from "../../lib/utils";
+import { useEnvironmentQuery } from "../../state/query";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
+import { agentDirectory, useKnowledgeReadPermission } from "../knowledge/useProjectKnowledge";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -34,6 +37,7 @@ import {
   WorkflowFields,
   createWorkflowDraft,
   workflowDraftPayload,
+  workflowFieldsOf,
   type WorkflowInputDraft,
 } from "./WorkflowFields";
 import { useWorkflowStudio } from "./useWorkflowStudio";
@@ -192,7 +196,50 @@ function WorkflowLauncherDialog({
     [draft, gt, resolved],
   );
   const problems = current?.problems ?? [];
-  const canRun = resolved !== null && draft !== null && !loading && loadError === null;
+  const teamInput =
+    resolved &&
+    workflowFieldsOf(resolved.entry.schema)?.fields.some(
+      (field) =>
+        field.key === "teamId" &&
+        field.required &&
+        field.kind === "text" &&
+        field.title === "Saved team",
+    );
+  const projectId = teamInput ? resolved?.entry.projectId : undefined;
+  const readable = useKnowledgeReadPermission(environmentId);
+  const directory = useEnvironmentQuery(
+    projectId && allowed && readable
+      ? agentDirectory({ environmentId, input: { projectId: ProjectId.make(projectId) } })
+      : null,
+  );
+  const teamLabels = teamInput ? new Map<string, string>() : undefined;
+  for (const team of directory.data?.teams ?? []) {
+    teamLabels?.set(team.id, `${team.name} · ${gt("Project")}`);
+  }
+  for (const team of directory.data?.globalTeams ?? []) {
+    if (teamLabels?.has(team.id)) teamLabels.delete(team.id);
+    else teamLabels?.set(team.id, `${team.name} · ${gt("Global")}`);
+  }
+  const selectedTeam =
+    current?.value && typeof current.value === "object" && "teamId" in current.value
+      ? current.value.teamId
+      : undefined;
+  const teamProblem = !teamLabels
+    ? null
+    : !projectId
+      ? gt("Saved teams require a project workflow.")
+      : !readable
+        ? gt("You do not have permission to read project knowledge.")
+        : directory.error
+          ? gt("Could not load saved teams.")
+          : !directory.data
+            ? gt("Loading…")
+            : !teamLabels.size
+              ? gt("No saved teams are available for this project.")
+              : typeof selectedTeam !== "string" || !teamLabels.has(selectedTeam)
+                ? gt("Choose a saved team.")
+                : null;
+  const canRun = resolved !== null && draft !== null && !loading && !loadError && !teamProblem;
   const runLabel = run === undefined ? gt("Run") : gt("Run again");
   const titleName = shownEntry?.name ?? run?.workflow ?? "";
   const shownVersion = resolved?.entry.version ?? entry?.version ?? run?.version;
@@ -233,7 +280,7 @@ function WorkflowLauncherDialog({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || resolved === null || draft === null || current === null) return;
+    if (submitting || !canRun || resolved === null || draft === null || current === null) return;
     setAttempted(true);
     setSubmitError(null);
     if (!allowed || current.problems.length > 0) {
@@ -387,6 +434,7 @@ function WorkflowLauncherDialog({
                 <WorkflowFields
                   key={`${resolved.entry.name}:${resolved.entry.version}:${resolved.entry.fingerprint}`}
                   schema={resolved.entry.schema}
+                  teamLabels={teamLabels}
                   draft={draft}
                   onChange={(next) => {
                     setDraft(next);
@@ -397,6 +445,11 @@ function WorkflowLauncherDialog({
                   idPrefix={`${id}-workflow`}
                 />
               )}
+              {teamProblem && allowed ? (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {teamProblem}
+                </p>
+              ) : null}
               {availablePhases.length > 0 ? (
                 <fieldset className="min-w-0 space-y-1.5" disabled={submitting}>
                   <legend className="text-sm font-medium">{gt("Pause before these phases")}</legend>

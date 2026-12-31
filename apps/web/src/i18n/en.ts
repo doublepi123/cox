@@ -68,7 +68,7 @@ export const en = {
   "Retry linking only": "Retry linking only",
   "Remove this project role?": "Remove this project role?",
   "Task owner": "Task owner",
-  "Add a team member in Manage agents first.": "Add a team member in Manage agents first.",
+  "Add a role in Teams first.": "Add a role in Teams first.",
   "An agent with this name already exists in this scope.":
     "An agent with this name already exists in this scope.",
   "Agent not found.": "Agent not found.",
@@ -88,7 +88,17 @@ export const en = {
   "Unassign this agent and wait for pending requests before removing it.":
     "Unassign this agent and wait for pending requests before removing it.",
   "The team changed. Refresh before saving.": "The team changed. Refresh before saving.",
-  "Manage agents": "Manage agents",
+  Teams: "Teams",
+  "Saved teams require a project workflow.": "Saved teams require a project workflow.",
+  "Could not load saved teams.": "Could not load saved teams.",
+  "No saved teams are available for this project.":
+    "No saved teams are available for this project.",
+  "Choose a saved team.": "Choose a saved team.",
+  "Remove this role from its teams first.": "Remove this role from its teams first.",
+  "This name already exists in this scope.": "This name already exists in this scope.",
+  "Team exceeds this thread's permission or plan mode.":
+    "Team exceeds this thread's permission or plan mode.",
+  "Thread unavailable for this project.": "Thread unavailable for this project.",
   "Project unavailable": "Project unavailable",
   "Go to tasks": "Go to tasks",
   "Drafting agent": "Drafting agent",
@@ -207,7 +217,6 @@ export const en = {
   "Global agents": "Global agents",
   "Choose an agent or provider": "Choose an agent or provider",
   "Task attachments": "Task attachments",
-  "Agent management": "Agent management",
   "Project roles": "Project roles",
   "Role instructions": "Role instructions",
   "Project default": "Project default",

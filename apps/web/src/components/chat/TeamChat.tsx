@@ -1,0 +1,114 @@
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { UsersRoundIcon } from "lucide-react";
+import { createContext, lazy, Suspense, use, useState, type ReactNode } from "react";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useTranslation } from "~/i18n";
+import { useTaskWritePermission } from "../knowledge/useProjectKnowledge";
+import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
+import { WorkflowChat, type WorkflowChatProps } from "../workflows/WorkflowChat";
+
+const TeamDispatchDialog = lazy(() => import("./TeamDispatchDialog"));
+
+export type TeamDraft = {
+  prompt: string;
+  target?: string;
+  context?: string;
+  taskId?: string;
+  blocked?: string;
+  sent?: () => void;
+};
+
+type Scope = { environmentId: EnvironmentId; projectId: ProjectId; threadId: ThreadId };
+const TeamContext = createContext<{
+  open: (draft: TeamDraft) => void;
+  pinned: string;
+  unpin: () => void;
+} | null>(null);
+const Revision = createContext(0);
+
+export function useTeamChat() {
+  return use(TeamContext);
+}
+
+export function TeamWorkflowChat(props: WorkflowChatProps) {
+  const revision = use(Revision);
+  return <WorkflowChat key={revision} {...props} />;
+}
+
+export function TeamChatProvider({
+  environmentId,
+  projectId,
+  threadId,
+  enabled,
+  planning,
+  children,
+}: Scope & { enabled: boolean; planning: boolean; children: ReactNode }) {
+  const scope = JSON.stringify([environmentId, projectId, threadId]);
+  const [pinned, setPinned] = useLocalStorage(`cox:chat-team:${scope}`, "", Schema.String);
+  const [draft, setDraft] = useState<(TeamDraft & { scope: string }) | null>(null);
+  const [revision, setRevision] = useState(0);
+  const studio = useWorkflowStudio(environmentId);
+  const writable = useTaskWritePermission(environmentId);
+  const available = enabled && writable && studio.allowed;
+  if (draft && (!available || draft.scope !== scope)) setDraft(null);
+  return (
+    <TeamContext
+      value={
+        available
+          ? { pinned, unpin: () => setPinned(""), open: (input) => setDraft({ ...input, scope }) }
+          : null
+      }
+    >
+      <Revision value={revision}>{children}</Revision>
+      {available && draft?.scope === scope && (
+        <Suspense fallback={null}>
+          <TeamDispatchDialog
+            key={scope}
+            environmentId={environmentId}
+            projectId={projectId}
+            threadId={threadId}
+            planning={planning}
+            draft={draft}
+            pinned={pinned}
+            call={studio.call}
+            onStarted={(target) => {
+              setPinned(target);
+              setRevision((current) => current + 1);
+              draft.sent?.();
+            }}
+            onClose={() => setDraft((current) => (current === draft ? null : current))}
+          />
+        </Suspense>
+      )}
+    </TeamContext>
+  );
+}
+
+export function TransferToTeam({ text, onOpen }: { text: string; onOpen?: () => void }) {
+  const chat = useTeamChat();
+  const { language } = useTranslation();
+  if (!chat || !text.trim()) return null;
+  const label = language === "zh" ? "转交给团队或成员" : "Send to a team or member";
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          variant={onOpen ? "glass" : "ghost-muted"}
+          size="xs"
+          aria-label={label}
+          onClick={() => {
+            chat.open({ prompt: "", context: text });
+            onOpen?.();
+          }}
+        />
+      }
+      label={label}
+    >
+      <UsersRoundIcon className="size-3.5" />
+    </SharedTooltipTrigger>
+  );
+}

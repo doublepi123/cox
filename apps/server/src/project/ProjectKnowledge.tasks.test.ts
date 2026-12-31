@@ -460,6 +460,203 @@ describe("project todo task authorization and dependencies", () => {
       "changed",
     );
   });
+  it("installs a team atomically, isolates project roles and checks saved dispatch limits", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const { stateDir, projectId } = scope;
+    const role = {
+      id: "38be4097-86f2-4c82-8b07-7777d2277992",
+      name: "Developer",
+      instructions: "Implement",
+      concurrency: 3,
+      runtimeMode: "auto",
+      worktree: false,
+      budget: null,
+      shortcuts: [],
+      skills: "all",
+      model: { instanceId: ProviderInstanceId.make("codex"), model: "primary" },
+    } as const;
+    const team = {
+      id: "dfea23c8-2b48-40a6-b106-be52ed465693",
+      name: "Product",
+      description: "Delivery",
+      leadId: null,
+      members: [{ roleId: role.id, assignment: "Fix", required: true }],
+      strategy: "parallel",
+      parallelism: 2,
+      maxSteps: 4,
+      nativeParallel: false,
+      isDefault: true,
+    } as const;
+    const edit = async (
+      change: Parameters<typeof writeAgentDirectory>[1]["change"],
+      placement: "project" | "global" = "project",
+    ) =>
+      writeAgentDirectory(
+        stateDir,
+        {
+          projectId,
+          revision: (await readAgentDirectory(stateDir, scope)).revision,
+          scope: placement,
+          change,
+        },
+        scope,
+      );
+    await expect(
+      edit({
+        type: "saveTeam",
+        team: { ...team, members: [...team.members, ...team.members] },
+        roles: [role],
+      }),
+    ).rejects.toThrow();
+    await expect(
+      edit({
+        type: "saveTeam",
+        team: { ...team, strategy: "adaptive", leadId: role.id },
+        roles: [role],
+      }),
+    ).rejects.toThrow();
+    expect((await readAgentDirectory(stateDir, scope)).local).toEqual([]);
+    await edit({ type: "saveTeam", team, roles: [role] });
+    await expect(edit({ type: "remove", roleId: role.id })).rejects.toThrow("teams first");
+    const other = { ...team, id: "4dcd3162-81f4-4f34-a923-cc7d53ad79fc", name: "Other" };
+    await expect(edit({ type: "saveTeam", team: other }, "global")).rejects.toThrow("Unknown role");
+    await edit({ type: "saveTeam", team: other });
+    const data = await readKnowledge(scope);
+    expect(data.teams).toEqual([{ ...team, isDefault: false }, other]);
+    const run: TaskTeamInput = {
+      team: other,
+      projectId,
+      taskId: "fdea23c8-2b48-40a6-b106-be52ed465693",
+      title: "Repair",
+      brief: "Repair",
+      participants: [{ ...role, role: role.instructions, assignment: "Fix" }],
+      lead: null,
+      mode: "parallel",
+      parallelism: 2,
+      maxSteps: 4,
+    };
+    expect(taskTeamReady(data, run, data.revision)).toBe(false);
+    expect(taskTeamReady(data, run, data.revision, true)).toBe(true);
+    const created = await save(scope, {
+      type: "create",
+      fields: { kind: "todo", title: "Repair" },
+      ownerTeamId: other.id,
+    });
+    const task = find(created, "Repair");
+    expect((await readTaskList(scope))[0]?.owner).toBe(other.name);
+    const bound = { ...run, taskId: task.id };
+    expect(taskTeamReady(created, bound, created.revision)).toBe(true);
+    expect(taskTeamReady(created, bound, created.revision, true)).toBe(false);
+    const reassigned = await save(scope, {
+      type: "task",
+      action: "owner",
+      id: task.id,
+      roleId: role.id,
+    });
+    expect(find(reassigned, "Repair").task?.ownerTeamId).toBeUndefined();
+    expect((await readTaskList(scope))[0]?.owner).toBe(role.name);
+    await expect(
+      save(scope, {
+        type: "task",
+        action: "owner",
+        id: task.id,
+        teamId: other.id,
+        roleId: role.id,
+      }),
+    ).rejects.toThrow("ambiguous");
+    for (const change of [
+      { parallelism: 3 },
+      { maxSteps: 20 },
+      { team: { ...other, nativeParallel: true } },
+      { participants: run.participants.map((p) => ({ ...p, assignment: "Unapproved" })) },
+    ])
+      expect(taskTeamReady(data, { ...run, ...change }, data.revision, true)).toBe(false);
+    await edit({ type: "removeTeam", teamId: other.id });
+    expect((await readKnowledge(scope)).taskRoles).toEqual([role]);
+    const stale = await readKnowledge(scope);
+    expect(taskTeamReady(stale, run, stale.revision, true)).toBe(false);
+  });
+
+  it("converts a temporary run in one write and refuses duplicate or agent-origin conversions", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const taskId = "f80f224d-341e-485f-b80c-ea06f9cb1fdf";
+    const change = {
+      type: "create",
+      fields: { kind: "todo", title: "Follow up", threadId: ThreadId.make("initial") },
+      fromTeamRun: { taskId, runId: "original" },
+    } as const;
+    await expect(save(scope, change, "agent")).rejects.toThrow("Only a user");
+    const created = await save(scope, change);
+    expect(created.entries).toMatchObject([{ id: taskId, task: { runs: [{ id: "original" }] } }]);
+    await expect(save(scope, change)).rejects.toThrow("already assigned");
+    expect(await readTaskList(scope)).toHaveLength(1);
+  });
+
+  it("protects global roles used in project teams and never persists global teams in project settings", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const { stateDir, projectId } = scope;
+    const role = {
+      id: "ce7ec10c-40d6-4baf-bfe5-2289b10c70c4",
+      name: "QA",
+      model: null,
+      instructions: "Check",
+      runtimeMode: "approval-required",
+      concurrency: 1,
+      skills: [],
+      shortcuts: [],
+      worktree: false,
+      budget: null,
+    } as const;
+    const team = {
+      id: "cf3a7792-c138-4443-bcc5-28f8b0fb38cc",
+      name: "QA",
+      description: "Checks",
+      leadId: null,
+      members: [{ roleId: role.id, assignment: "Test", required: true }],
+      isDefault: false,
+      strategy: "sequence",
+      parallelism: 1,
+      maxSteps: 2,
+      nativeParallel: false,
+    } as const;
+    const saved = await writeAgentDirectory(stateDir, {
+      scope: "global",
+      revision: (await readAgentDirectory(stateDir)).revision,
+      change: { type: "saveTeam", team, roles: [role] },
+    });
+    await save(scope, { type: "create", fields: { kind: "todo", title: "Check" } });
+    const local = { ...team, id: "f80f224d-341e-485f-b80c-ea06f9cb1fdf" };
+    await writeAgentDirectory(
+      stateDir,
+      {
+        scope: "project",
+        projectId,
+        revision: (await readAgentDirectory(stateDir, scope)).revision,
+        change: { type: "saveTeam", team: local },
+      },
+      scope,
+    );
+    const next = await writeAgentDirectory(stateDir, {
+      scope: "global",
+      revision: saved.revision,
+      change: { type: "removeTeam", teamId: team.id },
+    });
+    expect((await readKnowledge(scope)).globalTeams).toBeUndefined();
+    await expect(
+      writeAgentDirectory(stateDir, {
+        scope: "global",
+        revision: next.revision,
+        change: { type: "remove", roleId: role.id },
+      }),
+    ).rejects.toThrow("teams first");
+  });
+
   it("allows ranked saved candidates but refuses unauthorized team instructions and models", async ({
     onTestFinished,
   }) => {

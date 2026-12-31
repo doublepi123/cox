@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 
 export interface ChannelRow {
+  readonly instanceName?: string | undefined;
   readonly environment: { readonly environmentId: string; readonly label: string };
   readonly channel: UsageModelChannel;
 }
@@ -139,11 +140,12 @@ export function matchingChannels(
 ) {
   const { source, query } = filter;
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return rows.filter(({ environment, channel: c }) => {
+  return rows.filter(({ environment, channel: c, instanceName }) => {
     if (source && c.instanceId !== source) return false;
     if (!terms.length) return true;
     const text = [
       environment.label,
+      instanceName,
       c.instanceId,
       c.serviceName,
       c.channelName,

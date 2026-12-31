@@ -5,6 +5,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type TaskRole,
+  type TeamProfile,
 } from "@t3tools/contracts";
 import { useContext, useRef, useState } from "react";
 import { useTranslation } from "~/i18n";
@@ -78,6 +79,8 @@ export function useAgentDirectory(environmentId: EnvironmentId, projectId: Proje
   return {
     local: view.data?.local ?? [],
     globals: view.data?.globals ?? [],
+    teams: view.data?.teams ?? [],
+    globalTeams: view.data?.globalTeams ?? [],
     revision: view.data?.revision ?? "",
     loading: readable && !view.data && !view.error,
     error: readable ? view.error : t("You do not have permission to read project knowledge."),
@@ -85,15 +88,20 @@ export function useAgentDirectory(environmentId: EnvironmentId, projectId: Proje
     canWrite,
     canWriteGlobal: canWrite && settings,
     refresh: view.refresh,
-    install: (roles: readonly TaskRole[], revision: string) =>
-      write(
-        "global",
-        revision,
-        roles.map((role) => ({ type: "save", role })),
-      ),
     save: (role: TaskRole, scope: AgentDirectoryWrite["scope"], revision: string) =>
       write(scope, revision, [{ type: "save", role }]),
     remove: (role: TaskRole, scope: AgentDirectoryWrite["scope"], revision: string) =>
       write(scope, revision, [{ type: "remove", roleId: role.id }]),
+    saveTeam: (
+      team: TeamProfile,
+      scope: AgentDirectoryWrite["scope"],
+      revision: string,
+      roles?: readonly TaskRole[],
+    ) =>
+      write(scope, revision, [
+        roles?.length ? { type: "saveTeam", team, roles } : { type: "saveTeam", team },
+      ]),
+    removeTeam: (teamId: string, scope: AgentDirectoryWrite["scope"], revision: string) =>
+      write(scope, revision, [{ type: "removeTeam", teamId }]),
   };
 }

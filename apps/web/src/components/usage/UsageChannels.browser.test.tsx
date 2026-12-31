@@ -59,6 +59,25 @@ function reasonCounts(scope: Element) {
   );
 }
 
+it.each([390, 1200])(
+  "filters by instance while showing its configured name at %i px",
+  async (width) => {
+    using _language = englishLanguage();
+    await using _viewport = await viewport(width);
+    const local = { ...channel(2), instanceName: "Codex" };
+    await using _screen = await render(
+      <UsageChannels rows={[channel(1), local]} metric="tokens" multipleEnvironments={false} />,
+    );
+    expect(document.body.textContent).not.toContain("codex_2");
+    await page.getByRole("button", { name: "Codex", exact: true }).click();
+    expect(document.querySelectorAll("tbody")).toHaveLength(1);
+    await page.getByRole("button", { name: /Pool 2 · Codex/ }).click();
+    expect(document.querySelector("tbody")?.textContent).toContain("Codex / shared / id-2");
+    await page.getByRole("searchbox").fill("codex_2");
+    expect(document.querySelectorAll("tbody")).toHaveLength(1);
+  },
+);
+
 it("keeps post-completion interruptions out of strict successes without implying upstream errors", async () => {
   using _language = englishLanguage();
   await using _viewport = await viewport(390);

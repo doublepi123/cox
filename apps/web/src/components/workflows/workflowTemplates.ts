@@ -349,6 +349,7 @@ workflow(
 Body primitives (call with yield*):
 - step(name, { returns, retry? }, effect): journaled code step; failure pauses the run. step.try returns { outcome: "done", value } or { outcome: "failed", reason }.
 - agent(name, { brief, project? | thread?, returns?, model?, timeout?, quiet?, title? }): starts or continues a thread; returns { value, thread }. agent.try returns failure as data. Omit model to follow the project default. Use thread from an earlier agent step to continue it, and omit project, environment, model, title, workspace, runtimeMode and interactionMode on that continuation: the thread keeps how it started.
+- Only when requested, in a registered project workflow, add teamId: Cox.TeamId to the payload's top-level Schema.Struct for a saved-team picker. Use yield* Cox.teamAgent("review", { teamId: payload.teamId, specialty: "reviewer", brief: "Review the change." }) for a supervised agent step. Select exactly one specialty or roleId from the team; returns and timeout are optional. The result is { value, thread }. Do not pass project, model or permission overrides. Fixed workflows should keep using agent.
 - ask(name, { title, choices, kind?, data?, links?, timeout? }): asks a person; returns Option<{ choice, reason? }>; None on timeout. Check Option.isNone(answer) before reading answer.value.
 - wait(name, { returns, timeout?, channel? }): waits for a signal; returns Option<A>.
 - sleep(name, duration): durable sleep such as "1 hour" or "2 days".

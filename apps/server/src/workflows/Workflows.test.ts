@@ -69,6 +69,7 @@ import { noteReference } from "./runReferences.ts";
 import { agent, ask, settleTurn } from "./workflowAgent.ts";
 import { isTaskFileSelection, taskTeamWorkflow } from "./TaskTeamWorkflow.ts";
 import { managedTeamCases } from "./ManagedTeam.testCases.ts";
+import { savedTeamCases } from "./SavedTeam.testCases.ts";
 import { teamDeliveryCase } from "./TeamDelivery.testCases.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
@@ -2929,6 +2930,7 @@ const runTeamDelivery = (input: unknown, provider: WorkflowAgents["Service"]) =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped, Effect.orDie);
 
 managedTeamCases(runTeamDelivery);
+savedTeamCases(runTeamDelivery);
 teamDeliveryCase(runTeamDelivery);
 
 it.effect(

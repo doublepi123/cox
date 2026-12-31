@@ -23,6 +23,7 @@ import {
   useAssistantMessageText,
 } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { TransferToTeam } from "./TeamChat";
 import { AnswerImageButton } from "./AnswerImageButton";
 import { SaveKnowledgeButton } from "../knowledge/SaveKnowledgeButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -241,6 +242,7 @@ function AssistantMessageMeta({
             skills={ctx.skills}
           />
           <SaveKnowledgeButton variant="message" messageId={message.id} body={message.text} />
+          <TransferToTeam text={message.text} />
         </>
       ) : null}
       {projectedItem?.item.type === "assistant_message" ? (

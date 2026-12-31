@@ -1,0 +1,301 @@
+import {
+  WS_METHODS,
+  TASK_TEAM_WORKFLOW,
+  type KnowledgeSnapshot,
+  type WorkflowRun,
+  type WorkflowStudioInput,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { expect, it } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import { CODEX_PROVIDER, dispatchedCommands } from "../../../test/fakeEnvironment";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  openWorkflowApp,
+  PROJECT_ID,
+  threadWithHistory,
+} from "../../../test/workflowApp";
+import { setLanguagePreference } from "~/i18n";
+
+function english() {
+  setLanguagePreference("en");
+  return { [Symbol.dispose]: () => setLanguagePreference("system") };
+}
+
+const roleId = "e956b6e6-33a2-476b-9956-5de8e4418d0a";
+const taskId = "7ae88eca-fb84-438c-9f56-50739a06fea8";
+const at = "2026-01-01T00:00:00Z";
+const data: KnowledgeSnapshot = {
+  revision: "a",
+  taskRoles: [
+    {
+      id: roleId,
+      name: "Reviewer",
+      instructions: "",
+      model: null,
+      runtimeMode: "approval-required",
+      worktree: false,
+      concurrency: 1,
+      budget: null,
+      skills: [],
+      shortcuts: [],
+    },
+  ],
+  teams: [
+    {
+      id: "4ac97f7f-175d-4d25-9e3f-8d853783ad05",
+      name: "Review team",
+      isDefault: true,
+      description: "Check patches",
+      leadId: null,
+      members: [{ roleId, assignment: "", required: true }],
+      strategy: "sequence",
+      parallelism: 1,
+      maxSteps: 2,
+      nativeParallel: false,
+    },
+  ],
+  entries: [
+    {
+      id: taskId,
+      title: "Fix a typo",
+      body: "",
+      kind: "todo",
+      done: false,
+      author: "user",
+      source: null,
+      category: "",
+      priority: "normal",
+      createdAt: at,
+      updatedAt: at,
+      planId: null,
+      threadId: null,
+      dependsOn: [],
+      comments: [],
+      personal: false,
+      shared: false,
+    },
+  ],
+  pins: [],
+  memoryEnabled: false,
+  repositoryEnabled: false,
+  toolsEnabled: true,
+};
+
+const button = (name: string) => page.getByRole("button", { name, exact: true });
+const route = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
+
+it("turns a temporary team report into a task without dispatching again or copying internal markers", async () => {
+  using _locale = english();
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  const writes: unknown[] = [];
+  using _write = answerRpc(WS_METHODS.projectsKnowledgeWrite, (payload: unknown) => {
+    writes.push(payload);
+    return Effect.succeed(data);
+  });
+  const threadId = "team-report";
+  const run: WorkflowRun = {
+    runId: "report",
+    title: "Review patch",
+    workflow: TASK_TEAM_WORKFLOW,
+    version: 1,
+    startedAt: at,
+    updatedAt: at,
+    endedAt: at,
+    status: "completed",
+    pauses: 0,
+    detail: null,
+    retired: false,
+    resumesAt: null,
+    parentRunId: null,
+    parentStep: null,
+    result: 'All checks passed.\nCOX_TEAM_RESULT:{"accepted":true}',
+  };
+  const temporary = "fa0589b5-9713-40cb-a13d-563eaf80e910";
+  const calls: string[] = [];
+  await using _app = await openWorkflowApp({
+    threads: [threadWithHistory(threadId, 1)],
+    route: route(threadId),
+    snapshot: { workflows: [], runs: [run], questions: [] },
+    detail: () => ({ run, steps: [], references: [] }),
+    studio: (input) => {
+      calls.push(input.action);
+      if (input.action === "thread") return { runs: [run] };
+      if (input.action === "inspect")
+        return {
+          inspection: {
+            threadId,
+            origin: "manual",
+            logs: [],
+            input: {
+              projectId: PROJECT_ID,
+              taskId: temporary,
+              title: run.title,
+              brief: "Review only",
+              mode: "sequence",
+              lead: null,
+              participants: [
+                {
+                  id: roleId,
+                  name: "Reviewer",
+                  role: "Review",
+                  assignment: "Review only",
+                  skills: [],
+                  worktree: false,
+                  concurrency: 1,
+                  model: { instanceId: "codex", model: "test" },
+                  runtimeMode: "approval-required",
+                },
+              ],
+            },
+          },
+        };
+      return {};
+    },
+  });
+  await button("Complete report").click();
+  const dialog = page.getByRole("dialog", { name: "Workflow report: Review patch" });
+  await expect.element(dialog).toMatchTextContent(/All checks passed/u);
+  expect(dialog.element().textContent).not.toContain("COX_TEAM_RESULT");
+  await button("Convert to task").click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({
+    change: {
+      type: "create",
+      fields: { kind: "todo", title: run.title, body: "Review only", threadId },
+      fromTeamRun: { taskId: temporary, runId: "report" },
+    },
+  });
+  expect(calls.filter((a) => a === "chatTeam" || a === "taskTeam")).toEqual([]);
+});
+
+it("routes a member mention through confirmation, retaining the draft after a rejected launch", async () => {
+  using _locale = english();
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  const threadId = "member-chat";
+  const calls: WorkflowStudioInput[] = [];
+  let queries = 0;
+  await using _app = await openWorkflowApp({
+    route: route(threadId),
+    threads: [threadWithHistory(threadId, 1)],
+    providers: [CODEX_PROVIDER],
+    studio: (input) => {
+      if (input.action === "thread") queries++;
+      if (input.action !== "chatTeam") return {};
+      calls.push(input);
+      if (calls.length === 1) throw new Error("Role exceeds chat permissions");
+      return { runId: "run-a" };
+    },
+  });
+  const editor = page.getByRole("textbox", { name: `Message Thread ${threadId}`, exact: true });
+  await editor.click();
+  const original = editor.element();
+  await userEvent.keyboard("@member Review this patch{Enter}");
+  await expect.element(button("Dispatch")).toBeEnabled();
+  expect(calls).toHaveLength(0);
+  await button("Dispatch").click();
+  await expect.element(page.getByText(/Role exceeds chat permissions/)).toBeVisible();
+  expect(original.textContent).toContain("Review this patch");
+  await button("Dispatch").click();
+  await expect.poll(() => queries).toBeGreaterThan(1);
+  expect(calls).toHaveLength(2);
+  expect(calls[0]).toEqual(calls[1]);
+  expect(calls[0]).toMatchObject({
+    action: "chatTeam",
+    threadId,
+    team: {
+      projectId: PROJECT_ID,
+      mode: "sequence",
+      lead: null,
+      participants: [{ id: roleId }],
+      brief: "Review this patch",
+    },
+  });
+  expect(calls[0]).not.toHaveProperty("team.team");
+  expect(calls[0]).not.toHaveProperty("team.recipe");
+  expect(calls[0]).not.toHaveProperty("team.maxSteps");
+  await expect.element(editor).not.toHaveTextContent("Review this patch");
+  expect(dispatchedCommands()).not.toContainEqual(
+    expect.objectContaining({ type: "message.dispatch" }),
+  );
+});
+
+it("transfers only one selected answer and links the team run without restarting it", async () => {
+  using _locale = english();
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  const writes: unknown[] = [];
+  using _write = answerRpc(WS_METHODS.projectsKnowledgeWrite, (input: unknown) => {
+    writes.push(input);
+    return Effect.succeed(data);
+  });
+  const threadId = "team-chat";
+  const calls: WorkflowStudioInput[] = [];
+  await using _app = await openWorkflowApp({
+    route: route(threadId),
+    threads: [threadWithHistory(threadId, 1)],
+    providers: [CODEX_PROVIDER],
+    width: 390,
+    height: 844,
+    studio: (input) => {
+      if (input.action !== "taskTeam") return {};
+      calls.push(input);
+      return { runId: "run-b" };
+    },
+  });
+  await button("Send to a team or member").last().click();
+  const context = page.getByRole("textbox", { name: "Selected history (reference only)" });
+  await expect.element(context).toBeVisible();
+  expect((context.element() as HTMLTextAreaElement).value).toContain(`Answer 0 for ${threadId}.`);
+  await context.fill(`Answer 0 for ${threadId}.`);
+  await page.getByRole("textbox", { name: "Task message" }).fill("Verify this");
+  await page.getByRole("combobox", { name: "Link task" }).selectOptions(taskId);
+  await expect
+    .element(page.getByText(/Supervised members may request command approval/))
+    .toBeVisible();
+  await button("Dispatch").click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({
+    action: "taskTeam",
+    threadId,
+    team: {
+      taskId,
+      team: { name: "Review team" },
+      participants: [{ id: roleId, runtimeMode: "approval-required" }],
+      brief: `Verify this\n\nSelected history (reference only)\nAnswer 0 for ${threadId}.`,
+    },
+  });
+});
+
+it("opens a named role only on deliberate menu selection and leaves ordinary chat usable", async () => {
+  using _locale = english();
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  const threadId = "named-chat";
+  const calls: WorkflowStudioInput[] = [];
+  await using _app = await openWorkflowApp({
+    route: route(threadId),
+    threads: [threadWithHistory(threadId, 1)],
+    providers: [CODEX_PROVIDER],
+    studio: (input) => {
+      if (input.action === "chatTeam" || input.action === "taskTeam") calls.push(input);
+      return {};
+    },
+  });
+  const editor = page.getByRole("textbox", { name: `Message Thread ${threadId}` });
+  await editor.click();
+  await userEvent.keyboard("@Review");
+  await page.getByText("@Reviewer", { exact: true }).click();
+  await expect
+    .element(page.getByRole("combobox", { name: "Send to" }))
+    .toHaveValue(`member:${roleId}`);
+  await button("Cancel").click();
+  await editor.click();
+  await userEvent.keyboard("{Control>}a{/Control}Review @Reviewer later{Enter}");
+  await expect
+    .poll(dispatchedCommands)
+    .toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", text: "Review @Reviewer later" }),
+    );
+  expect(calls).toEqual([]);
+});

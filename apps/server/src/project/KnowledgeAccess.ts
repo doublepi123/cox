@@ -83,8 +83,45 @@ function authorizedModels(role: TaskRole, member: TaskParticipant, managed: bool
   );
 }
 
-function validRecipe(team: TaskTeamInput) {
+function validRecipe(data: KnowledgeSnapshot, team: TaskTeamInput) {
   if (team.experience !== undefined) return false;
+  if (team.team) {
+    const profile = [...(data.teams ?? []), ...(data.globalTeams ?? [])].find(
+      (t) => t.id === team.team?.id,
+    );
+    return (
+      !!profile &&
+      team.recipe === undefined &&
+      profile.name === team.team.name &&
+      profile.description === team.team.description &&
+      profile.strategy === team.team.strategy &&
+      profile.isDefault === team.team.isDefault &&
+      profile.nativeParallel === team.team.nativeParallel &&
+      profile.leadId === team.team.leadId &&
+      profile.leadId === (team.lead?.id ?? null) &&
+      !team.lead?.assignment &&
+      profile.maxSteps === team.maxSteps &&
+      profile.maxSteps === team.team.maxSteps &&
+      profile.parallelism === team.parallelism &&
+      profile.parallelism === team.team.parallelism &&
+      profile.maxCostUsd === team.maxCostUsd &&
+      profile.maxCostUsd === team.team.maxCostUsd &&
+      team.mode === (profile.strategy === "sequence" ? "sequence" : "parallel") &&
+      team.participants.length === profile.members.length &&
+      team.team.members.length === profile.members.length &&
+      profile.members.every((member, i) => {
+        const saved = team.team?.members[i];
+        const worker = team.participants[i];
+        return (
+          member.roleId === saved?.roleId &&
+          member.required === saved.required &&
+          member.assignment === saved.assignment &&
+          worker?.id === member.roleId &&
+          worker.assignment === sanitizeLinkedPrompt(member.assignment).text
+        );
+      })
+    );
+  }
   if (!team.recipe)
     return (
       team.maxCostUsd === undefined && team.maxSteps === undefined && team.parallelism === undefined
@@ -128,11 +165,22 @@ function validRecipe(team: TaskTeamInput) {
   }
 }
 
-export function taskTeamReady(data: KnowledgeSnapshot, team: TaskTeamInput, revision: string) {
+export function taskTeamReady(
+  data: KnowledgeSnapshot,
+  team: TaskTeamInput,
+  revision: string,
+  chat = false,
+) {
   const task = data.entries.find((e) => e.id === team.taskId && e.kind === "todo");
-  if (
-    !validRecipe(team) ||
-    data.revision !== revision ||
+  if (!validRecipe(data, team) || data.revision !== revision) return false;
+  if (chat) {
+    if (
+      task ||
+      team.attachmentIds ||
+      (!team.team && (team.recipe || team.lead || team.participants.length !== 1))
+    )
+      return false;
+  } else if (
     !task ||
     task.done ||
     task.task?.archivedAt ||
@@ -161,8 +209,9 @@ export function taskTeamReady(data: KnowledgeSnapshot, team: TaskTeamInput, revi
           ? role.skills === member.skills
           : role.skills.length === member.skills.length &&
             role.skills.every((s, i) => s === member.skills[i])) &&
-        (!team.recipe || role.specialty === member.specialty) &&
-        authorizedModels(role, member, Boolean(team.recipe))
+        (!(team.recipe || team.team) || role.specialty === member.specialty) &&
+        (!team.team || !role.model || sameSelection(role.model, member.model)) &&
+        authorizedModels(role, member, Boolean(team.recipe || team.team))
       );
     })
   );

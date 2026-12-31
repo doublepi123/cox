@@ -26,6 +26,7 @@ export function UsageChannelRow({
   const locale = useFormattingLocale();
   const [expanded, setExpanded] = useState(false);
   const { channel: c, environment } = row;
+  const name = row.instanceName ?? c.instanceId;
   const share = totalTokens && c.reportedAttempts ? c.totalTokens / totalTokens : null;
   const unpriced = c.reportedAttempts - c.pricedAttempts;
   const rate = c.attempts ? c.successes / c.attempts : null;
@@ -54,7 +55,7 @@ export function UsageChannelRow({
           <button
             type="button"
             aria-expanded={expanded}
-            aria-label={[row.title, groupedModel ? null : c.instanceId, secondary, upstream]
+            aria-label={[row.title, groupedModel ? null : name, secondary, upstream]
               .filter(Boolean)
               .join(" · ")}
             onClick={() => setExpanded(!expanded)}
@@ -74,7 +75,7 @@ export function UsageChannelRow({
                         : "currentColor",
                     }}
                   />
-                  <span className="truncate">{c.instanceId}</span>
+                  <span className="truncate">{name}</span>
                 </span>
               )}
             </span>
@@ -147,10 +148,10 @@ export function UsageChannelRow({
           <td colSpan={5} className="space-y-2 bg-muted/40 p-3 text-left @max-3xl/channels:block">
             {grouped && <ChannelFailureBreakdown channel={c} />}
             {!grouped ? (
-              <ChannelDetails channel={c} />
+              <ChannelDetails channel={c} instanceName={name} />
             ) : (
               <div className="max-h-80 divide-y overflow-auto">
-                {row.members.map(({ channel: item, environment: env }) => (
+                {row.members.map(({ channel: item, environment: env, instanceName }) => (
                   <details
                     className="py-2"
                     key={JSON.stringify([
@@ -166,7 +167,7 @@ export function UsageChannelRow({
                     <summary className="cursor-pointer text-xs leading-6 wrap-anywhere">
                       <span className="font-medium">
                         {row.by === "model"
-                          ? `${channelName(item)} · ${item.instanceId}`
+                          ? `${channelName(item)} · ${instanceName ?? item.instanceId}`
                           : item.logicalModelId
                             ? `${item.logicalModelId} → ${item.model}`
                             : item.model}
@@ -177,7 +178,7 @@ export function UsageChannelRow({
                       {t("Tokens")} · {item.pricedAttempts ? formatUsd(item.costUsd, locale) : "—"}{" "}
                       · {duration(firstOutput(item))} / {duration(meanLatency(item))}
                     </summary>
-                    <ChannelDetails channel={item} />
+                    <ChannelDetails channel={item} instanceName={instanceName ?? item.instanceId} />
                   </details>
                 ))}
               </div>

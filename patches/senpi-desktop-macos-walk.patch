@@ -1,0 +1,218 @@
+diff --git a/crates/senpi-desktop-backend-macos/src/ax/batch_attrs.rs b/crates/senpi-desktop-backend-macos/src/ax/batch_attrs.rs
+index 47adf67..1be571e 100644
+--- a/crates/senpi-desktop-backend-macos/src/ax/batch_attrs.rs
++++ b/crates/senpi-desktop-backend-macos/src/ax/batch_attrs.rs
+@@ -8,7 +8,7 @@ use objc2_application_services::{
+     AXCopyMultipleAttributeOptions, AXError, AXUIElement, AXValue, AXValueType,
+ };
+ use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType, CGPoint, CGSize};
+-use senpi_desktop_core::ax::{normalize_role_macos, AxBounds, AxObserved, AxProps};
++use senpi_desktop_core::ax::{normalize_role_macos, AxBounds, AxHandle, AxObserved, AxProps};
+ use senpi_desktop_core::error::{CoreResult, DesktopError};
+ use senpi_desktop_core::types::{AxEvidence, EvidenceState};
+
+@@ -83,7 +83,7 @@ pub(super) struct Batch {
+ /// `AxObserved` for `element` from one batched attribute read, plus its
+ /// action names and child count.
+ pub(super) fn observe(element: &AXUIElement) -> CoreResult<AxObserved> {
+-    let batch = read_batch(element)?;
++    let (batch, _) = read_batch(element, false)?;
+     observed(batch, element.action_names(), element.child_count())
+ }
+
+@@ -155,10 +155,37 @@ pub(super) fn error_read<T>(error: AXError) -> Read<T> {
+     }
+ }
+
+-fn read_batch(element: &AXUIElement) -> CoreResult<Batch> {
++pub(super) fn observe_for_walk(element: &AXUIElement) -> CoreResult<(AxObserved, Option<Vec<AxHandle>>)> {
++    // Propagate invalid elements and failed reads. Only a missing child
++    // slot falls back to the normal AXChildren lookup on this same node.
++    let (batch, children) = read_batch(element, true)?;
++    let children = children.or_else(|| {
++        super::element::copy_elements(element, "AXChildren")
++            .map(|items| items.into_iter().map(super::element::handle).collect())
++    });
++    let count = children.as_ref().map_or(0, |list| {
++        u32::try_from(list.len()).unwrap_or(u32::MAX)
++    });
++    Ok((observed(batch, element.action_names(), count)?, children))
++}
++
++// Preserve the regular child lookup on missing, malformed or failed replies.
++fn child_handles(value: CFRetained<CFType>) -> Option<Vec<AxHandle>> {
++    let array = value.downcast::<CFArray>().ok()?;
++    // SAFETY: AXChildren contains CF objects. Check every element before using it.
++    let array = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(array) };
++    array
++        .iter()
++        .map(|child| child.downcast::<AXUIElement>().ok().map(super::element::handle))
++        .collect()
++}
++
++fn read_batch(element: &AXUIElement, walk: bool) -> CoreResult<(Batch, Option<Vec<AxHandle>>)> {
+     let names: Vec<CFRetained<CFString>> = ATTRIBUTES
+         .iter()
+-        .map(|name| CFString::from_str(name))
++        .copied()
++        .chain(walk.then_some("AXChildren"))
++        .map(CFString::from_str)
+         .collect();
+     let names = CFArray::from_retained_objects(&names);
+     let mut output: *const CFArray = ptr::null();
+@@ -208,7 +235,8 @@ fn read_batch(element: &AXUIElement) -> CoreResult<Batch> {
+                 .map(|value| value.as_bool())
+         })
+     };
+-    Ok(Batch {
++    let children = if walk { slot(ATTRIBUTES.len()).known().and_then(child_handles) } else { None };
++    let batch = Batch {
+         role: string(0),
+         subrole: string(1),
+         title: string(2),
+@@ -218,7 +246,8 @@ fn read_batch(element: &AXUIElement) -> CoreResult<Batch> {
+         focused: boolean(6),
+         position: slot(7).map(|value| point(&value)),
+         size: slot(8).map(|value| size(&value)),
+-    })
++    };
++    Ok((batch, children))
+ }
+
+ /// The `AXError` a batched reply puts in an attribute's slot when reading
+@@ -358,3 +387,31 @@ mod tests {
+         .is_err());
+     }
+ }
++
++#[cfg(test)]
++mod cox_walk {
++    use super::*;
++
++    #[test]
++    fn a_valid_child_is_wrapped_with_its_own_identity() {
++        let app = crate::ax::element::create_application(std::process::id() as i32).unwrap();
++        let array = CFArray::from_retained_objects(std::slice::from_ref(&app));
++        // SAFETY: CFArray is a CFType object.
++        let nodes = child_handles(unsafe { CFRetained::cast_unchecked(array) }).unwrap();
++        assert_eq!(nodes.len(), 1);
++        assert_eq!(crate::ax::element::element(&nodes[0]).unwrap(), &*app);
++    }
++
++    #[test]
++    fn invalid_children_require_a_fresh_lookup_and_empty_is_distinct() {
++        let bad = CFString::from_str("invalid");
++        let array = CFArray::from_retained_objects(std::slice::from_ref(&bad));
++        let empty = CFArray::<CFString>::from_retained_objects(&[]);
++        // SAFETY: Strings and arrays are CFType objects.
++        unsafe {
++            assert!(child_handles(CFRetained::cast_unchecked(bad)).is_none());
++            assert!(child_handles(CFRetained::cast_unchecked(array)).is_none());
++            assert!(child_handles(CFRetained::cast_unchecked(empty)).unwrap().is_empty());
++        }
++    }
++}
+diff --git a/crates/senpi-desktop-backend-macos/src/ax/mod.rs b/crates/senpi-desktop-backend-macos/src/ax/mod.rs
+index ac9b658..96f02c4 100644
+--- a/crates/senpi-desktop-backend-macos/src/ax/mod.rs
++++ b/crates/senpi-desktop-backend-macos/src/ax/mod.rs
+@@ -179,6 +179,10 @@ impl AxBackend for MacAx {
+         batch_attrs::observe(element(h)?)
+     }
+
++    fn observe_for_walk(&mut self, h: &AxHandle) -> CoreResult<(AxObserved, Option<Vec<AxHandle>>)> {
++        batch_attrs::observe_for_walk(element(h)?)
++    }
++
+     fn children(&mut self, h: &AxHandle) -> CoreResult<Vec<AxHandle>> {
+         Ok(tree::children(element(h)?).into_iter().map(handle).collect())
+     }
+diff --git a/crates/senpi-desktop-core/src/ax/tests.rs b/crates/senpi-desktop-core/src/ax/tests.rs
+index 451f7b0..d07eb88 100644
+--- a/crates/senpi-desktop-core/src/ax/tests.rs
++++ b/crates/senpi-desktop-core/src/ax/tests.rs
+@@ -21,6 +21,17 @@ impl AxBackend for Mock {
+             .ok_or_else(|| DesktopError::ax_failed(format!("unreadable test node {id}")))
+     }
+
++    fn observe_for_walk(&mut self, h: &AxHandle) -> CoreResult<(AxObserved, Option<Vec<AxHandle>>)> {
++        let node = self.observe(h)?;
++        if node.props.native_role != "prefetched" {
++            return Ok((node, None));
++        }
++        let children = self.children(h)?;
++        // Simulate a tree changing between two native reads of this node.
++        self.children.clear();
++        Ok((node, Some(children)))
++    }
++
+     fn children(&mut self, h: &AxHandle) -> CoreResult<Vec<AxHandle>> {
+         let AxHandle::Id(id) = h else { unreachable!() };
+         Ok(self
+@@ -497,3 +508,23 @@ fn null_mode_ignores_skeleton_and_root_and_fills_no_generation() {
+     assert_eq!(ignored, plain);
+     assert_eq!((ignored.generation, ignored.parent, ignored.complete), (None, None, None));
+ }
++
++#[test]
++fn cox_walk_uses_only_this_observations_children_and_keeps_duplicate_matches() {
++    let mut m = tree(
++        &[(1, p("prefetched", None)), (2, pressable("Open")), (3, pressable("Open"))],
++        &[(1, vec![2, 3])],
++    );
++    let mut registry = object_registry();
++    let q = AxQuery { role: None, title: Some("Open".into()), value: None, limit: None };
++    let win = window();
++    let nodes = query(&mut m, &mut registry, &win, &q).unwrap();
++    assert_eq!(nodes.len(), 2);
++    assert!(matches!(registry.resolve(&nodes[0].ref_), Ok(AxHandle::Id(2))));
++    assert!(matches!(registry.resolve(&nodes[1].ref_), Ok(AxHandle::Id(3))));
++    assert!(query(&mut m, &mut registry, &win, &q).unwrap().is_empty());
++    for _ in 0..100 {
++        registry.begin_snapshot(&win.id);
++    }
++    assert!(registry.resolve(&nodes[0].ref_).is_err());
++}
+diff --git a/crates/senpi-desktop-core/src/ax/walk.rs b/crates/senpi-desktop-core/src/ax/walk.rs
+index 9237d54..0d48e12 100644
+--- a/crates/senpi-desktop-core/src/ax/walk.rs
++++ b/crates/senpi-desktop-core/src/ax/walk.rs
+@@ -125,11 +125,7 @@ pub(super) fn walk_observed(
+     state: &mut WalkState,
+ ) -> CoreResult<Option<WalkNode>> {
+     state.visited += 1;
+-    let AxObserved {
+-        props,
+-        evidence,
+-        secure,
+-    } = match backend.observe(&handle) {
++    let (AxObserved { props, evidence, secure }, prefetched) = match backend.observe_for_walk(&handle) {
+         Ok(observed) => observed,
+         Err(_) if depth > 0 => {
+             state.skipped = state.skipped.saturating_add(1);
+@@ -160,7 +156,7 @@ pub(super) fn walk_observed(
+         state.truncated |= node.left_out > 0;
+         return Ok(Some(node));
+     }
+-    let child_handles = match backend.children(&node.handle) {
++    let child_handles = match prefetched.map_or_else(|| backend.children(&node.handle), Ok) {
+         Ok(children) => children,
+         Err(_) if depth > 0 => {
+             state.skipped = state.skipped.saturating_add(1);
+diff --git a/crates/senpi-desktop-core/src/backend.rs b/crates/senpi-desktop-core/src/backend.rs
+index 8ff57b2..531c7bd 100644
+--- a/crates/senpi-desktop-core/src/backend.rs
++++ b/crates/senpi-desktop-core/src/backend.rs
+@@ -405,6 +405,12 @@ pub trait AxBackend {
+         self.props(h).map(AxObserved::plain)
+     }
+
++    /// One observation plus any children already fetched to compute its child count.
++    /// Never carry handles over to another observation or action.
++    fn observe_for_walk(&mut self, h: &AxHandle) -> CoreResult<(AxObserved, Option<Vec<AxHandle>>)> {
++        self.observe(h).map(|node| (node, None))
++    }
++
+     /// The element's stable developer identifier (`AXIdentifier`, UIA
+     /// `AutomationId`). Backends that cannot read one keep this default.
+     fn identifier(&mut self, _h: &AxHandle) -> CoreResult<Option<String>> {

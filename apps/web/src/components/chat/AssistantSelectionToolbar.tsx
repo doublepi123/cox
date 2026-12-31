@@ -31,6 +31,7 @@ import {
 } from "~/lib/selectionActions";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { SaveKnowledgeButton } from "../knowledge/SaveKnowledgeButton";
+import { TransferToTeam } from "./TeamChat";
 import { AssistantSelectionMenu } from "./AssistantSelectionMenu";
 import { BackgroundThreadContext } from "./backgroundThread";
 
@@ -243,6 +244,13 @@ export function AssistantSelectionToolbar({
       onAskInSideChat={onAskInSideChat && askInSideChat}
       dismiss={dismiss}
     >
+      <TransferToTeam
+        text={selection.citation.text}
+        onOpen={() => {
+          window.getSelection()?.removeAllRanges();
+          dismiss();
+        }}
+      />
       <SaveKnowledgeButton
         variant="selection"
         messageId={selection.citation.messageId}

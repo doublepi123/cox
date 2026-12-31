@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
@@ -19,7 +19,7 @@ import { ChevronDownIcon, SlidersHorizontalIcon, TypeIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useTranslation } from "~/i18n";
-import { cn, newMessageId, newThreadId } from "~/lib/utils";
+import { cn, newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { useIsCompactPhoneViewport } from "~/mobile/mobileShellBridge";
 import { getCustomModelOptionsByInstance } from "~/modelSelection";
 import { providerInstanceEntriesFor, isProviderInstancePickerReady } from "~/providerInstances";
@@ -46,11 +46,14 @@ import {
 } from "../ui/dialog";
 import { knowledgePrompt, knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
-import { linkKnowledgeExecution } from "./useProjectKnowledge";
+import { linkKnowledgeExecution, linkTaskRun } from "./useProjectKnowledge";
+import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
+import { buildTeamRun } from "./teamDispatch";
 import { useTaskFiles, useTaskFileLoader } from "./useTaskFiles";
 import { TaskAttachmentList } from "./TaskAttachmentControls";
 import { releaseTaskUploads, taskExecutionFiles } from "./taskFileTransfer";
-import { useTaskRoster } from "./TaskRoles";
+import { TeamOptions, useTaskRoster } from "./TaskRoles";
 import { AgentManager } from "./AgentManager";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 
@@ -70,7 +73,8 @@ export function TaskDispatchDialog({
   close: () => void;
 }) {
   const { environmentId, projectId, data, mutate } = section;
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const zh = language === "zh";
   const compactPhone = useIsCompactPhoneViewport();
   const navigate = useNavigate();
   const project = useProject(scopeProjectRef(environmentId, projectId));
@@ -94,12 +98,34 @@ export function TaskDispatchDialog({
   const [model, setModel] = useState("");
   const roster = useTaskRoster(section);
   const [managing, setManaging] = useState(false);
-  const [assigned, setAssigned] = useState("");
+  const [assigned, setAssigned] = useState(
+    section.composeTeam ? `team:${section.composeTeam}` : "",
+  );
+  const studio = useWorkflowStudio(environmentId);
+  const workflowEnabled = useWorkflowEnvironmentIds().includes(environmentId);
+  const attempt = useRef<{ signature: string; key: string } | null>(null);
+  const [unlinked, setUnlinked] = useState<{ id: string; name: string; taskId: string } | null>(
+    null,
+  );
   const ownerId = saved ? saved.task?.ownerId : assigned;
   const owner = roster.roles.find((r) => r.id === ownerId);
   const [mode, setMode] = useState(
-    entry?.threadId ? "continue" : entry?.task?.ownerId ? "owner" : "local",
+    entry?.task?.ownerTeamId
+      ? `team:${entry.task.ownerTeamId}`
+      : entry?.threadId
+        ? "continue"
+        : entry?.task?.ownerId
+          ? "owner"
+          : assigned || "local",
   );
+  const usingTeam = mode.startsWith("team:");
+  const teams = [...(data.teams ?? []), ...(data.globalTeams ?? [])];
+  const profile = usingTeam ? teams.find((team) => team.id === mode.slice(5)) : undefined;
+  const roleIds = profile
+    ? [profile.leadId, ...profile.members.map((m) => m.roleId)].filter(Boolean)
+    : [];
+  const teamRoles = roleIds.map((id) => roster.roles.find((candidate) => candidate.id === id));
+  const teamIssue = teamRoles.map((r) => (r ? roster.issueFor(r) : t("Unavailable"))).find(Boolean);
   const role = mode === "owner" ? owner : null;
   const worktree = mode === "worktree" || Boolean(role?.worktree);
   const agents = providerInstanceEntriesFor(providers, settings, projectId).filter(
@@ -173,16 +199,24 @@ export function TaskDispatchDialog({
     !online ||
     !project ||
     Boolean(project.archivedAt) ||
-    (!saved && Boolean(assigned) && !owner) ||
+    (!saved && Boolean(assigned) && !owner && !usingTeam) ||
     (!saved && !title?.trim() && !body.trim() && !files.items.length);
-  const cannotRun =
-    disabled ||
-    !canOperate ||
-    uncertain ||
-    !provider ||
-    Boolean(permission?.disabledReason) ||
-    (continuing ? Boolean(unavailable) : mode === "owner" ? !assignedModel : !selection) ||
-    (worktree && !canWorktree);
+  const cannotRun = usingTeam
+    ? disabled ||
+      !profile ||
+      !canOperate ||
+      !workflowEnabled ||
+      !studio.allowed ||
+      !!teamIssue ||
+      uncertain ||
+      (teamRoles.some((r) => r?.worktree) && !canWorktree)
+    : disabled ||
+      !canOperate ||
+      uncertain ||
+      !provider ||
+      Boolean(permission?.disabledReason) ||
+      (continuing ? Boolean(unavailable) : mode === "owner" ? !assignedModel : !selection) ||
+      (worktree && !canWorktree);
   async function submit(run: boolean) {
     if (lock.current || disabled || (run && cannotRun) || !project) return;
     lock.current = true;
@@ -212,6 +246,7 @@ export function TaskDispatchDialog({
               },
               ...(attachments.length ? { attachments } : {}),
               ...(owner ? { ownerId: owner.id } : {}),
+              ...(profile ? { ownerTeamId: profile.id } : {}),
             },
             data.revision,
           ),
@@ -237,6 +272,42 @@ export function TaskDispatchDialog({
       }
       if (!run) {
         close();
+        return;
+      }
+      if (profile) {
+        const team = buildTeamRun({
+          profile,
+          roles: roster.roles,
+          resolve: roster.resolve,
+          projectId,
+          taskId: task.id,
+          title: task.title,
+          brief: [task.body, task.task?.rejectReason].filter(Boolean).join("\n\n") || task.title,
+          ...(task.task?.attachments?.length
+            ? { attachmentIds: task.task.attachments.map((a) => a.id) }
+            : {}),
+        });
+        const signature = JSON.stringify(team);
+        if (attempt.current?.signature !== signature)
+          attempt.current = { signature, key: randomUUID() };
+        const { runId } = await studio.call({
+          action: "taskTeam",
+          team,
+          key: attempt.current.key,
+          revision,
+        });
+        if (!runId) throw new Error(t("The server did not return a new run."));
+        launched = true;
+        const name = `${profile.name} · ${task.title}`;
+        setUnlinked({ id: runId, name, taskId: task.id });
+        await linkTaskRun(environmentId, projectId, task.id, runId, name);
+        setUnlinked(null);
+        close();
+        await navigate({
+          to: "/tasks",
+          search: { env: environmentId, project: projectId, task: task.id },
+          replace: true,
+        });
         return;
       }
       const thread = continuing ? existing : null;
@@ -439,33 +510,35 @@ export function TaskDispatchDialog({
                     </Button>
                   )}
                   <div className="flex-1" />
-                  <Button
-                    variant="ghost-muted"
-                    size="sm-touch"
-                    shrink
-                    disabled={busy}
-                    aria-expanded={showSettings}
-                    title={t("Run settings")}
-                    onClick={() => setShowSettings(!showSettings)}
-                  >
-                    <SlidersHorizontalIcon aria-hidden />
-                    <span className="truncate text-sm">
-                      {mode === "plan"
-                        ? t("Plan mode")
-                        : mode === "worktree"
-                          ? t("New worktree")
-                          : t("Run settings")}
-                      {!role &&
-                        !compactPhone &&
-                        provider &&
-                        selectedModel &&
-                        ` · ${provider.displayName} / ${selectedModel.name}`}
-                    </span>
-                    <ChevronDownIcon
-                      aria-hidden
-                      className={showSettings ? "rotate-180" : undefined}
-                    />
-                  </Button>
+                  {!usingTeam && (
+                    <Button
+                      variant="ghost-muted"
+                      size="sm-touch"
+                      shrink
+                      disabled={busy}
+                      aria-expanded={showSettings}
+                      title={t("Run settings")}
+                      onClick={() => setShowSettings(!showSettings)}
+                    >
+                      <SlidersHorizontalIcon aria-hidden />
+                      <span className="truncate text-sm">
+                        {mode === "plan"
+                          ? t("Plan mode")
+                          : mode === "worktree"
+                            ? t("New worktree")
+                            : t("Run settings")}
+                        {!role &&
+                          !compactPhone &&
+                          provider &&
+                          selectedModel &&
+                          ` · ${provider.displayName} / ${selectedModel.name}`}
+                      </span>
+                      <ChevronDownIcon
+                        aria-hidden
+                        className={showSettings ? "rotate-180" : undefined}
+                      />
+                    </Button>
+                  )}
                 </div>
               </ComposerSurface.Host>
             </ComposerSurface.Shell>
@@ -481,11 +554,19 @@ export function TaskDispatchDialog({
                     disabled={busy}
                     onChange={(e) => {
                       setAssigned(e.target.value);
-                      setMode(e.target.value ? "owner" : "local");
+                      setMode(
+                        e.target.value.startsWith("team:")
+                          ? e.target.value
+                          : e.target.value
+                            ? "owner"
+                            : "local",
+                      );
+                      setShowSettings(false);
                     }}
                   >
                     <option value="">{t("Unassigned")}</option>
-                    {assigned && !owner && (
+                    <TeamOptions data={data} />
+                    {assigned && !owner && !profile && (
                       <option value={assigned} disabled>
                         {t("Unavailable")}
                       </option>
@@ -506,7 +587,7 @@ export function TaskDispatchDialog({
                   disabled={busy}
                   onClick={() => setManaging(true)}
                 >
-                  {t("Manage agents")}
+                  {t("Teams")}
                 </Button>
               </div>
               {role && (
@@ -526,7 +607,7 @@ export function TaskDispatchDialog({
             <Dialog open onOpenChange={setManaging}>
               <DialogPopup width="lg" clipped>
                 <DialogHeader>
-                  <DialogTitle>{t("Manage agents")}</DialogTitle>
+                  <DialogTitle>{t("Teams")}</DialogTitle>
                 </DialogHeader>
                 <DialogPanel>
                   <AgentManager environmentId={environmentId} projectId={projectId} />
@@ -534,7 +615,7 @@ export function TaskDispatchDialog({
               </DialogPopup>
             </Dialog>
           )}
-          {(saved || showSettings) && (
+          {(saved || (showSettings && !usingTeam)) && (
             <>
               <label className={field}>
                 {t("Execution mode")}
@@ -553,6 +634,12 @@ export function TaskDispatchDialog({
                   <option value="local">
                     {t("New thread")} · {t("Local checkout")}
                   </option>
+                  {saved && <TeamOptions data={data} />}
+                  {usingTeam && !profile && (
+                    <option value={mode} disabled>
+                      {t("Unavailable")}
+                    </option>
+                  )}
                   {owner && (
                     <option value="owner">
                       {t("Task owner")} · {owner.name}
@@ -564,7 +651,7 @@ export function TaskDispatchDialog({
                   {canWorktree && <option value="worktree">{t("New worktree")}</option>}
                 </select>
               </label>
-              {role ? (
+              {usingTeam ? null : role ? (
                 <p className="text-sm wrap-anywhere">
                   {assignedModel
                     ? `${role.name} · ${assignedModel.model} · ${worktree ? t("New worktree") : t("Current checkout")}`
@@ -619,7 +706,51 @@ export function TaskDispatchDialog({
               )}
             </>
           )}
-          {provider && permission && (
+          {usingTeam &&
+            (profile ? (
+              <div className="grid gap-1 text-sm text-muted-foreground wrap-anywhere">
+                <p>{teamRoles.map((r) => r?.name ?? t("Unavailable")).join(" · ")}</p>
+                <p>
+                  {profile.strategy === "adaptive"
+                    ? zh
+                      ? "智能调度"
+                      : "Adaptive"
+                    : profile.strategy === "sequence"
+                      ? t("Hand off in order")
+                      : t("Run in parallel")}{" "}
+                  · {zh ? `最多 ${profile.maxSteps} 次调用` : `Up to ${profile.maxSteps} calls`}
+                </p>
+                {(!workflowEnabled ||
+                  !studio.allowed ||
+                  teamIssue ||
+                  (teamRoles.some((r) => r?.worktree) && !canWorktree)) && (
+                  <p role="alert">
+                    {!workflowEnabled
+                      ? t("Workflows are off")
+                      : !studio.allowed
+                        ? t("You do not have permission to run workflows on this server.")
+                        : (teamIssue ?? t("You don't have permission to create worktrees."))}
+                    {!workflowEnabled && (
+                      <Link
+                        className="ms-2 underline underline-offset-2"
+                        to="/settings/scheduled-tasks"
+                        hash="workflows-beta"
+                        search={{ environmentId }}
+                        target="_blank"
+                        rel="noopener"
+                      >
+                        {zh ? "打开工作流设置" : "Open workflow settings"}
+                      </Link>
+                    )}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p role="alert">
+                {zh ? "团队不可用，请重新选择。" : "Team unavailable. Choose another target."}
+              </p>
+            ))}
+          {!usingTeam && provider && permission && (
             <p className="text-xs text-muted-foreground">
               {t("Permissions: {mode}", { mode: t(permission.label) })}
               {permission.disabledReason && ` · ${t(permission.disabledReason)}`}
@@ -630,6 +761,7 @@ export function TaskDispatchDialog({
           ) : !canOperate ? (
             <p>{t("You cannot start work in this project.")}</p>
           ) : (
+            !usingTeam &&
             !continuing &&
             !role &&
             !selection && (
@@ -646,6 +778,33 @@ export function TaskDispatchDialog({
             <p role="alert" className="text-sm wrap-anywhere text-destructive">
               {error}
             </p>
+          )}
+          {unlinked && !busy && (
+            <Button
+              variant="outline"
+              onClick={async () => {
+                if (lock.current) return;
+                lock.current = true;
+                setPending("save");
+                await linkTaskRun(
+                  environmentId,
+                  projectId,
+                  unlinked.taskId,
+                  unlinked.id,
+                  unlinked.name,
+                )
+                  .then(close)
+                  .catch((cause: unknown) => {
+                    setError(cause instanceof Error ? cause.message : t("Could not update task."));
+                  })
+                  .finally(() => {
+                    lock.current = false;
+                    setPending(null);
+                  });
+              }}
+            >
+              {t("Retry linking only")}
+            </Button>
           )}
         </DialogPanel>
         <DialogFooter variant="bare">

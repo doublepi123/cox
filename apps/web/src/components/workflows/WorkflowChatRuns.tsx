@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
+  TASK_TEAM_WORKFLOW,
   ThreadId,
   type WorkflowQuestion,
   type WorkflowRun,
@@ -42,6 +43,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
+import { TeamRunTask } from "../knowledge/TeamRunTask";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -363,8 +365,11 @@ function WorkflowChatReport({
   const detail = useEnvironmentQuery(
     canRead ? serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }) : null,
   );
+  const raw = detail.data !== null && detail.data.run.runId === run.runId ? detail.data.run : null;
   const resolved =
-    detail.data !== null && detail.data.run.runId === run.runId ? detail.data.run : null;
+    raw && raw.workflow === TASK_TEAM_WORKFLOW && typeof raw.result === "string"
+      ? { ...raw, result: raw.result.replaceAll(/COX_TEAM_RESULT:[^\n]*/gu, "").trimEnd() }
+      : raw;
   const error = canRead ? detail.error : null;
   const loading = canRead && resolved === null && error === null;
   const runTitle = run.title.trim() === "" ? run.workflow : run.title;
@@ -429,7 +434,7 @@ function WorkflowChatReport({
   return (
     <article
       aria-label={gt("Workflow report: {title}", { title: runTitle })}
-      className="min-w-0 overflow-hidden rounded-xl border bg-card/60 shadow-xs dark:bg-card/40"
+      className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-xs"
     >
       <header className="flex min-w-0 flex-col gap-2 p-2.5 sm:flex-row sm:items-start sm:gap-3 sm:p-3">
         <div className="min-w-0 flex-1">
@@ -452,7 +457,7 @@ function WorkflowChatReport({
           <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
             <WorkflowIcon aria-hidden className="size-3 shrink-0" />
             <span dir="auto" className="min-w-0 break-words">
-              {run.workflow}
+              {run.workflow === TASK_TEAM_WORKFLOW ? gt("Team") : run.workflow}
             </span>
             <span aria-hidden>·</span>
             <span>{gt("Final report")}</span>
@@ -527,7 +532,7 @@ function WorkflowChatReport({
                 <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
                   <WorkflowIcon aria-hidden className="size-3 shrink-0" />
                   <span dir="auto" className="min-w-0 break-words">
-                    {run.workflow}
+                    {run.workflow === TASK_TEAM_WORKFLOW ? gt("Team") : run.workflow}
                   </span>
                   <span aria-hidden>·</span>
                   <span>{gt("Complete report")}</span>
@@ -548,6 +553,13 @@ function WorkflowChatReport({
               </div>
               {notedRun === null ? null : (
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  {notedRun.workflow === TASK_TEAM_WORKFLOW && (
+                    <TeamRunTask
+                      environmentId={environmentId}
+                      threadId={currentThreadId}
+                      runId={notedRun.runId}
+                    />
+                  )}
                   <WorkflowResultNote
                     environmentId={environmentId}
                     run={notedRun}
@@ -926,7 +938,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
     <section
       aria-label={gt("Workflow runs in this chat")}
       data-slot="workflow-chat-runs"
-      className="min-w-0 space-y-2"
+      className="min-w-0 space-y-2 bg-background"
     >
       {mappedRuns.length === 0 ? null : (
         <header className="flex min-w-0 items-center justify-end gap-2">
@@ -997,7 +1009,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
             aria-label={gt("Workflow run: {title}", {
               title: run.title.trim() === "" ? run.workflow : run.title,
             })}
-            className="rounded-xl border bg-card/60 p-3 shadow-xs dark:bg-card/40"
+            className="rounded-xl border bg-card p-3 shadow-xs"
           >
             <header className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
               <div className="min-w-0 flex-1">
@@ -1012,7 +1024,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
                 <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
                   <WorkflowIcon aria-hidden className="size-3 shrink-0" />
                   <span dir="auto" className="min-w-0 break-words">
-                    {run.workflow}
+                    {run.workflow === TASK_TEAM_WORKFLOW ? gt("Team") : run.workflow}
                   </span>
                   {run.retired ? (
                     <>

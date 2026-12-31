@@ -77,9 +77,9 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const server = yield* Effect.serviceOption(ServerConfig);
+  const config = yield* Effect.serviceOption(ServerConfig);
   const storage = yield* Effect.all({
-    config: Effect.succeed(server),
+    config: Effect.succeed(config),
     fs: Effect.serviceOption(FileSystem.FileSystem),
     documents: Effect.serviceOption(DocumentText),
   }).pipe(Effect.map(Option.all));
@@ -213,7 +213,7 @@ const make = Effect.gen(function* () {
         });
       }
       const modelSelection = normalizeModelServiceSelection(defaults, configuredModelSelection);
-      if (input.managedTeam && input.origin.workflow === TASK_TEAM_WORKFLOW) {
+      if (input.managedTeam) {
         const provider = (yield* providers.getProviders).find(
           (item) => item.instanceId === modelSelection.instanceId,
         );
@@ -412,18 +412,17 @@ const make = Effect.gen(function* () {
   // Thread launches and sends are user work, not engine bookkeeping, so they are never sampled.
   return WorkflowAgents.of({
     directory: Effect.fn("WorkflowAgents.directory")(function* (id) {
-      if (Option.isNone(server)) {
-        return yield* new WorkflowAgentError({ reason: "Agent directory unavailable." });
+      if (Option.isNone(config) || isProjectPath(id)) {
+        return yield* new WorkflowAgentError({ reason: "Project directory unavailable." });
       }
       const projectId = ProjectId.make(id);
       const { project } = yield* projectDefaults(projectId);
-      const { stateDir } = server.value;
-      const scope = yield* knowledgeScopeForProject(projectId, project, stateDir).pipe(
-        Effect.mapError(failed("Could not resolve the agent directory")),
+      const scope = yield* knowledgeScopeForProject(projectId, project, config.value.stateDir).pipe(
+        Effect.mapError(failed("Could not resolve the workflow project")),
       );
       const directory = yield* Effect.tryPromise({
-        try: () => readAgentDirectory(stateDir, scope),
-        catch: () => new WorkflowAgentError({ reason: "Could not read the agent directory." }),
+        try: () => readAgentDirectory(scope.stateDir, scope),
+        catch: failed("Could not read the agent directory"),
       });
       return { workspaceRoot: scope.workspaceRoot, directory };
     }),

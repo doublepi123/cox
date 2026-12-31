@@ -1648,7 +1648,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:manage-agents",
       searchTerms: ["agent", "team", t("Project roles")],
-      title: t("Manage agents"),
+      title: t("Teams"),
       icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({
