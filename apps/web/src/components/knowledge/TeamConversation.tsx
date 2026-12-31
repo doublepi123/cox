@@ -6,7 +6,7 @@ import {
   type TaskTeamInput,
   type TeamProfile,
 } from "@t3tools/contracts";
-import { useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "~/i18n";
 import { randomUUID } from "~/lib/utils";
 import { useEnvironmentScope } from "~/state/session";
@@ -17,6 +17,9 @@ import { Textarea } from "../ui/textarea";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
 import { useAgentOptions } from "./AgentDirectory";
+import { HandoffDetails, HandoffRepair, HandoffScope } from "./HandoffControls";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { createHandoffDraft } from "./handoffDraft";
 import { TeamConversationHistory } from "./TeamConversationHistory";
 import { TeamConversationProposal } from "./TeamConversationProposal";
 import { proposeDeliveries, statusQuestion, teamEntries } from "./teamConversation";
@@ -32,16 +35,38 @@ type Props = {
   onTask: (id: string) => void;
 };
 
+type Selection = { id: string; original: string; started: boolean };
+const useFollowSelection = createHandoffDraft<Selection>();
+
+const useConversationDraft = createHandoffDraft<{
+  prompt: string;
+  reference: string;
+  proposal: Proposal | null;
+  reviewing: boolean;
+  confirmed: Confirmed | null;
+  busy: boolean;
+  failure: string;
+}>();
+
 export function TeamConversation(props: Props) {
+  const scope = JSON.stringify([props.environmentId, props.projectId, props.team.id]);
+  const selection = useFollowSelection(scope, () => ({ id: "", original: "", started: false }));
   return (
     <Conversation
-      key={JSON.stringify([props.environmentId, props.projectId, props.team.id])}
+      key={JSON.stringify([scope, selection.value.id])}
+      selection={selection}
       {...props}
     />
   );
 }
 
-function Conversation({ environmentId, projectId, team, onTask }: Props) {
+function Conversation({
+  environmentId,
+  projectId,
+  team,
+  onTask,
+  selection,
+}: Props & { selection: ReturnType<typeof useFollowSelection> }) {
   const { t, language } = useTranslation();
   const zh = language === "zh";
   const { data, saving, canWrite, error, loading, refresh, mutate } = useProjectKnowledge(
@@ -55,18 +80,29 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
   const canWorktree = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const roles = [...(data?.taskRoles ?? []), ...(data?.globalTaskRoles ?? [])];
   const roster = useAgentOptions(environmentId, projectId, roles);
-  const [prompt, setPrompt] = useState("");
-  const [reference, setReference] = useState("");
-  const [follow, setFollow] = useState("");
-  const [proposal, setProposal] = useState<Proposal | null>(null);
-  const [confirmed, setConfirmed] = useState<Confirmed | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState("");
+  const { id: follow, original, started } = selection.value;
+  const quote = started || original.length > 16000;
+  const draft = useConversationDraft(
+    JSON.stringify([environmentId, projectId, team.id, follow]),
+    () => ({
+      prompt: quote ? "" : original,
+      reference: quote ? original : "",
+      proposal: null,
+      reviewing: false,
+      confirmed: null,
+      busy: false,
+      failure: "",
+    }),
+  );
+  const { prompt, reference, confirmed, busy, failure } = draft.value;
+  const proposal = draft.value.reviewing ? draft.value.proposal : null;
+  const [, setProposal] = draft.field("proposal");
+  const [, setFailure] = draft.field("failure");
+  const [, setBusy] = draft.field("busy");
   const lock = useRef(false);
   const noteId = useRef("");
   const input = useRef<HTMLTextAreaElement>(null);
   const target = data && teamEntries(data, team.id).find((entry) => entry.id === follow);
-  const progress = !follow && statusQuestion(prompt);
   const disabled = !data || !canWrite || busy || saving;
   const blocked = !enabled
     ? t("Workflows are off")
@@ -142,11 +178,13 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
   );
   const prepare = (consult: boolean) => {
     if (disabled || !prompt.trim() || (follow && !target)) return;
+    const kind = consult ? "consult" : target ? "follow" : "deliver";
+    draft.update({ reviewing: true, failure: "" });
+    if (draft.value.proposal?.kind === kind) return;
     const parsed = proposeDeliveries(prompt);
     const single = consult || target;
-    setFailure("");
     setProposal({
-      kind: consult ? "consult" : target ? "follow" : "deliver",
+      kind,
       acceptance: true,
       sequential: !single && parsed.sequential,
       reference,
@@ -163,22 +201,32 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
         : parsed.items.map((item) => ({ ...item, id: randomUUID() })),
     });
   };
+  useEffect(() => {
+    const previewDraft = () => {
+      if (proposal) return;
+      if (!prompt.trim()) input.current?.focus();
+      else prepare(false);
+    };
+    window.addEventListener("cox:preview-team-draft", previewDraft);
+    return () => window.removeEventListener("cox:preview-team-draft", previewDraft);
+  });
   const reset = () => {
-    setProposal(null);
-    setConfirmed(null);
-    setPrompt("");
-    setReference("");
-    setFollow("");
+    draft.clear();
+    if (follow) selection.clear();
     noteId.current = "";
   };
-  const send = async (start: boolean) => {
+  const progress = statusQuestion(prompt);
+  const progressLabel = zh ? "查看进度" : "Check progress";
+  const noteLabel = zh ? "仅留言" : "Post note";
+  const send = async (start: boolean, message?: string) => {
+    const note = message ?? prompt.trim();
     if (
       lock.current ||
       disabled ||
       !data ||
       invalid ||
       (start && (problem || workflowChoice.incomplete)) ||
-      (!proposal && !prompt.trim())
+      (!proposal && !note)
     )
       return;
     lock.current = true;
@@ -189,7 +237,7 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
         if (!noteId.current) noteId.current = randomUUID();
         await mutate({
           type: "teamMessage",
-          message: { id: noteId.current, teamId: team.id, kind: "note", text: prompt.trim() },
+          message: { id: noteId.current, teamId: team.id, kind: "note", text: note },
         });
       } else {
         const attempt = confirmed ?? {
@@ -198,7 +246,7 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
           runs: start ? runs : [],
           ...(start && workflowChoice.order ? { workflowStart: workflowChoice.order } : {}),
         };
-        setConfirmed(attempt);
+        draft.update({ confirmed: attempt });
         await submitConversation(
           attempt,
           {
@@ -213,14 +261,21 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
     };
     await perform()
       .catch((cause: unknown) => {
-        setFailure(cause instanceof Error ? cause.message : t("Could not start the workflow."));
+        draft.update({
+          busy: false,
+          failure: cause instanceof Error ? cause.message : t("Could not start the workflow."),
+        });
       })
       .finally(() => {
         refresh();
-        setBusy(false);
         lock.current = false;
       });
   };
+  const checkProgress = () =>
+    void send(
+      false,
+      progress ? prompt.trim() : `${zh ? "查看进度" : "Status update"}: ${prompt.trim()}`,
+    );
   return (
     <section
       className="mx-auto flex min-h-0 w-full max-w-4xl min-w-0 flex-1 flex-col gap-2 px-3 py-2 text-sm sm:px-5 sm:py-4"
@@ -236,18 +291,18 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
           onTask={onTask}
           disabled={disabled}
           onQuote={(text) => {
-            setReference((previous) => [previous, text].filter(Boolean).join("\n\n"));
+            draft.update({
+              reference: [reference, text].filter(Boolean).join("\n\n"),
+              proposal: null,
+            });
             input.current?.focus();
           }}
           onFollow={(entry) => {
-            setFollow(entry.id);
-            const original = entry.body || entry.title;
-            if (!entry.task?.runs?.length && !prompt && original.length <= 16000) {
-              setPrompt(original);
-            } else {
-              setReference(original);
-            }
-            input.current?.focus();
+            selection.update({
+              id: entry.id,
+              original: entry.body || entry.title,
+              started: Boolean(entry.task?.runs?.length),
+            });
           }}
         />
       )}
@@ -258,42 +313,41 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
             update={setProposal}
             disabled={busy || !!confirmed}
           />
+          <HandoffScope
+            environmentId={environmentId}
+            projectId={projectId}
+            consult={proposal.kind === "consult"}
+          />
           {workflowChoice.control}
           <div className="grid min-w-0 gap-1 border-t pt-2 text-xs text-muted-foreground wrap-anywhere">
             <strong>
               {team.name} · {zh ? "每次运行调用上限" : "Max calls per run"} {team.maxSteps}
               {team.maxCostUsd !== undefined && ` · $${team.maxCostUsd}`}
             </strong>
-            {participants.map((person) => (
-              <p key={person.id}>
-                {person.name} · {roster.providerLabel(person.model.instanceId)} /{" "}
-                {person.model.model}
-                {" · "}
-                {proposal.kind === "consult"
-                  ? zh
-                    ? "只读咨询"
-                    : "Read-only consultation"
-                  : t(runtimeModeConfig[person.runtimeMode].label)}{" "}
-                · {person.worktree ? t("New worktree") : t("Current checkout")}
+            <HandoffDetails count={participants.length}>
+              {participants.map((person) => (
+                <p key={person.id}>
+                  {person.name} · {roster.providerLabel(person.model.instanceId)} /{" "}
+                  {person.model.model}
+                  {" · "}
+                  {proposal.kind === "consult"
+                    ? zh
+                      ? "只读咨询"
+                      : "Read-only consultation"
+                    : t(runtimeModeConfig[person.runtimeMode].label)}{" "}
+                  · {person.worktree ? t("New worktree") : t("Current checkout")}
+                </p>
+              ))}
+              <p>
+                {proposal.kind !== "consult" && team.leadId
+                  ? t(
+                      "Team leads review risky proposals within the call budget. Members keep their permissions.",
+                    )
+                  : t(
+                      "Routine work stays within each member’s permissions. Actions requiring extra approval are skipped.",
+                    )}
               </p>
-            ))}
-            <p>
-              {proposal.kind === "consult"
-                ? zh
-                  ? "咨询可能产生费用。仅提供建议，不修改文件。"
-                  : "Consultations may incur costs. Advice only, no file edits."
-                : zh
-                  ? "运行可能产生费用。仅发送上方内容。"
-                  : "Runs may incur costs. Only the content above is sent."}{" "}
-              {proposal.kind !== "consult" && team.leadId
-                ? t(
-                    "Team leads review risky proposals within the call budget. Members keep their permissions.",
-                  )
-                : t(
-                    "Routine work stays within each member’s permissions. Actions requiring extra approval are skipped.",
-                  )}
-            </p>
-            {problem && <p role="alert">{problem}</p>}
+            </HandoffDetails>
           </div>
         </div>
       ) : (
@@ -303,15 +357,7 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
             {follow && (
               <div className="flex items-center gap-2">
                 <span className="truncate">{target?.title ?? t("Task unavailable")}</span>
-                <Button
-                  variant="ghost"
-                  size="sm-touch"
-                  disabled={busy}
-                  onClick={() => {
-                    setFollow("");
-                    setReference("");
-                  }}
-                >
+                <Button variant="ghost" size="sm-touch" disabled={busy} onClick={selection.clear}>
                   {t("Cancel")}
                 </Button>
               </div>
@@ -325,7 +371,7 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
                   variant="ghost"
                   size="sm-touch"
                   disabled={busy}
-                  onClick={() => setReference("")}
+                  onClick={() => draft.update({ reference: "", proposal: null })}
                 >
                   {zh ? "清除" : "Clear"}
                 </Button>
@@ -346,18 +392,48 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
               }
               onChange={(event) => {
                 noteId.current = "";
-                setPrompt(event.target.value);
+                draft.update({ prompt: event.target.value, proposal: null });
               }}
             />
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {!follow && !progress && (
+              {!follow && (
+                <div className="me-auto">
+                  <Menu>
+                    <MenuTrigger render={<Button size="sm-touch" variant="ghost-muted" />}>
+                      {zh ? "更多" : "More"}
+                    </MenuTrigger>
+                    <MenuPopup align="start">
+                      <MenuItem
+                        density="touch"
+                        disabled={disabled || prompt.length > 15980}
+                        onClick={checkProgress}
+                      >
+                        {progressLabel} · {zh ? "仅查本地" : "Local only"}
+                      </MenuItem>
+                      <MenuItem
+                        density="touch"
+                        disabled={disabled || !prompt.trim() || (progress && prompt.length > 15980)}
+                        onClick={() =>
+                          void send(
+                            false,
+                            progress ? `${zh ? "留言" : "Note"}: ${prompt.trim()}` : prompt.trim(),
+                          )
+                        }
+                      >
+                        {noteLabel} · {zh ? "不执行" : "No run"}
+                      </MenuItem>
+                    </MenuPopup>
+                  </Menu>
+                </div>
+              )}
+              {!follow && progress && (
                 <Button
                   size="sm-touch"
-                  variant="ghost"
-                  disabled={disabled || !prompt.trim()}
-                  onClick={() => void send(false)}
+                  variant="outline"
+                  disabled={disabled || prompt.length > 15980}
+                  onClick={checkProgress}
                 >
-                  {zh ? "仅留言" : "Post note"}
+                  {progressLabel}
                 </Button>
               )}
               {!follow && (
@@ -373,19 +449,15 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
               <Button
                 size="sm-touch"
                 disabled={disabled || !prompt.trim() || (!!follow && !target)}
-                onClick={() => (progress ? void send(false) : prepare(false))}
+                onClick={() => prepare(false)}
               >
-                {progress
+                {follow
                   ? zh
-                    ? "查看进度"
-                    : "Check progress"
-                  : follow
-                    ? zh
-                      ? "预览追问"
-                      : "Review follow-up"
-                    : zh
-                      ? "预览任务"
-                      : "Preview tasks"}
+                    ? "预览追问"
+                    : "Review follow-up"
+                  : zh
+                    ? "预览任务"
+                    : "Preview tasks"}
               </Button>
             </div>
           </div>
@@ -404,6 +476,26 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
       )}
       {proposal && (
         <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-2">
+          {(problem || invalid || workflowChoice.incomplete) && (
+            <p role="alert" className="w-full text-xs wrap-anywhere">
+              {problem ||
+                (invalid
+                  ? zh
+                    ? "请填写标题和正文，正文最多 16,000 字。"
+                    : "Enter a title and message (up to 16,000 characters)."
+                  : zh
+                    ? "请确认或移除工作流。"
+                    : "Confirm or remove the workflow.")}
+              {problem && (!enabled || (!blocked && !preview)) && (
+                <HandoffRepair environmentId={environmentId} workflowsOff={!enabled} />
+              )}
+              {proposal.kind === "follow" && target?.task?.attachments?.length ? (
+                <Button size="sm-touch" variant="ghost" onClick={() => onTask(target.id)}>
+                  {zh ? "查看任务" : "Open task"}
+                </Button>
+              ) : null}
+            </p>
+          )}
           <Button
             size="sm-touch"
             variant="ghost"
@@ -411,7 +503,12 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
             onClick={() => {
               setFailure("");
               if (confirmed) reset();
-              else setProposal(null);
+              else
+                draft.update({
+                  reviewing: false,
+                  reference: proposal.reference,
+                  prompt: proposal.items.length === 1 ? proposal.items[0]!.body : prompt,
+                });
             }}
           >
             {confirmed ? t("Close") : t("Back")}

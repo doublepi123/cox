@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { WorkflowDeliveryPhase } from "@t3tools/client-runtime/workflows";
 import type { KnowledgeEntry, ProjectTaskSummary } from "@t3tools/contracts";
 
 export const todoBoardOrder = ["todo", "running", "needsYou", "done"] as const;
@@ -13,7 +14,7 @@ export type TodoBoardThreadStatus = Pick<
   | "blockedOnThreadWait"
   | "connectionPhase"
 > & {
-  readonly deliveryState?: "handoff" | "blocked";
+  readonly deliveryState?: WorkflowDeliveryPhase;
   runtime: Pick<
     NonNullable<EnvironmentThreadShell["runtime"]>,
     "status" | "activeRunId" | "activityStartedAt"
@@ -25,6 +26,7 @@ export type TodoBoardStatus = TodoBoardColumnId | "blocked";
 export function taskActionLabel(statuses: readonly (TodoBoardThreadStatus | null)[]) {
   if (statuses.some((s) => s?.deliveryState === "handoff")) return "Awaiting review";
   if (statuses.some((s) => s?.deliveryState === "blocked")) return "Blocked";
+  if (statuses.some((s) => s?.deliveryState === "paused")) return "Paused";
   return statuses.some((s) => s?.runtime?.status === "failed") ? "Failed" : "Needs you";
 }
 
@@ -33,6 +35,10 @@ export function todoBoardThreadState(
 ): "needsYou" | "working" | "idle" {
   if (!shell) return "idle";
   if (
+    shell.deliveryState === "handoff" ||
+    shell.deliveryState === "blocked" ||
+    shell.deliveryState === "paused" ||
+    shell.deliveryState === "decision" ||
     shell.hasPendingApprovals ||
     shell.hasPendingUserInput ||
     shell.pendingSubagentRequest ||
@@ -41,7 +47,7 @@ export function todoBoardThreadState(
   )
     return "needsYou";
   if (
-    !shell.blockedOnThreadWait &&
+    (!shell.blockedOnThreadWait || shell.deliveryState) &&
     shell.runtime &&
     ["preparing", "queued", "starting", "running", "waiting"].includes(shell.runtime.status)
   )
@@ -66,6 +72,7 @@ export function todoBoardColumn(
 }
 
 export interface TodoBoardInput {
+  readonly deliveryColumn?: (id: string) => TodoBoardColumnId | undefined;
   readonly todos: readonly KnowledgeEntry[];
   readonly blockers: ReadonlyMap<string, string[]>;
   readonly threadStatus: (threadId: string) => TodoBoardThreadStatus | null;
@@ -73,6 +80,8 @@ export interface TodoBoardInput {
 }
 
 export function todoBoardColumnOf(todo: KnowledgeEntry, input: TodoBoardInput): TodoBoardColumnId {
+  const column = input.deliveryColumn?.(todo.id);
+  if (column) return column;
   const threads = input.executionThreads(todo);
   return columnForTask(todo, threads.map(input.threadStatus), input.blockers.get(todo.id) ?? []);
 }

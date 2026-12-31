@@ -8,6 +8,26 @@ import {
   statusQuestion,
 } from "./teamConversation";
 
+it("keeps validation steps and acceptance with the requested outcome", () => {
+  const text = "先修复手机登录页遮挡，再补回归测试，然后给我验收";
+  expect(proposeDeliveries(text)).toMatchObject({
+    sequential: false,
+    items: [{ title: "修复手机登录页遮挡", body: text }],
+  });
+  expect(proposeDeliveries(text, true)).toMatchObject({
+    sequential: true,
+    items: [
+      { title: "先修复手机登录页遮挡" },
+      { title: "补回归测试", body: "补回归测试\n给我验收" },
+    ],
+  });
+  expect(proposeDeliveries("修复首页，更新文档，优化搜索", true).items).toHaveLength(3);
+  const work = "帮我看看任务列表的样式，修复手机上按钮被遮挡的问题";
+  expect(proposeDeliveries(work).items).toHaveLength(1);
+  expect(statusQuestion(work)).toBe(false);
+  expect(proposeDeliveries("修复登录页，另外整理发布说明").items).toHaveLength(2);
+});
+
 it("proposes editable independent deliverables and recognizes explicit ordering", () => {
   expect(
     proposeDeliveries("修复登录页，优化搜索，另外更新文档").items.map((row) => row.title),

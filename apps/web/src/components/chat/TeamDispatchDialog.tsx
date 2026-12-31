@@ -12,6 +12,13 @@ import { randomUUID } from "~/lib/utils";
 import { useEnvironmentScope } from "~/state/session";
 import { useAgentOptions } from "../knowledge/AgentDirectory";
 import { taskSelect } from "../knowledge/AgentOptions";
+import {
+  HandoffDetails,
+  HandoffRepair,
+  HandoffScope,
+  StoreReference,
+} from "../knowledge/HandoffControls";
+import { createHandoffDraft } from "../knowledge/handoffDraft";
 import { openDelivery } from "../knowledge/teamConversation";
 import { manualTeam } from "../knowledge/taskTeamRecipes.logic";
 import { buildTeamRun } from "../knowledge/teamDispatch";
@@ -49,6 +56,24 @@ type Props = {
   onClose: () => void;
 };
 
+const useRecipient = createHandoffDraft<{ choice: string }>();
+const useChatDraft = createHandoffDraft<{
+  prompt: string;
+  context: string;
+  keep: boolean;
+  destination: string;
+  requireAcceptance: boolean;
+  storeReference: boolean;
+  creating: boolean;
+  createdId: string;
+  requestId: string;
+  temporaryId: string;
+  busy: boolean;
+  failure: string;
+  unlinked: { id: string; title: string; runId: string } | null;
+  attempt: { signature: string; key: string } | null;
+}>();
+
 export default function TeamDispatchDialog({
   environmentId,
   projectId,
@@ -72,21 +97,61 @@ export default function TeamDispatchDialog({
   const roster = useAgentOptions(environmentId, projectId, roles);
   const mention = teamMention(draft.prompt);
   const { handoff } = draft;
-  const [prompt, setPrompt] = useState(mention?.body ?? draft.prompt);
-  const [context, setContext] = useState(draft.context ?? "");
-  const [choice, setChoice] = useState(draft.target ?? (mention || handoff ? "" : pinned));
-  const [keep, setKeep] = useState(Boolean(pinned && !mention && !draft.target && !handoff));
-  const [destination, setDestination] = useState(handoff?.consult ? "" : (draft.taskId ?? "new"));
-  const [requireAcceptance, setRequireAcceptance] = useState(true);
-  const [creating, setCreating] = useState(false);
-  const [createdId, setCreatedId] = useState("");
-  const [requestId] = useState(() => randomUUID());
-  const [temporaryId] = useState(() => randomUUID());
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState("");
-  const [unlinked, setUnlinked] = useState<{ id: string; title: string; runId: string } | null>(
-    null,
+  const [source] = useState(() =>
+    JSON.stringify([
+      environmentId,
+      projectId,
+      threadId,
+      draft.taskId,
+      draft.target,
+      draft.messageId,
+      draft.prompt,
+      draft.context,
+      draft.blocked,
+      mention || handoff || draft.target ? null : pinned,
+    ]),
   );
+  const recipient = useRecipient(source, () => ({
+    choice: draft.target ?? (mention || handoff ? "" : pinned),
+  }));
+  const [choice, setChoice] = recipient.field("choice");
+  const preferred = handoffTeam(teams, "team");
+  const target =
+    choice ||
+    (handoff
+      ? handoffTeam(teams, handoff.recipient)
+      : mention?.kind !== "member" && preferred
+        ? preferred
+        : mention?.kind !== "team" && (mention || !teams.length) && roles.length === 1 && roles[0]
+          ? `member:${roles[0].id}`
+          : "");
+  const form = useChatDraft(JSON.stringify([source, target]), () => ({
+    prompt: mention?.body ?? draft.prompt,
+    context: draft.context ?? "",
+    keep: Boolean(pinned && !mention && !draft.target && !handoff),
+    destination: handoff?.consult ? "" : (draft.taskId ?? "new"),
+    requireAcceptance: true,
+    storeReference: true,
+    creating: false,
+    createdId: "",
+    requestId: randomUUID(),
+    temporaryId: randomUUID(),
+    busy: false,
+    failure: "",
+    unlinked: null,
+    attempt: null,
+  }));
+  const { requestId, temporaryId, storeReference } = form.value;
+  const [prompt, setPrompt] = form.field("prompt");
+  const [context, setContext] = form.field("context");
+  const [keep, setKeep] = form.field("keep");
+  const [destination, setDestination] = form.field("destination");
+  const [requireAcceptance, setRequireAcceptance] = form.field("requireAcceptance");
+  const [creating, setCreating] = form.field("creating");
+  const [createdId, setCreatedId] = form.field("createdId");
+  const [busy, setBusy] = form.field("busy");
+  const [failure, setFailure] = form.field("failure");
+  const [unlinked, setUnlinked] = form.field("unlinked");
   const lock = useRef(false);
   const active = useRef(true);
   useLayoutEffect(() => {
@@ -95,17 +160,6 @@ export default function TeamDispatchDialog({
       active.current = false;
     };
   }, [planning, canWrite]);
-  const attempt = useRef<{ signature: string; key: string } | null>(null);
-  const preferred = teams.find((item) => item.isDefault) ?? teams[0];
-  const target =
-    choice ||
-    (handoff
-      ? handoffTeam(teams, handoff.recipient)
-      : mention?.kind !== "member" && preferred
-        ? `team:${preferred.id}`
-        : mention?.kind !== "team" && roles[0]
-          ? `member:${roles[0].id}`
-          : "");
   const profile = teams.find((item) => `team:${item.id}` === target);
   const member = roles.find((item) => `member:${item.id}` === target);
   const create = !!profile && destination === "new";
@@ -122,6 +176,7 @@ export default function TeamDispatchDialog({
   const task = tasks?.find((item) => item.id === taskId);
   const attachmentIds = task?.task?.attachments?.map((file) => file.id) ?? [];
   const brief = teamBrief(prompt, context, t("Selected history (reference only)"));
+  const taskBody = storeReference ? brief : teamBrief(prompt, "", "");
   const base = {
     projectId,
     taskId: task?.id ?? temporaryId,
@@ -175,11 +230,15 @@ export default function TeamDispatchDialog({
     (!creating && error) ||
     (data && !canWrite && t("Project knowledge is read-only")) ||
     (data &&
-      handoff &&
       !target &&
-      (zh
-        ? `无法唯一匹配「${handoff.recipient}」，请手动选择接收方。`
-        : `No unique match for “${handoff.recipient}”. Choose a recipient.`)) ||
+      (teams.length || roles.length) &&
+      (handoff
+        ? zh
+          ? `无法唯一匹配「${handoff.recipient}」，请手动选择接收方。`
+          : `No unique match for “${handoff.recipient}”. Choose a recipient.`
+        : zh
+          ? "请选择接收方。"
+          : "Choose a recipient.")) ||
     (handoff?.reference &&
       !draft.context &&
       prompt === draft.prompt &&
@@ -207,6 +266,7 @@ export default function TeamDispatchDialog({
   const submit = async () => {
     if (lock.current || !data || !canWrite || (!unlinked && disabled)) return;
     lock.current = true;
+    setChoice(target);
     setBusy(true);
     setFailure("");
     const perform = async () => {
@@ -216,7 +276,7 @@ export default function TeamDispatchDialog({
         if (create && profile) {
           setCreating(true);
           if (creating) snapshot = await refreshTaskSnapshot(environmentId, projectId);
-          if (!active.current) return;
+          if (!active.current) return setBusy(false);
           if (!createdId && !snapshot.entries.some((e) => e.task?.requestId === requestId)) {
             snapshot = await mutate(
               {
@@ -227,9 +287,9 @@ export default function TeamDispatchDialog({
                 fields: {
                   kind: "todo",
                   title: team.title,
-                  body: team.brief,
+                  body: taskBody,
                   threadId,
-                  ...(draft.messageId && context.trim()
+                  ...(storeReference && draft.messageId && context.trim()
                     ? { source: { threadId, messageId: draft.messageId } }
                     : {}),
                 },
@@ -237,7 +297,7 @@ export default function TeamDispatchDialog({
               snapshot.revision,
             );
           }
-          if (!active.current) return;
+          if (!active.current) return setBusy(false);
         }
         const delivery = create
           ? snapshot.entries.find((e) => e.kind === "todo" && e.task?.requestId === requestId)
@@ -246,6 +306,8 @@ export default function TeamDispatchDialog({
           if (!delivery) throw new Error(t("Could not update task."));
           setCreatedId(delivery.id);
           if (delivery.task?.runs?.some((run) => run.dispatchKey === requestId)) {
+            form.clear();
+            recipient.clear();
             onStarted(keep ? target : "");
             onClose();
             return;
@@ -254,7 +316,7 @@ export default function TeamDispatchDialog({
             !openDelivery(delivery, snapshot.entries) ||
             delivery.task?.runs?.length ||
             delivery.task?.ownerTeamId !== profile?.id ||
-            delivery.body !== team.brief ||
+            delivery.body !== taskBody ||
             delivery.title !== team.title ||
             delivery.threadId !== threadId
           )
@@ -262,15 +324,12 @@ export default function TeamDispatchDialog({
         }
         const input = delivery ? { ...team, taskId: delivery.id, title: delivery.title } : team;
         const signature = JSON.stringify([input, workflowChoice.order]);
-        if (attempt.current?.signature !== signature)
-          attempt.current = { signature, key: create ? requestId : randomUUID() };
-        const request = teamRequest(
-          input,
-          snapshot.revision,
-          attempt.current.key,
-          threadId,
-          !!delivery,
-        );
+        const attempt =
+          form.value.attempt?.signature === signature
+            ? form.value.attempt
+            : { signature, key: create ? requestId : randomUUID() };
+        form.update({ attempt });
+        const request = teamRequest(input, snapshot.revision, attempt.key, threadId, !!delivery);
         const { runId } = await call(
           request.action === "taskTeam" && workflowChoice.order
             ? { ...request, workflowStart: workflowChoice.order }
@@ -291,20 +350,22 @@ export default function TeamDispatchDialog({
         }
       }
       if (link) await linkTaskRun(environmentId, projectId, link.id, link.runId, link.title);
+      form.clear();
+      recipient.clear();
       onClose();
     };
     await perform()
       .catch((cause: unknown) => {
+        setBusy(false);
         setFailure(cause instanceof Error ? cause.message : t("Could not start the workflow."));
       })
       .finally(() => {
         lock.current = false;
-        setBusy(false);
       });
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogPopup width="xl" showCloseButton={!busy}>
+      <DialogPopup width="xl" clipped showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{zh ? "交给团队或成员" : "Send to a team or member"}</DialogTitle>
           <DialogDescription>
@@ -348,6 +409,12 @@ export default function TeamDispatchDialog({
                 </optgroup>
               </select>
             </label>
+            <HandoffScope
+              environmentId={environmentId}
+              projectId={projectId}
+              consult={!create && !taskId}
+              attachments={task?.task?.attachments ?? []}
+            />
             {profile || tasks?.length || taskId ? (
               <label className="grid min-w-0 gap-1.5">
                 {zh ? "关联任务" : "Link task"}
@@ -415,17 +482,20 @@ export default function TeamDispatchDialog({
                     {profile.maxCostUsd !== undefined && ` · $${profile.maxCostUsd}`}
                   </p>
                 )}
-                {participants.map((person) => (
-                  <p key={person.id}>
-                    <strong className="text-foreground">@{person.name}</strong> ·{" "}
-                    {roster.providerLabel(person.model.instanceId)} / {person.model.model} ·{" "}
-                    {t(
-                      runtimeModeConfig[create || taskId ? person.runtimeMode : "approval-required"]
-                        .label,
-                    )}{" "}
-                    · {person.worktree ? t("New worktree") : t("Current checkout")}
-                  </p>
-                ))}
+                <HandoffDetails count={participants.length}>
+                  {participants.map((person) => (
+                    <p key={person.id}>
+                      <strong className="text-foreground">@{person.name}</strong> ·{" "}
+                      {roster.providerLabel(person.model.instanceId)} / {person.model.model} ·{" "}
+                      {t(
+                        runtimeModeConfig[
+                          create || taskId ? person.runtimeMode : "approval-required"
+                        ].label,
+                      )}{" "}
+                      · {person.worktree ? t("New worktree") : t("Current checkout")}
+                    </p>
+                  ))}
+                </HandoffDetails>
                 {participants.length > 0 && (
                   <p className="mt-1 border-t pt-2 text-foreground">
                     {profile?.leadId && (create || taskId)
@@ -447,7 +517,10 @@ export default function TeamDispatchDialog({
                 scrollable
                 dir="auto"
                 value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
+                onChange={(e) => {
+                  if (!choice) setChoice(target);
+                  setPrompt(e.target.value);
+                }}
               />
             </label>
             {draft.context && (
@@ -459,7 +532,10 @@ export default function TeamDispatchDialog({
                   scrollable
                   dir="auto"
                   value={context}
-                  onChange={(e) => setContext(e.target.value)}
+                  onChange={(e) => {
+                    if (!choice) setChoice(target);
+                    setContext(e.target.value);
+                  }}
                 />
                 {handoff && (
                   <span className="text-xs font-normal text-muted-foreground">
@@ -470,6 +546,12 @@ export default function TeamDispatchDialog({
                 )}
               </label>
             )}
+            {create && context.trim() && (
+              <StoreReference
+                checked={storeReference}
+                onChange={(value) => form.update({ storeReference: value })}
+              />
+            )}
             {workflowChoice.control}
             <label className="flex min-h-11 items-center gap-2 sm:min-h-7">
               <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
@@ -478,72 +560,85 @@ export default function TeamDispatchDialog({
                 : "Keep this choice in this chat and confirm each send"}
             </label>
           </fieldset>
-          {(failure || problem) && (
-            <p role="alert" className="mt-2 text-sm text-destructive-foreground wrap-anywhere">
-              {unlinked &&
-                (zh ? "运行已启动，关联任务失败。" : "Run started, but linking failed. ")}
-              {!unlinked &&
-                createdId &&
-                (zh ? "任务已保存，可重试启动。" : "Task saved. Retry the launch. ")}
-              {failure || problem}
-              {createdId && (
-                <Link
-                  className="ms-2 underline"
-                  to="/tasks"
-                  search={{
-                    env: environmentId,
-                    project: projectId,
-                    task: createdId,
-                    space: profile?.id,
-                  }}
-                >
-                  {zh ? "查看任务" : "Open task"}
-                </Link>
-              )}
-            </p>
-          )}
         </DialogPanel>
         <DialogFooter>
-          <Button type="button" variant="outline" size="sm-touch" onClick={onClose} disabled={busy}>
-            {unlinked || creating ? t("Close") : t("Cancel")}
-          </Button>
-          {(error || failure) && !unlinked && (
+          <div className="flex w-full flex-wrap items-center justify-end gap-2">
+            {(failure || problem || workflowChoice.incomplete) && (
+              <p role="alert" className="w-full text-sm text-destructive-foreground wrap-anywhere">
+                {unlinked &&
+                  (zh ? "运行已启动，关联任务失败。" : "Run started, but linking failed. ")}
+                {!unlinked &&
+                  createdId &&
+                  (zh ? "任务已保存，可重试启动。" : "Task saved. Retry the launch. ")}
+                {failure ||
+                  problem ||
+                  (zh ? "请确认或移除工作流。" : "Confirm or remove the workflow.")}
+                {!failure && issue && (
+                  <HandoffRepair environmentId={environmentId} workflowsOff={false} />
+                )}
+                {createdId && (
+                  <Link
+                    className="ms-2 underline"
+                    to="/tasks"
+                    search={{
+                      env: environmentId,
+                      project: projectId,
+                      task: createdId,
+                      space: profile?.id,
+                    }}
+                  >
+                    {zh ? "查看任务" : "Open task"}
+                  </Link>
+                )}
+              </p>
+            )}
             <Button
               type="button"
               variant="outline"
               size="sm-touch"
-              onClick={refresh}
+              onClick={onClose}
               disabled={busy}
             >
-              {zh ? "刷新" : "Refresh"}
+              {unlinked || creating ? t("Close") : t("Cancel")}
             </Button>
-          )}
-          <Button
-            type="button"
-            size="sm-touch"
-            disabled={unlinked ? busy || !canWrite : disabled}
-            onClick={() => void submit()}
-          >
-            {busy
-              ? t("Loading...")
-              : unlinked
-                ? t("Retry linking only")
-                : createdId
-                  ? zh
-                    ? "重试启动"
-                    : "Retry launch"
-                  : create
+            {(error || failure) && !unlinked && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm-touch"
+                onClick={refresh}
+                disabled={busy}
+              >
+                {zh ? "刷新" : "Refresh"}
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm-touch"
+              disabled={unlinked ? busy || !canWrite : disabled}
+              onClick={() => void submit()}
+            >
+              {busy
+                ? t("Loading...")
+                : unlinked
+                  ? t("Retry linking only")
+                  : createdId
                     ? zh
-                      ? "创建并派发"
-                      : "Create and dispatch"
-                    : profile && !taskId
+                      ? "重试启动"
+                      : "Retry launch"
+                    : create
                       ? zh
-                        ? "发起咨询"
-                        : "Consult"
-                      : zh
-                        ? "确认派发"
-                        : "Dispatch"}
-          </Button>
+                        ? "创建并派发"
+                        : "Create and dispatch"
+                      : profile && !taskId
+                        ? zh
+                          ? "发起咨询"
+                          : "Consult"
+                        : zh
+                          ? "确认派发"
+                          : "Dispatch"}
+            </Button>
+          </div>
         </DialogFooter>
       </DialogPopup>
     </Dialog>

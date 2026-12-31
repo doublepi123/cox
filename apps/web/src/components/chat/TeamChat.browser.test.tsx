@@ -86,6 +86,45 @@ const data: KnowledgeSnapshot = {
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const route = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
+
+it("prepares one reply directly, retains edits per reply, and can omit context from storage", async () => {
+  using _locale = english();
+  const id = "handoff-restore";
+  const writes: KnowledgeWriteInput[] = [];
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  using _write = answerRpc(WS_METHODS.projectsKnowledgeWrite, (payload: KnowledgeWriteInput) => {
+    writes.push(payload);
+    return Effect.succeed(data);
+  });
+  await using _app = await openWorkflowApp({
+    route: route(id),
+    threads: [threadWithHistory(id, 2)],
+    providers: [CODEX_PROVIDER],
+  });
+  const transfer = button("Send to a team or member");
+  await transfer.last().click();
+  await expect.element(button("Create and dispatch")).toBeEnabled();
+  const prompt = page.getByRole("textbox", { name: "Task message" });
+  await prompt.fill("Review this only");
+  await page.getByRole("checkbox", { name: /Save reference/ }).click();
+  const receiver = page.getByRole("combobox", { name: "Send to" });
+  await receiver.selectOptions(`member:${roleId}`);
+  await expect.element(prompt).not.toHaveValue("Review this only");
+  await prompt.fill("Private role draft");
+  await receiver.selectOptions(`team:${data.teams![0]!.id}`);
+  await expect.element(prompt).toHaveValue("Review this only");
+  await button("Cancel").click();
+  await transfer.first().click();
+  await expect.element(prompt).not.toHaveValue("Review this only");
+  await button("Cancel").click();
+  await transfer.last().click();
+  await expect.element(prompt).toHaveValue("Review this only");
+  expect(writes).toHaveLength(0);
+  await button("Create and dispatch").click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]?.change).toMatchObject({ type: "create", fields: { body: "Review this only" } });
+  expect(writes[0]?.change).not.toHaveProperty("fields.source");
+});
 const delivery: WorkflowRun = {
   runId: "delivery",
   workflow: TASK_TEAM_WORKFLOW,
@@ -379,7 +418,10 @@ it.each([false, true])(
     await button("Create and dispatch").click();
     await expect.element(page.getByText(/Lost response/)).toBeVisible();
     await button("Retry launch").click();
-    await expect.element(page.getByText("Awaiting review", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Awaiting acceptance", { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByText("Review this submission and accept or return it."))
+      .toBeVisible();
     await expect.element(page.getByText("Selected part", { exact: true })).toBeVisible();
     expect(writes).toHaveLength(1);
     expect(writes[0]?.change).toMatchObject({

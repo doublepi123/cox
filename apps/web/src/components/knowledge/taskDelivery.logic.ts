@@ -1,5 +1,4 @@
-import { TASK_TEAM_WORKFLOW } from "@t3tools/contracts";
-import { hasTeamHandoff } from "@t3tools/client-runtime/workflows";
+import { workflowDeliveryPhase } from "@t3tools/client-runtime/workflows";
 import type {
   TaskTeamInput,
   WorkflowRun,
@@ -42,21 +41,17 @@ export function workflowActivityStatus(
   questions: readonly { readonly runId: string }[],
 ): TaskActivityStatus {
   const pending = stepThreads.filter((thread) => thread !== null);
-  const queued = detail?.steps.some((step) => step.kind === "queue" && step.status === "running");
+  const queued =
+    detail?.steps.some((step) => step.kind === "queue" && step.status === "running") ?? false;
   const childNeedsInput = detail?.children?.some(
     (child) =>
       !child.endedAt &&
       ((child.status === "paused" && !child.resumesAt) ||
         questions.some((q) => q.runId === child.runId)),
   );
+  const deliveryState = workflowDeliveryPhase(run, { queued, children: detail?.children ?? [] });
   return {
-    ...(hasTeamHandoff(run)
-      ? { deliveryState: "handoff" as const }
-      : run.workflow === TASK_TEAM_WORKFLOW &&
-          run.status === "paused" &&
-          run.detail?.startsWith("blocked-")
-        ? { deliveryState: "blocked" as const }
-        : {}),
+    deliveryState,
     hasPendingApprovals: pending.some((thread) => thread.hasPendingApprovals),
     hasPendingUserInput:
       (run.status === "paused" && !run.resumesAt) ||
@@ -73,11 +68,11 @@ export function workflowActivityStatus(
     blockedOnThreadWait: pending.some((thread) => thread.blockedOnThreadWait),
     connectionPhase: pending.find((thread) => thread.connectionPhase)?.connectionPhase,
     runtime: {
-      status: run.status === "stopped" ? "failed" : "running",
+      status: run.status === "stopped" ? "failed" : run.endedAt ? "idle" : "running",
       activeRunId: null,
       activityStartedAt: run.updatedAt,
     },
-    ...(queued ? { queued: true } : {}),
+    ...(queued || deliveryState === "queued" ? { queued: true } : {}),
   };
 }
 

@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
@@ -11,12 +11,14 @@ import {
   isProviderNativeSubagentThread,
   type KnowledgeEntry,
   type ProviderInstanceId,
+  type TaskAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts";
 import { taskSkillPrompt } from "@t3tools/shared/inlineSkills";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { ChevronDownIcon, SlidersHorizontalIcon, TypeIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useTranslation } from "~/i18n";
 import { cn, newMessageId, newThreadId, randomUUID } from "~/lib/utils";
@@ -31,7 +33,11 @@ import {
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { runtimeModeLimitsTarget, useProviderRuntimeModeLimits } from "~/state/runtimeModeLimits";
-import { resolveCompatibleRuntimeMode, resolveRuntimeModeOptions } from "../chat/runtimeModeConfig";
+import {
+  resolveCompatibleRuntimeMode,
+  resolveRuntimeModeOptions,
+  runtimeModeConfig,
+} from "../chat/runtimeModeConfig";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { ComposerSurface } from "../chat/ComposerSurface";
@@ -51,9 +57,20 @@ import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { buildTeamRun } from "./teamDispatch";
 import { useTeamWorkflowChoice } from "./TeamWorkflowChoice";
-import { useTaskFiles, useTaskFileLoader } from "./useTaskFiles";
-import { TaskAttachmentList } from "./TaskAttachmentControls";
-import { releaseTaskUploads, taskExecutionFiles } from "./taskFileTransfer";
+import { useTaskFileLoader } from "./useTaskFiles";
+import {
+  TaskAttachmentList,
+  TaskAttachmentPicker,
+  useTaskFileDrop,
+} from "./TaskAttachmentControls";
+import {
+  releaseTaskUploads,
+  taskExecutionFiles,
+  taskFileProblem,
+  uploadTaskFiles,
+} from "./taskFileTransfer";
+import { createHandoffDraft } from "./handoffDraft";
+import { HandoffDetails, HandoffRepair, HandoffScope } from "./HandoffControls";
 import { TeamOptions, useTaskRoster } from "./TaskRoles";
 import { AgentManager } from "./AgentManager";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
@@ -62,17 +79,44 @@ const field = "grid min-w-0 gap-1.5 text-sm";
 const select =
   "h-9 w-full min-w-0 truncate rounded-md border bg-background px-2 text-sm max-sm:h-11";
 
-export function TaskDispatchDialog({
-  section,
-  entry,
-  canWorktree,
-  close,
-}: {
+type Props = {
   section: KnowledgeSectionProps;
   entry: KnowledgeEntry | null;
   canWorktree: boolean;
   close: () => void;
-}) {
+};
+
+const useTaskDraft = createHandoffDraft<{
+  title: string | null;
+  body: string;
+  requireAcceptance: boolean;
+  requestId: string;
+  saved: KnowledgeEntry | null;
+  assigned: string;
+  mode: string;
+  files: File[];
+  agent: ProviderInstanceId | null;
+  model: string;
+  uncertain: boolean;
+  unlinked: { id: string; name: string; taskId: string } | null;
+  pending: "save" | "run" | null;
+  error: string;
+}>();
+
+export function TaskDispatchDialog(props: Props) {
+  const { section, entry } = props;
+  const scope = JSON.stringify([
+    section.environmentId,
+    section.projectId,
+    section.composeTeam ?? section.teamId,
+    section.planId,
+    section.threadId,
+    entry?.id,
+  ]);
+  return <TaskForm key={scope} scope={scope} {...props} />;
+}
+
+function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope: string }) {
   const { environmentId, projectId, data, mutate } = section;
   const { t, language } = useTranslation();
   const zh = language === "zh";
@@ -84,45 +128,68 @@ export function TaskDispatchDialog({
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const online = useConnectedEnvironmentIds().includes(environmentId);
   const start = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  const [title, setTitle] = useState<string | null>(null);
-  const [body, setBody] = useState("");
-  const [requireAcceptance, setRequireAcceptance] = useState(() =>
-    entry ? entry.task?.acceptance === "user" : true,
-  );
-  const [requestId] = useState(() => randomUUID());
-  const [showSettings, setShowSettings] = useState(false);
-  const [saved, setSaved] = useState(entry);
-  const [pending, setPending] = useState<"save" | "run" | null>(null);
-  const busy = pending !== null;
-  const files = useTaskFiles(section, busy);
-  const load = useTaskFileLoader(section, saved?.id ?? "");
-  const [error, setError] = useState("");
-  const [uncertain, setUncertain] = useState(false);
-  const lock = useRef(false);
-  const [agent, setAgent] = useState<ProviderInstanceId | null>(null);
-  const [model, setModel] = useState("");
-  const roster = useTaskRoster(section);
-  const [managing, setManaging] = useState(false);
-  const [assigned, setAssigned] = useState(
-    section.composeTeam ? `team:${section.composeTeam}` : "",
-  );
-  const studio = useWorkflowStudio(environmentId);
-  const workflowEnabled = useWorkflowEnvironmentIds().includes(environmentId);
-  const attempt = useRef<{ signature: string; key: string } | null>(null);
-  const [unlinked, setUnlinked] = useState<{ id: string; name: string; taskId: string } | null>(
-    null,
-  );
-  const ownerId = saved ? saved.task?.ownerId : assigned;
-  const owner = roster.roles.find((r) => r.id === ownerId);
-  const [mode, setMode] = useState(
-    entry?.task?.ownerTeamId
+  const initialTeam = section.composeTeam ?? section.teamId;
+  const initialOwner = initialTeam && !entry ? `team:${initialTeam}` : "";
+  const draft = useTaskDraft(scope, () => ({
+    title: null,
+    body: "",
+    files: [],
+    assigned: initialOwner,
+    requestId: randomUUID(),
+    saved: null,
+    agent: null,
+    model: "",
+    uncertain: false,
+    unlinked: null,
+    pending: null,
+    error: "",
+    requireAcceptance: entry ? entry.task?.acceptance === "user" : true,
+    mode: entry?.task?.ownerTeamId
       ? `team:${entry.task.ownerTeamId}`
       : entry?.threadId
         ? "continue"
         : entry?.task?.ownerId
           ? "owner"
-          : assigned || "local",
-  );
+          : initialOwner || "local",
+  }));
+  const { requestId } = draft.value;
+  const [title, setTitle] = draft.field("title");
+  const [body, setBody] = draft.field("body");
+  const [requireAcceptance, setRequireAcceptance] = draft.field("requireAcceptance");
+  const [showSettings, setShowSettings] = useState(false);
+  const saved = draft.value.saved ?? entry;
+  const [pending, setPending] = draft.field("pending");
+  const busy = pending !== null;
+  const [files, setFiles] = draft.field("files");
+  const load = useTaskFileLoader(section, saved?.id ?? "");
+  const [error, setError] = draft.field("error");
+  const [uncertain, setUncertain] = draft.field("uncertain");
+  const lock = useRef(false);
+  const [agent, setAgent] = draft.field("agent");
+  const [model, setModel] = draft.field("model");
+  const [fraction, setFraction] = useState<number | null>(null);
+  const transfer = useRef<AbortController | null>(null);
+  useEffect(() => () => transfer.current?.abort(), []);
+  const add = (items: File[]) => {
+    if (busy || !canOperate) return;
+    const problem =
+      files.length + items.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+        ? t("The attachment limit has been reached.")
+        : items.map(taskFileProblem).find(Boolean);
+    setError(problem ?? "");
+    if (!problem) setFiles([...files, ...items]);
+  };
+  const { dropProps, dragging } = useTaskFileDrop(add, busy || !canOperate);
+  const roster = useTaskRoster(section);
+  const [managing, setManaging] = useState(false);
+  const [assigned, setAssigned] = draft.field("assigned");
+  const studio = useWorkflowStudio(environmentId);
+  const workflowEnabled = useWorkflowEnvironmentIds().includes(environmentId);
+  const attempt = useRef<{ signature: string; key: string } | null>(null);
+  const [unlinked, setUnlinked] = draft.field("unlinked");
+  const ownerId = saved ? saved.task?.ownerId : assigned;
+  const owner = roster.roles.find((r) => r.id === ownerId);
+  const [mode, setMode] = draft.field("mode");
   const usingTeam = mode.startsWith("team:");
   const teams = [...(data.teams ?? []), ...(data.globalTeams ?? [])];
   const profile = usingTeam ? teams.find((team) => team.id === mode.slice(5)) : undefined;
@@ -226,7 +293,8 @@ export function TaskDispatchDialog({
     !project ||
     Boolean(project.archivedAt) ||
     (!saved && Boolean(assigned) && !owner && !usingTeam) ||
-    (!saved && !title?.trim() && !body.trim() && !files.items.length);
+    (!saved && files.length > 0 && !canOperate) ||
+    (!saved && !title?.trim() && !body.trim() && !files.length);
   const cannotRun = usingTeam
     ? disabled ||
       workflowChoice.incomplete ||
@@ -244,18 +312,57 @@ export function TaskDispatchDialog({
       Boolean(permission?.disabledReason) ||
       (continuing ? Boolean(unavailable) : mode === "owner" ? !assignedModel : !selection) ||
       (worktree && !canWorktree);
+  const finish = () => {
+    draft.clear();
+    close();
+  };
+  const problem = !online
+    ? t("Offline")
+    : !section.canWrite
+      ? t("Project knowledge is read-only")
+      : !canOperate
+        ? t("You cannot start work in this project.")
+        : usingTeam
+          ? !profile
+            ? zh
+              ? "团队不可用，请重新选择。"
+              : "Team unavailable. Choose another target."
+            : !workflowEnabled
+              ? t("Workflows are off")
+              : !studio.allowed
+                ? t("You do not have permission to run workflows on this server.")
+                : teamIssue ||
+                  (workflowChoice.incomplete
+                    ? zh
+                      ? "请确认或移除工作流。"
+                      : "Confirm or remove the workflow."
+                    : teamRoles.some((r) => r?.worktree) && !canWorktree
+                      ? t("You don't have permission to create worktrees.")
+                      : "")
+          : unavailable
+            ? t("This thread is unavailable.")
+            : permission?.disabledReason
+              ? t(permission.disabledReason)
+              : !provider || (!continuing && !(role ? assignedModel : selection))
+                ? agents.length
+                  ? t("Choose an agent and model first.")
+                  : t(
+                      "No agent provider is enabled on this server. Enable one in Settings → Providers.",
+                    )
+                : "";
   async function submit(run: boolean) {
     if (lock.current || disabled || (run && cannotRun) || !project) return;
     lock.current = true;
     setPending(run ? "run" : "save");
     setError("");
     let launched = false;
+    let finished = false;
     const perform = async () => {
       let task = saved;
       let revision = data.revision;
       if (!task) {
         const description = body.trim();
-        const next = await files.withUploads((attachments) =>
+        const save = (attachments: readonly TaskAttachment[]) =>
           mutate(
             {
               type: "create",
@@ -279,14 +386,33 @@ export function TaskDispatchDialog({
               ...(profile ? { ownerTeamId: profile.id } : {}),
             },
             data.revision,
-          ),
-        );
+          );
+        const uploaded: TaskAttachment[] = [];
+        const controller = new AbortController();
+        transfer.current = controller;
+        const next = await uploadTaskFiles(
+          files,
+          {
+            environmentId,
+            signal: controller.signal,
+            progress: setFraction,
+          },
+          uploaded,
+        )
+          .then(save)
+          .finally(() => {
+            transfer.current = null;
+            setFraction(null);
+            releaseTaskUploads(environmentId, uploaded);
+          });
         const before = new Set(data.entries.map((e) => e.id));
-        task = next.entries.find((e) => e.kind === "todo" && !before.has(e.id)) ?? null;
+        task =
+          next.entries.find((e) => e.task?.requestId === requestId) ??
+          next.entries.find((e) => e.kind === "todo" && !before.has(e.id)) ??
+          null;
         if (!task) throw new Error(t("Could not update task."));
-        setSaved(task);
+        draft.update({ saved: task, files: [] });
         revision = next.revision;
-        files.clear();
       } else {
         const id = task.id;
         const live = data.entries.find((e) => e.id === id);
@@ -301,7 +427,8 @@ export function TaskDispatchDialog({
         task = live;
       }
       if (!run) {
-        close();
+        finished = true;
+        finish();
         return;
       }
       if (profile) {
@@ -360,7 +487,8 @@ export function TaskDispatchDialog({
         setUnlinked({ id: runId, name, taskId: task.id });
         await linkTaskRun(environmentId, projectId, task.id, runId, name);
         setUnlinked(null);
-        close();
+        finished = true;
+        finish();
         await navigate({
           to: "/tasks",
           search: { env: environmentId, project: projectId, task: task.id },
@@ -463,6 +591,8 @@ export function TaskDispatchDialog({
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
       });
+      finished = true;
+      draft.clear();
       section.onClose();
     };
     await perform()
@@ -472,7 +602,7 @@ export function TaskDispatchDialog({
       })
       .finally(() => {
         lock.current = false;
-        setPending(null);
+        if (!finished) setPending(null);
       });
   }
   return (
@@ -522,10 +652,10 @@ export function TaskDispatchDialog({
           ) : (
             <ComposerSurface.Shell>
               <ComposerSurface.Host
-                {...files.dropProps}
+                {...dropProps}
                 className={cn(
                   "p-2 has-[:is(input,textarea):focus]:after:border-ring/70",
-                  files.dragging && "ring-2 ring-primary",
+                  dragging && "ring-2 ring-primary",
                 )}
               >
                 {title !== null && (
@@ -553,9 +683,26 @@ export function TaskDispatchDialog({
                   maxLength={128_000}
                   onChange={(e) => setBody(e.target.value)}
                 />
-                {files.list}
+                <TaskAttachmentList
+                  items={files}
+                  disabled={busy}
+                  load={load}
+                  remove={(item) => setFiles(files.filter((file) => file !== item))}
+                />
+                {fraction !== null && (
+                  <div className="flex items-center gap-2">
+                    <progress aria-label={t("Sending attachment")} value={fraction} max={1} />
+                    <Button
+                      size="sm-touch"
+                      variant="ghost"
+                      onClick={() => transfer.current?.abort()}
+                    >
+                      {t("Cancel")}
+                    </Button>
+                  </div>
+                )}
                 <div className="flex min-w-0 items-center justify-end gap-1">
-                  {files.picker}
+                  {canOperate && <TaskAttachmentPicker add={add} disabled={busy} />}
                   {title === null && (
                     <Button
                       variant="ghost-muted"
@@ -672,11 +819,13 @@ export function TaskDispatchDialog({
                 />
                 {t("Require my acceptance")}
               </label>
-              <p className="text-xs text-muted-foreground">
-                {zh
-                  ? "团队内部验证不会替你验收；提交后仍需你明确接受或退回。"
-                  : "Team verification never accepts the delivery for you. Submitted results still need your explicit acceptance or return."}
-              </p>
+              {requireAcceptance && (
+                <p className="text-xs text-muted-foreground">
+                  {zh
+                    ? "团队验证不代替你的验收。"
+                    : "Team verification does not replace your acceptance."}
+                </p>
+              )}
             </div>
           )}
           {managing && (
@@ -782,127 +931,109 @@ export function TaskDispatchDialog({
               )}
             </>
           )}
-          {usingTeam &&
-            (profile ? (
-              <div className="grid gap-1 text-sm text-muted-foreground wrap-anywhere">
-                <p>{teamRoles.map((r) => r?.name ?? t("Unavailable")).join(" · ")}</p>
-                {workflowChoice.control}
-                <p>
-                  {profile.strategy === "adaptive"
-                    ? zh
-                      ? "智能调度"
-                      : "Adaptive"
-                    : profile.strategy === "sequence"
-                      ? t("Hand off in order")
-                      : t("Run in parallel")}{" "}
-                  · {zh ? `最多 ${profile.maxSteps} 次调用` : `Up to ${profile.maxSteps} calls`}
-                </p>
-                {(!workflowEnabled ||
-                  !studio.allowed ||
-                  teamIssue ||
-                  (teamRoles.some((r) => r?.worktree) && !canWorktree)) && (
-                  <p role="alert">
-                    {!workflowEnabled
-                      ? t("Workflows are off")
-                      : !studio.allowed
-                        ? t("You do not have permission to run workflows on this server.")
-                        : (teamIssue ?? t("You don't have permission to create worktrees."))}
-                    {!workflowEnabled && (
-                      <Link
-                        className="ms-2 underline underline-offset-2"
-                        to="/settings/scheduled-tasks"
-                        hash="workflows-beta"
-                        search={{ environmentId }}
-                        target="_blank"
-                        rel="noopener"
-                      >
-                        {zh ? "打开工作流设置" : "Open workflow settings"}
-                      </Link>
-                    )}
+          <HandoffScope
+            environmentId={environmentId}
+            projectId={projectId}
+            consult={false}
+            attachments={saved?.task?.attachments ?? files}
+          />
+          {usingTeam && profile && (
+            <div className="grid gap-1 text-sm text-muted-foreground wrap-anywhere">
+              <HandoffDetails count={teamRoles.length}>
+                <p>{project?.workspaceRoot}</p>
+                {teamRoles.map((r, index) => (
+                  <p key={r?.id ?? index}>
+                    {r
+                      ? `${r.name} · ${roster.modelLabel(r)} · ${t(runtimeModeConfig[r.runtimeMode].label)} · ${r.worktree ? t("New worktree") : t("Current checkout")}`
+                      : t("Unavailable")}
                   </p>
-                )}
-              </div>
-            ) : (
-              <p role="alert">
-                {zh ? "团队不可用，请重新选择。" : "Team unavailable. Choose another target."}
+                ))}
+              </HandoffDetails>
+              {workflowChoice.control}
+              <p>
+                {profile.strategy === "adaptive"
+                  ? zh
+                    ? "智能调度"
+                    : "Adaptive"
+                  : profile.strategy === "sequence"
+                    ? t("Hand off in order")
+                    : t("Run in parallel")}{" "}
+                · {zh ? `最多 ${profile.maxSteps} 次调用` : `Up to ${profile.maxSteps} calls`}
+                {profile.maxCostUsd !== undefined && ` · $${profile.maxCostUsd}`}
               </p>
-            ))}
+            </div>
+          )}
           {!usingTeam && provider && permission && (
             <p className="text-xs text-muted-foreground">
               {t("Permissions: {mode}", { mode: t(permission.label) })}
               {permission.disabledReason && ` · ${t(permission.disabledReason)}`}
             </p>
           )}
-          {!online ? (
-            <p>{t("Offline")}</p>
-          ) : !canOperate ? (
-            <p>{t("You cannot start work in this project.")}</p>
-          ) : (
-            !usingTeam &&
-            !continuing &&
-            !role &&
-            !selection && (
-              <p className="text-sm text-muted-foreground">
-                {agents.length
-                  ? t("Choose an agent and model first.")
-                  : t(
-                      "No agent provider is enabled on this server. Enable one in Settings → Providers.",
-                    )}
-              </p>
-            )
-          )}
-          {error && (
-            <p role="alert" className="text-sm wrap-anywhere text-destructive">
-              {error}
-            </p>
-          )}
-          {unlinked && !busy && (
-            <Button
-              variant="outline"
-              onClick={async () => {
-                if (lock.current) return;
-                lock.current = true;
-                setPending("save");
-                await linkTaskRun(
-                  environmentId,
-                  projectId,
-                  unlinked.taskId,
-                  unlinked.id,
-                  unlinked.name,
-                )
-                  .then(close)
-                  .catch((cause: unknown) => {
-                    setError(cause instanceof Error ? cause.message : t("Could not update task."));
-                  })
-                  .finally(() => {
-                    lock.current = false;
-                    setPending(null);
-                  });
-              }}
-            >
-              {t("Retry linking only")}
-            </Button>
-          )}
         </DialogPanel>
         <DialogFooter variant="bare">
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              variant="ghost"
-              size="touch"
-              disabled={saved ? busy : disabled}
-              onClick={() => (saved ? close() : void submit(false))}
-            >
-              {saved ? t("Cancel") : pending === "save" ? t("Saving…") : t("Save only")}
-            </Button>
-            <Button size="touch" disabled={cannotRun} onClick={() => void submit(true)}>
-              {pending === "run"
-                ? t("Starting…")
-                : saved
-                  ? continuing
-                    ? t("Continue task")
-                    : t("Start task")
-                  : t("Create and run")}
-            </Button>
+          <div className="flex w-full flex-wrap items-center justify-end gap-2">
+            {(error || problem) && (
+              <p role="alert" className="w-full text-xs wrap-anywhere text-destructive-foreground">
+                {error || problem}
+                {!error &&
+                  online &&
+                  canOperate &&
+                  (usingTeam ? !workflowEnabled || teamIssue : !provider || !selection) && (
+                    <HandoffRepair
+                      environmentId={environmentId}
+                      workflowsOff={usingTeam && !workflowEnabled}
+                    />
+                  )}
+              </p>
+            )}
+            {unlinked && !busy && (
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  if (lock.current) return;
+                  lock.current = true;
+                  setPending("save");
+                  await linkTaskRun(
+                    environmentId,
+                    projectId,
+                    unlinked.taskId,
+                    unlinked.id,
+                    unlinked.name,
+                  )
+                    .then(finish)
+                    .catch((cause: unknown) => {
+                      setPending(null);
+                      setError(
+                        cause instanceof Error ? cause.message : t("Could not update task."),
+                      );
+                    })
+                    .finally(() => {
+                      lock.current = false;
+                    });
+                }}
+              >
+                {t("Retry linking only")}
+              </Button>
+            )}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                variant="ghost"
+                size="touch"
+                disabled={saved ? busy : disabled}
+                onClick={() => (saved ? close() : void submit(false))}
+              >
+                {saved ? t("Cancel") : pending === "save" ? t("Saving…") : t("Save only")}
+              </Button>
+              <Button size="touch" disabled={cannotRun} onClick={() => void submit(true)}>
+                {pending === "run"
+                  ? t("Starting…")
+                  : saved
+                    ? continuing
+                      ? t("Continue task")
+                      : t("Start task")
+                    : t("Create and run")}
+              </Button>
+            </div>
           </div>
         </DialogFooter>
       </DialogPopup>

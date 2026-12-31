@@ -139,7 +139,14 @@ export function TransferToTeam({ text, onOpen }: { text: string; onOpen?: () => 
           onClick={(event) => {
             const messageId =
               event.currentTarget.closest<HTMLElement>("[data-message-id]")?.dataset.messageId;
-            chat.open({ prompt: "", context: text, ...(messageId ? { messageId } : {}) });
+            chat.open({
+              prompt:
+                language === "zh"
+                  ? "请按以下内容完成任务并提供验证结果。"
+                  : "Complete the task described below and provide verification results.",
+              context: text,
+              ...(messageId ? { messageId } : {}),
+            });
             onOpen?.();
           }}
         />

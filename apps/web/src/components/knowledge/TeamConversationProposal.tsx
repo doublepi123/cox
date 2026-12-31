@@ -5,7 +5,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { taskSelect } from "./AgentOptions";
-import type { Delivery } from "./teamConversation";
+import { proposeDeliveries, type Delivery } from "./teamConversation";
+import { StoreReference } from "./HandoffControls";
 import type { Proposal } from "./teamConversationDispatch";
 
 export function TeamConversationProposal({
@@ -20,6 +21,9 @@ export function TeamConversationProposal({
   const zh = useTranslation().language === "zh";
   const { items, kind, sequential, acceptance } = proposal;
   const delivery = kind === "deliver";
+  const first = items[0];
+  const split =
+    delivery && items.length === 1 && first ? proposeDeliveries(first.body, true) : null;
   const patch = (id: string, change: Partial<Delivery>) =>
     update({
       ...proposal,
@@ -51,6 +55,36 @@ export function TeamConversationProposal({
             <option value="independent">{zh ? "相互独立" : "Independent"}</option>
             <option value="ordered">{zh ? "按顺序" : "In order"}</option>
           </select>
+        )}
+        {delivery && items.length > 1 && first && (
+          <Button
+            variant="outline"
+            size="sm-touch"
+            onClick={() =>
+              update({
+                ...proposal,
+                sequential: false,
+                items: [{ ...first, body: items.map((item) => item.body).join("\n") }],
+              })
+            }
+          >
+            {zh ? "合为一件" : "Merge into one"}
+          </Button>
+        )}
+        {split && split.items.length > 1 && (
+          <Button
+            variant="outline"
+            size="sm-touch"
+            onClick={() =>
+              update({
+                ...proposal,
+                sequential: split.sequential,
+                items: split.items.map((item) => ({ ...item, id: randomUUID() })),
+              })
+            }
+          >
+            {zh ? `拆成 ${split.items.length} 件` : `Split into ${split.items.length}`}
+          </Button>
         )}
       </div>
       {items.length > 1 && (
@@ -160,9 +194,13 @@ export function TeamConversationProposal({
       )}
       {proposal.reference && (
         <label className="grid min-w-0 gap-1">
-          {zh
-            ? "仅供运行参考的历史（不会保存到任务正文）"
-            : "Run context only · Not saved in task descriptions"}
+          {proposal.storeReference
+            ? zh
+              ? "写入每项任务的引用"
+              : "Reference saved in each task"
+            : zh
+              ? "仅供运行参考的历史（不会保存到任务正文）"
+              : "Run context only · Not saved in task descriptions"}
           <Textarea
             scrollable
             rows={3}
@@ -170,6 +208,12 @@ export function TeamConversationProposal({
             onChange={(e) => update({ ...proposal, reference: e.target.value })}
           />
         </label>
+      )}
+      {delivery && proposal.reference && (
+        <StoreReference
+          checked={!!proposal.storeReference}
+          onChange={(storeReference) => update({ ...proposal, storeReference })}
+        />
       )}
     </fieldset>
   );

@@ -5,7 +5,8 @@ import { useTranslation } from "~/i18n";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { taskOwner } from "../knowledge/TaskMeta";
-import { deliveryStatus, openDelivery } from "../knowledge/teamConversation";
+import { knowledgeTodoBlocked } from "../knowledge/knowledgeActions.logic";
+import { useTaskDelivery } from "../knowledge/useTaskDelivery";
 import { useProjectKnowledge } from "../knowledge/useProjectKnowledge";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -21,6 +22,7 @@ export default function TeamTimelineCards({
   const { t, language } = useTranslation();
   const zh = language === "zh";
   const { data } = useProjectKnowledge(environmentId, projectId, true);
+  const delivery = useTaskDelivery(environmentId, projectId, data);
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
   const byId = new Map(live.data?.runs.map((run) => [run.runId, run]));
   const linked = new Map<string, KnowledgeEntry>();
@@ -40,10 +42,12 @@ export default function TeamTimelineCards({
           const owner = data && task ? taskOwner(data, task) : null;
           const source = task?.source?.threadId === threadId ? task.source.messageId : undefined;
           const badge = runStatusBadge(run, t);
-          const status =
-            data && task && (run.endedAt || !openDelivery(task, data.entries))
-              ? deliveryStatus(task, data.entries, zh)
-              : badge.label;
+          const state =
+            data && task
+              ? delivery(task, [], knowledgeTodoBlocked(task, data.entries) ? [task.id] : [], {
+                  run,
+                })
+              : null;
           const excerpt =
             source && task?.body.split(`\n\n${t("Selected history (reference only)")}\n`, 2)[1];
           return (
@@ -55,7 +59,7 @@ export default function TeamTimelineCards({
               <UsersRoundIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               <div className="min-w-32 flex-1">
                 <p dir="auto" className="truncate font-medium">
-                  {task?.title || run.title || t("Team")}
+                  {(task && data?.taskTitles?.[task.id]) || task?.title || run.title || t("Team")}
                 </p>
                 {excerpt && (
                   <blockquote
@@ -70,10 +74,13 @@ export default function TeamTimelineCards({
                     size="sm"
                     variant={task ? (task.done ? "success" : "secondary") : badge.variant}
                   >
-                    {status}
+                    {state?.label ?? badge.label}
                   </Badge>
                   <span className="truncate">{owner || t("Team")}</span>
                 </div>
+                {state?.next && (
+                  <p className="mt-1 wrap-anywhere text-muted-foreground">{state.next}</p>
+                )}
               </div>
               {task ? (
                 <Button

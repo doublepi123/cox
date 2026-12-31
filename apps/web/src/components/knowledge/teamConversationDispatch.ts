@@ -7,6 +7,7 @@ import type {
   WorkflowStudioResult,
 } from "@t3tools/contracts";
 import { openDelivery, type Delivery } from "./teamConversation";
+import { teamBrief } from "../chat/teamChat.logic";
 
 export type Proposal = {
   kind: "deliver" | "consult" | "follow";
@@ -14,6 +15,7 @@ export type Proposal = {
   sequential: boolean;
   acceptance: boolean;
   reference: string;
+  storeReference?: boolean;
   taskId?: string;
 };
 
@@ -83,6 +85,10 @@ export async function submitConversation(
   }
 
   const targets: string[] = [];
+  const taskBody = (item: Delivery) =>
+    proposal.storeReference && proposal.reference.trim()
+      ? teamBrief(item.body.trim(), proposal.reference, zh ? "引用" : "Reference")
+      : item.body.trim();
   for (const item of proposal.items) {
     const previous = targets.at(-1);
     const findTask = () =>
@@ -99,7 +105,7 @@ export async function submitConversation(
           fields: {
             kind: "todo",
             title: item.title.trim(),
-            body: item.body.trim(),
+            body: taskBody(item),
             priority: item.priority,
             ...(planId ? { planId, dependsOn: previous ? [previous] : [] } : {}),
           },
@@ -125,7 +131,7 @@ export async function submitConversation(
       if (
         !openDelivery(task, snapshot.entries) ||
         task.title !== item.title.trim() ||
-        (!proposal.taskId && (task.body !== item.body.trim() || task.task.runs?.length))
+        (!proposal.taskId && (task.body !== taskBody(item) || task.task.runs?.length))
       ) {
         throw new Error(zh ? "任务已变更，请打开任务核对。" : "Task changed. Open it to review.");
       }

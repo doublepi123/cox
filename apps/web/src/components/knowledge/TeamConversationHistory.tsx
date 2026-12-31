@@ -1,9 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import {
-  hasTeamHandoff,
-  workflowRunOutcome,
-  workflowOutcomeLabel,
-} from "@t3tools/client-runtime/workflows";
+import { workflowDeliveryPhase } from "@t3tools/client-runtime/workflows";
 import {
   AuthOrchestrationReadScope,
   type EnvironmentId,
@@ -11,20 +7,16 @@ import {
   type KnowledgeSnapshot,
   type ProjectId,
 } from "@t3tools/contracts";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "~/i18n";
-import { useEnvironmentQuery } from "~/state/query";
-import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { Button } from "../ui/button";
+import { useWorkflowRunDetail } from "../workflows/useWorkflowRunDetail";
+import { deliveryCopy } from "./taskFilters";
+import { knowledgeTodoBlocked } from "./knowledgeActions.logic";
+import { useTaskDelivery } from "./useTaskDelivery";
 import { taskRunText } from "./TaskTeamRuns";
-import {
-  conversationRows,
-  deliveryStatus,
-  openDelivery,
-  statusEntries,
-  statusQuestion,
-} from "./teamConversation";
+import { conversationRows, openDelivery, statusEntries, statusQuestion } from "./teamConversation";
 
 type Props = {
   environmentId: EnvironmentId;
@@ -37,15 +29,6 @@ type Props = {
   disabled: boolean;
 };
 
-const runStatus = {
-  running: "Running",
-  waiting: "Waiting",
-  paused: "Paused",
-  completed: "Completed",
-  stopped: "Failed",
-  skipped: "Skipped",
-  cancelled: "Cancelled",
-} as const;
 const action =
   "min-h-10 text-xs text-muted-foreground hover:text-foreground hover:underline sm:min-h-7";
 
@@ -57,26 +40,38 @@ function Run({
   onQuote,
   disabled,
   compact,
+  task,
+  delivery,
 }: Pick<Props, "environmentId" | "projectId" | "onQuote" | "disabled"> & {
   runId: string;
   taskId: string;
   compact: boolean;
+  task?: KnowledgeEntry;
+  delivery: ReturnType<typeof useTaskDelivery>;
 }) {
-  const { language, t } = useTranslation();
+  const { language } = useTranslation();
   const zh = language === "zh";
   const read = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const { data, error, refresh, isPending } = useEnvironmentQuery(
-    read ? serverEnvironment.workflowRun({ environmentId, input: { runId } }) : null,
-  );
-  const ended = Boolean(data?.run.endedAt);
-  useEffect(() => {
-    if (!read || ended || isPending) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) refresh();
-    }, 5_000);
-    return () => window.clearInterval(timer);
-  }, [read, ended, isPending, refresh]);
-  if (!read) return null;
+  const result = useWorkflowRunDetail(environmentId, read && !compact ? runId : null);
+  const data = result.data?.run.runId === runId ? result.data : undefined;
+  if (!read)
+    return (
+      <span className="text-xs text-muted-foreground">{deliveryCopy("unknown", zh).label}</span>
+    );
+  const state = task
+    ? delivery(task, [], [], data)
+    : deliveryCopy(
+        data
+          ? workflowDeliveryPhase(data.run, {
+              target: { projectId, taskId },
+              needsInput: !!data.questions?.length,
+              children: data.children ?? [],
+            })
+          : result.isPending
+            ? "pending"
+            : "unknown",
+        zh,
+      );
   const report = (
     taskRunText(data ?? undefined, { projectId, taskId }, zh) ||
     data?.run.detail ||
@@ -91,16 +86,11 @@ function Run({
         to="/workflows"
         search={{ env: environmentId, run: runId }}
       >
-        {zh ? "运行" : "Run"} ·{" "}
-        {data
-          ? t(hasTeamHandoff(data.run) ? "Awaiting review" : runStatus[data.run.status])
-          : error
-            ? t("Unavailable")
-            : t("Loading...")}{" "}
-        ↗
+        {zh ? "运行" : "Run"} · {state.label} ↗
       </Link>
+      {state.next && <span className="ms-2 text-muted-foreground">{state.next}</span>}
       {data?.children?.map((child) => {
-        const outcome = workflowRunOutcome(child);
+        const outcome = deliveryCopy(workflowDeliveryPhase(child), zh);
         return (
           <Link
             key={child.runId}
@@ -108,8 +98,7 @@ function Run({
             to="/workflows"
             search={{ env: environmentId, run: child.runId }}
           >
-            {child.workflow} ·{" "}
-            {t(outcome ? workflowOutcomeLabel(outcome.kind) : runStatus[child.status])} ↗
+            {child.workflow} · {outcome.label} ↗
           </Link>
         );
       })}
@@ -132,11 +121,21 @@ function Run({
   );
 }
 
-function TaskLine({ task, compact, ...props }: Props & { task: KnowledgeEntry; compact: boolean }) {
+function TaskLine({
+  task,
+  compact,
+  ...props
+}: Props & {
+  task: KnowledgeEntry;
+  compact: boolean;
+  delivery: ReturnType<typeof useTaskDelivery>;
+}) {
   const zh = useTranslation().language === "zh";
   const { data, onTask, onFollow, teamId, disabled } = props;
   const runs = task.task?.runs ?? [];
   const latest = runs.at(-1);
+  const state = props.delivery(task, [], knowledgeTodoBlocked(task, data.entries) ? [task.id] : []);
+  const showTask = !latest || !openDelivery(task, data.entries);
   const [older, setOlder] = useState(false);
   return (
     <div className="min-w-0">
@@ -146,11 +145,14 @@ function TaskLine({ task, compact, ...props }: Props & { task: KnowledgeEntry; c
           className="min-h-10 min-w-0 text-start font-medium wrap-anywhere hover:underline sm:min-h-7"
           onClick={() => onTask(task.id)}
         >
-          {task.title} ↗
+          {data.taskTitles?.[task.id] ?? task.title} ↗
         </button>
-        <span className="text-xs text-muted-foreground">
-          {deliveryStatus(task, data.entries, zh)}
-        </span>
+        {showTask && (
+          <span className="text-xs text-muted-foreground">
+            {state.label}
+            {state.next && ` · ${state.next}`}
+          </span>
+        )}
         {!compact && task.task?.ownerTeamId === teamId && openDelivery(task, data.entries) && (
           <button
             type="button"
@@ -180,14 +182,23 @@ function TaskLine({ task, compact, ...props }: Props & { task: KnowledgeEntry; c
               ))}
         </details>
       )}
-      {latest && (
-        <Run key={latest.id} {...props} taskId={task.id} runId={latest.id} compact={compact} />
+      {latest && (!compact || !showTask) && (
+        <Run
+          key={latest.id}
+          {...props}
+          {...(!showTask ? { task } : {})}
+          taskId={task.id}
+          runId={latest.id}
+          compact={compact}
+        />
       )}
     </div>
   );
 }
 
-export function TeamConversationHistory(props: Props) {
+export function TeamConversationHistory(input: Props) {
+  const delivery = useTaskDelivery(input.environmentId, input.projectId, input.data);
+  const props = { ...input, delivery };
   const { teamId, data, onQuote, disabled } = props;
   const zh = useTranslation().language === "zh";
   const { tasks, rows } = conversationRows(data, teamId);
@@ -271,7 +282,7 @@ export function TeamConversationHistory(props: Props) {
             )}
             {target && (
               <button type="button" className={action} onClick={() => props.onTask(target.id)}>
-                {target.title} ↗
+                {data.taskTitles?.[target.id] ?? target.title} ↗
               </button>
             )}
             {message && runId && (

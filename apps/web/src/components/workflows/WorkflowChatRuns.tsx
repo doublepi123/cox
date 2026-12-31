@@ -6,6 +6,7 @@ import {
   workflowReferenceLabel,
   workflowReferenceThreadId,
   workflowRunOutcome,
+  workflowRunState,
   type WorkflowQuestionChoice,
 } from "@t3tools/client-runtime/workflows";
 import {
@@ -108,6 +109,22 @@ export function runStatusBadge(
   translate: (key: string) => string,
 ): { readonly label: string; readonly variant: RunBadgeVariant } {
   const outcome = workflowRunOutcome(run);
+  if (run.workflow === TASK_TEAM_WORKFLOW || run.resumesAt || run.detail?.startsWith("queue ")) {
+    const { word, tone } = workflowRunState({ run, children: [], questions: [] }, translate);
+    return {
+      label: word,
+      variant:
+        tone === "input"
+          ? "warning"
+          : tone === "failed"
+            ? "error"
+            : tone === "working"
+              ? "info"
+              : tone === "done"
+                ? "success"
+                : "secondary",
+    };
+  }
   if (outcome === null) {
     return {
       label: translate(STATUS_LABEL[run.status]),

@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
+  TASK_TEAM_WORKFLOW,
   ThreadId,
   type WorkflowQuestion,
   type WorkflowRun,
@@ -60,6 +61,7 @@ import { textDirection } from "../../textDirection";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { deliveryCopy } from "../knowledge/taskFilters";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WorkflowArchiveButton } from "./WorkflowArchiveButton";
@@ -68,6 +70,7 @@ import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
   workflowDisplayRun,
+  workflowDeliveryPhase,
   workflowOutcomeLabel,
   workflowRunChildren,
   workflowRunOutcome,
@@ -308,7 +311,7 @@ export function WorkflowRunFeed({
   /** Beside the run's linked items, the host's actions for them. */
   readonly referencesAfter?: ReactNode;
 }) {
-  const { t: gt } = useTranslation();
+  const { t: gt, language } = useTranslation();
   const listedRun = listedNode.run;
   const detail = useWorkflowRunDetail(environmentId, listedRun.runId);
   const detailData =
@@ -572,7 +575,27 @@ export function WorkflowRunFeed({
     // question is answered where it is, so the page stays put.
     if (!asks) scrollWithinRun(panel.current, "nearest");
   };
-  const outcomeLabel = outcome === null ? null : gt(workflowOutcomeLabel(outcome.kind));
+  const teamState =
+    run.workflow === TASK_TEAM_WORKFLOW || run.parentStep === "ordered-workflow"
+      ? workflowRunState(node, gt)
+      : null;
+  const delivery = teamState
+    ? deliveryCopy(
+        workflowDeliveryPhase(run, {
+          needsInput:
+            node.questions.length > 0 ||
+            node.children.some(
+              (child) =>
+                child.questions.length > 0 ||
+                (child.run.status === "paused" && !child.run.resumesAt),
+            ),
+          children: node.children.map((child) => child.run),
+        }),
+        language === "zh",
+      )
+    : null;
+  const outcomeLabel =
+    teamState?.word ?? (outcome === null ? null : gt(workflowOutcomeLabel(outcome.kind)));
   const endWord =
     outcomeLabel ??
     (run.status === "completed"
@@ -623,19 +646,18 @@ export function WorkflowRunFeed({
   const withoutSteps =
     feed === null || (feed.length === 0 && run.status === "paused" && loose.length === 0);
   const outcomeFailed = outcome?.kind === "blocked" || outcome?.kind === "failed";
+  const succeeded = teamState
+    ? teamState.tone === "done"
+    : outcome?.kind === "success" || (outcome === null && run.status === "completed");
   const endReason = outcome?.reason ?? (run.status !== "completed" ? run.detail : null);
   const endMark = outcomeFailed ? (
     <CircleAlertIcon className="size-3.5 text-destructive" />
   ) : outcome?.kind === "partial" ? (
     <HourglassIcon className="size-3.5 text-warning-foreground" />
-  ) : outcome?.kind === "success" || (outcome === null && run.status === "completed") ? (
+  ) : succeeded ? (
     <CheckIcon className="size-3.5 text-success-foreground" />
   ) : null;
-  const endTone = outcomeFailed
-    ? "failed"
-    : outcome?.kind === "success" || (outcome === null && run.status === "completed")
-      ? "done"
-      : "plain";
+  const endTone = outcomeFailed ? "failed" : succeeded ? "done" : "plain";
   const endCard = (
     <FeedCard tone={endTone}>
       <CardHead
@@ -790,6 +812,11 @@ export function WorkflowRunFeed({
               </>
             ) : null}
           </p>
+          {delivery?.next && (
+            <p className="text-sm wrap-anywhere text-muted-foreground">
+              {delivery.label} · {delivery.next}
+            </p>
+          )}
           {controlError ? (
             <p role="alert" className="text-sm wrap-anywhere text-destructive">
               {controlError}

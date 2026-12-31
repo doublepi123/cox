@@ -6,6 +6,7 @@ import {
   type KnowledgeEntry,
   type ProjectId,
   type ProjectTaskSummary,
+  type WorkflowRun,
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
@@ -31,7 +32,7 @@ export function useTaskActivity(
   todos: readonly (KnowledgeEntry | ProjectTaskSummary)[],
 ) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const shells = useDestinationThreadShells(canRead && todos.length > 0);
+  const shells = useDestinationThreadShells(projectId !== null && canRead && todos.length > 0);
   const watch =
     useWorkflowEnvironmentIds().includes(environmentId) &&
     canRead &&
@@ -67,7 +68,7 @@ export function useTaskActivity(
             snapshot?.runs ?? [],
             todos.map((todo) => todo.task?.runs ?? []),
           );
-          for (const todo of todos) {
+          for (const todo of projectId === null ? [] : todos) {
             for (const record of todo.task?.runs ?? []) {
               if (details.has(record.id) || !activeRuns.has(record.id)) continue;
               const result = get(
@@ -88,13 +89,22 @@ export function useTaskActivity(
               stepThreads.set(record.id, threads);
             }
           }
+          const children = new Map<string, WorkflowRun[]>();
+          for (const run of snapshot?.runs ?? []) {
+            if (!run.parentRunId || !activeRuns.has(run.parentRunId)) continue;
+            const siblings = children.get(run.parentRunId) ?? [];
+            siblings.push(run);
+            children.set(run.parentRunId, siblings);
+          }
           for (const run of snapshot?.runs ?? []) {
             if (!activeRuns.has(run.runId) && !stopped.has(run.runId)) continue;
+            const detail = details.get(run.runId);
+            const listed = children.get(run.runId);
             map.set(
               JSON.stringify(["workflow", run.runId]),
               workflowActivityStatus(
                 run,
-                details.get(run.runId),
+                listed ? { run, steps: [], references: [], ...detail, children: listed } : detail,
                 stepThreads.get(run.runId) ?? [],
                 snapshot?.questions ?? [],
               ),

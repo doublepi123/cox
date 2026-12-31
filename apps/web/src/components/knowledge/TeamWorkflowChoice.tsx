@@ -73,17 +73,19 @@ function Choice({
     setPending(true);
     setError("");
     choose(null);
-    try {
-      const catalog = await call({ action: "catalog" });
-      setEntries(
-        (catalog.entries ?? []).filter((e) => e.projectId === context.projectId && e.fingerprint),
-      );
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("Could not start the workflow."));
-    } finally {
-      lock.current = false;
-      setPending(false);
-    }
+    await call({ action: "catalog" })
+      .then((catalog) => {
+        setEntries(
+          (catalog.entries ?? []).filter((e) => e.projectId === context.projectId && e.fingerprint),
+        );
+      })
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : t("Could not start the workflow."));
+      })
+      .finally(() => {
+        lock.current = false;
+        setPending(false);
+      });
   };
   if (selected === undefined)
     return (
