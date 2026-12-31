@@ -128,6 +128,67 @@ it("archives from board details and exposes restore and delete on a phone", asyn
   expect(section.remove).toHaveBeenCalledWith(archived);
 });
 
+it("counts a new submission once on return even if the original task text did not change", async () => {
+  const todo = entry("Release", { task: { acceptance: "user" } });
+  using fixture = setupTodos([todo]);
+  const section = { ...fixture.section, taskTools: <span>Workspace</span> };
+  {
+    await using screen = await render(<KnowledgeTodosView {...fixture} section={section} />);
+    await expect.element(screen.getByRole("button", { name: "Release" })).toBeVisible();
+    expect(screen.getByText(/Since your last visit/).query()).toBeNull();
+  }
+  const submittedAt = "2026-01-02T00:00:00.000Z";
+  const data = {
+    ...section.data,
+    revision: "new",
+    entries: [{ ...todo, task: { ...todo.task, submittedAt } }],
+  };
+  {
+    await using screen = await render(
+      <KnowledgeTodosView {...fixture} section={{ ...section, data }} />,
+    );
+    await expect.element(screen.getByText("Since your last visit: 1 to review")).toBeVisible();
+  }
+  await using again = await render(
+    <KnowledgeTodosView {...fixture} section={{ ...section, data }} />,
+  );
+  await expect.element(again.getByRole("button", { name: "Release" })).toBeVisible();
+  expect(again.getByText(/Since your last visit/).query()).toBeNull();
+});
+
+it("requires another review when a second submission replaces an open one", async () => {
+  const submission = (at: string, text: string) =>
+    entry("Release", { task: { acceptance: "user", submittedAt: at, notes: [{ at, text }] } });
+  using fixture = setupTodos([submission(timestamp, "Initial proof")]);
+  const { section } = fixture;
+  await using screen = await render(<KnowledgeTodosView {...fixture} />);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Board").click();
+  await button("Release").click();
+  const dialog = page.getByRole("dialog").getByRole("region", { name: "Delivery evidence" });
+  await expect.element(dialog.getByText("Initial proof", { exact: true })).toBeVisible();
+  await button("Return for changes").click();
+  await screen.getByLabelText("Reason for returning").fill("Old feedback");
+  const data = {
+    ...section.data,
+    revision: "replacement",
+    entries: [submission("2026-01-02T00:00:00.000Z", "New proof")],
+  };
+  await screen.rerender(<KnowledgeTodosView {...fixture} section={{ ...section, data }} />);
+  await expect.element(button("Return without sending")).not.toBeInTheDocument();
+  await expect.element(button("Accept result")).not.toBeInTheDocument();
+  expect(section.mutate).not.toHaveBeenCalled();
+  await button("Review new submission").click();
+  await expect.element(dialog.getByText("New proof", { exact: true })).toBeVisible();
+  const approve = button("Accept result").element();
+  if (!(approve instanceof HTMLButtonElement)) throw new Error("Missing acceptance button");
+  approve.click();
+  approve.click();
+  await expect
+    .poll(() => section.mutate.mock.calls)
+    .toEqual([[{ type: "task", id: "Release", action: "approve" }, "replacement"]]);
+});
+
 it("follows the live todo revision from the board into review and budget settings", async () => {
   const todo = entry("evaluate", { task: { acceptance: "user" } });
   using fixture = setupTodos([todo]);

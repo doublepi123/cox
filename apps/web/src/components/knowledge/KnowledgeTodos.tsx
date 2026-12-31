@@ -53,6 +53,9 @@ import { useTaskScroll } from "./taskViewState";
 import { useTaskFiles } from "./useTaskFiles";
 import { TaskMeta, taskOwner } from "./TaskMeta";
 import { ArchiveCompleted } from "./ArchiveCompleted";
+import { DeliveryRow } from "./DeliveryRow";
+import { FirstTeam, QueueRecap, QueueTools, WorkQueue } from "./WorkQueue";
+import { useTaskDelivery } from "./useTaskDelivery";
 import { taskActionLabel } from "./todoBoard.logic";
 import { type KnowledgeActions, useKnowledgeActions } from "./useKnowledgeActions";
 import { copy } from "./TeamManagerData";
@@ -423,10 +426,12 @@ function TodoRow({
   actions,
   onDetails,
   activityStatus,
+  delivery,
 }: {
   todo: KnowledgeEntry;
   statuses: readonly (TaskActivityStatus | null)[];
   activityStatus: ReturnType<typeof taskStatus>;
+  delivery?: ReturnType<ReturnType<typeof useTaskDelivery>> | undefined;
   blockers: string[];
   context: TodoContext;
   actions: KnowledgeActions;
@@ -441,7 +446,13 @@ function TodoRow({
   const editing = selected && canWrite && !section.taskId;
   const archived = Boolean(todo.task?.archivedAt);
   const blocked = !todo.done && blockers.length > 0;
-  const ready = !archived && !todo.done && !blocked && !inFlight && !todo.task?.submittedAt;
+  const ready =
+    !archived &&
+    !todo.done &&
+    !blocked &&
+    !inFlight &&
+    !todo.task?.submittedAt &&
+    (!delivery || (delivery.status === "ready" && !delivery.issue));
   const plan = todo.planId ? plans.get(todo.planId) : null;
   const linked = todo.threadId ?? plan?.threadId;
   const source = todo.source;
@@ -550,6 +561,8 @@ function TodoRow({
                   <LockKeyholeIcon className="mr-1 inline size-3" />
                   {t("Blocked by {todos}", { todos: blockers.join(", ") })}
                 </span>
+              ) : delivery ? (
+                <span>{[delivery.label, delivery.next].filter(Boolean).join(" · ")}</span>
               ) : activityStatus === "review" ? (
                 <span>{t("Awaiting acceptance")}</span>
               ) : activityStatus === "running" ? (
@@ -759,6 +772,12 @@ export function KnowledgeTodosView({
     [todos, planId, archived, section.teamId],
   );
   const shells = useTaskActivity(section.environmentId, section.projectId, scoped);
+  const deliveryFor = useTaskDelivery(section.environmentId, section.projectId, data);
+  const rows = scoped.map((todo) => {
+    const statuses = executionKeys(todo).map((key) => shells.get(key) ?? null);
+    const waiting = blockers.get(todo.id) ?? [];
+    return { todo, statuses, waiting, delivery: deliveryFor(todo, statuses, waiting) };
+  });
   const owners = Array.from(
     new Set(
       scoped
@@ -769,28 +788,26 @@ export function KnowledgeTodosView({
   const completed = scoped.filter((item) => item.done).length;
   const appliedFilter = view === "list" && filter !== "archived" ? filter : "all";
   const term = query.trim().toLowerCase();
-  const visible = useMemo(() => {
-    if (appliedFilter === "all" && !term && assignment === "all") return scoped;
-    return scoped.filter((todo) => {
-      const statuses = executionKeys(todo).map((key) => shells.get(key) ?? null);
-      return (
-        taskMatchesStatus(
-          todo,
-          archived ? "archived" : appliedFilter,
-          statuses,
-          blockers.get(todo.id) ?? [],
-        ) &&
-        taskMatchesAssignment(taskOwner(data, todo), assignment, todo.task?.ownerTeamId) &&
-        (!term ||
-          data.taskTitles?.[todo.id]?.toLowerCase().includes(term) ||
-          todo.title.toLowerCase().includes(term) ||
-          taskOwner(data, todo)?.toLowerCase().includes(term) ||
-          todo.task?.attachments?.some((file) => file.name.toLowerCase().includes(term)) ||
-          todo.body.toLowerCase().includes(term) ||
-          todo.category.toLowerCase().includes(term))
-      );
-    });
-  }, [scoped, blockers, appliedFilter, archived, term, data, shells, assignment]);
+  const results = rows.filter(({ todo, statuses, waiting, delivery }) => {
+    return (
+      taskMatchesStatus(
+        todo,
+        archived ? "archived" : appliedFilter,
+        statuses,
+        waiting,
+        delivery.status,
+      ) &&
+      taskMatchesAssignment(taskOwner(data, todo), assignment, todo.task?.ownerTeamId) &&
+      (!term ||
+        data.taskTitles?.[todo.id]?.toLowerCase().includes(term) ||
+        todo.title.toLowerCase().includes(term) ||
+        taskOwner(data, todo)?.toLowerCase().includes(term) ||
+        todo.task?.attachments?.some((file) => file.name.toLowerCase().includes(term)) ||
+        todo.body.toLowerCase().includes(term) ||
+        todo.category.toLowerCase().includes(term))
+    );
+  });
+  const visible = results.map((row) => row.todo);
   const clearable = visible.filter((todo) => todo.done && !todo.task?.archivedAt);
   const busy = pending || saving;
   const run: RunAction = async (action) => {
@@ -809,15 +826,20 @@ export function KnowledgeTodosView({
   };
   const [dispatch, setDispatch] = useState<KnowledgeEntry | null | undefined>(undefined);
   const context = { section, todos, plans, busy, run, dispatch: setDispatch };
-  const visibleIds = useMemo(() => visible.map((todo) => todo.id), [visible]);
+  const visibleIds = visible.map((todo) => todo.id);
   const title = (id: string | number) =>
     data.taskTitles?.[String(id)] ?? byId.get(String(id))?.title ?? "";
   const [detailTarget, setDetailTarget] = useState<string | null>(null);
   const [tab, setTab] = useState<{ id: string; index: number } | null>(null);
   const [quick, setQuick] = useState(false);
+  const [sorting, setSorting] = useState(false);
+  const workspace = Boolean(section.taskTools);
+  const split = workspace && view === "list" && !sorting;
+  const filtered = Boolean(planId || assignment !== "all" || (view === "list" && filter !== "all"));
   const target = section.showTask ? section.taskId : detailTarget;
   const detail = target ? byId.get(target) : undefined;
   const show = (id: string | undefined) => {
+    if (id !== target && section.selectedId) section.select(null);
     setTab(null);
     if (section.showTask) section.showTask(id);
     else setDetailTarget(id ?? null);
@@ -826,268 +848,360 @@ export function KnowledgeTodosView({
     section.select(null);
     show(undefined);
   };
+  const filters = (
+    <>
+      {workspace && canWrite && (
+        <>
+          {(view === "list" || !mobile) && (
+            <ArchiveCompleted
+              count={clearable.length}
+              disabled={busy}
+              archive={() =>
+                run(() =>
+                  mutate(
+                    { type: "archiveCompleted", ids: clearable.map((todo) => todo.id) },
+                    data.revision,
+                  ),
+                )
+              }
+            />
+          )}
+          {!section.teamId && (
+            <Button
+              size="sm-touch"
+              variant="ghost"
+              aria-expanded={quick}
+              onClick={() => setQuick(!quick)}
+            >
+              {t("Quick add")}
+            </Button>
+          )}
+          {view === "list" && (
+            <Button
+              size="sm-touch"
+              variant="ghost"
+              aria-pressed={sorting}
+              onClick={() => setSorting(!sorting)}
+            >
+              {say("手动排序", "Manual order")}
+            </Button>
+          )}
+        </>
+      )}
+      {canWrite && (!workspace || quick) && (
+        <div className="w-full">
+          <TodoEditor context={context} />
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {section.showPlan && (plans.size > 0 || planId) && (
+          <select
+            aria-label={t("Filter by plan")}
+            value={planId ?? ""}
+            className="min-h-9 min-w-0 max-w-full truncate rounded-md border bg-background px-2 text-sm max-sm:min-h-11 max-sm:w-full sm:max-w-60"
+            onChange={(e) => section.showPlan?.(e.target.value || undefined)}
+          >
+            <option value="">{t("All plans")}</option>
+            {planId && !plans.has(planId) && (
+              <option value={planId} disabled>
+                {t("Plan unavailable")}
+              </option>
+            )}
+            {Array.from(plans.values(), (plan) => (
+              <option value={plan.id} key={plan.id}>
+                {plan.title}
+              </option>
+            ))}
+          </select>
+        )}
+        <div className="w-36 max-w-full">
+          <Picker<TaskAssignmentFilter>
+            label={t("Task owner")}
+            value={assignment}
+            options={[
+              { value: "all", label: say("全部负责人", "All owners") },
+              { value: "unassigned", label: t("Unassigned") },
+              ...owners.map((owner) => ({
+                value: `role:${owner}` as const,
+                label: owner,
+              })),
+            ]}
+            onChange={setAssignment}
+          />
+        </div>
+        <div className="w-36 max-w-full">
+          {view === "list" ? (
+            <Picker<TodoFilter>
+              label={t("Filter tasks")}
+              value={filter}
+              options={[
+                { value: "all", label: t("All tasks") },
+                { value: "queued", label: t("Queued") },
+                { value: "running", label: t("In progress") },
+                { value: "actionRequired", label: t("Needs you") },
+                { value: "review", label: t("Awaiting acceptance") },
+                { value: "ready", label: t("Ready") },
+                { value: "blocked", label: t("Blocked") },
+                { value: "completed", label: t("Completed") },
+                { value: "archived", label: t("Archived") },
+              ]}
+              onChange={setFilter}
+            />
+          ) : (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {t("{done} of {total} completed", {
+                done: completed,
+                total: scoped.length,
+              })}
+            </span>
+          )}
+        </div>
+        <div className="ms-auto flex items-center gap-2">
+          <ToggleGroup
+            size="touch"
+            aria-label={t("Task view")}
+            value={[view]}
+            onValueChange={([value]) => {
+              if (value === "board" || value === "list") setView(value);
+            }}
+          >
+            <Toggle value="list">
+              <ListIcon aria-hidden className="size-3.5" />
+              <span className="sr-only">{t("List")}</span>
+            </Toggle>
+            <Toggle value="board">
+              <KanbanIcon aria-hidden className="size-3.5" />
+              <span className="sr-only">{t("Board")}</span>
+            </Toggle>
+          </ToggleGroup>
+          {view === "list" && (
+            <span className="text-xs text-muted-foreground tabular-nums max-sm:hidden">
+              {t("{done} of {total} completed", {
+                done: completed,
+                total: scoped.length,
+              })}
+            </span>
+          )}
+        </div>
+      </div>
+    </>
+  );
+  const detailPane = detail ? (
+    <TodoTaskDetails
+      key={detail.id}
+      section={section}
+      todo={detail}
+      actions={actions}
+      tab={tab?.id === detail.id ? tab.index : workspace && !detail.task?.submittedAt ? 3 : 0}
+      setTab={(index) => setTab({ id: detail.id, index })}
+      onBack={close}
+      editorError={error}
+      editor={
+        canWrite && section.selectedId === detail.id ? (
+          <TodoEditor context={context} entry={detail} />
+        ) : null
+      }
+    />
+  ) : (
+    <div className="m-auto grid justify-items-center gap-3 text-sm">
+      <p role="status">{t("Task unavailable")}</p>
+      <Button variant="outline" onClick={close}>
+        {t("Back")}
+      </Button>
+    </div>
+  );
+  const detailTitle = detail ? title(detail.id) : t("Task unavailable");
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
-      <div className="-mx-3 max-h-[60%] shrink-0 space-y-2 overflow-x-hidden overflow-y-auto px-3">
-        {section.taskTools && (
-          <div className="flex flex-wrap items-center gap-2">
-            {section.taskTools}
-            {canWrite && (
-              <div className="ms-auto flex flex-wrap items-center gap-1">
-                {(view === "list" || !mobile) && (
-                  <ArchiveCompleted
-                    count={clearable.length}
-                    disabled={busy}
-                    archive={() =>
-                      run(() =>
-                        mutate(
-                          { type: "archiveCompleted", ids: clearable.map((todo) => todo.id) },
-                          data.revision,
-                        ),
-                      )
-                    }
-                  />
-                )}
-                <Button
-                  size="sm-touch"
-                  variant="ghost"
-                  aria-expanded={quick}
-                  onClick={() => setQuick(!quick)}
-                >
-                  {t("Quick add")}
-                </Button>
+    <div className="@container/work flex min-h-0 min-w-0 flex-1">
+      <div
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1 flex-col px-2 sm:px-4",
+          !workspace && "gap-3 py-3",
+          target &&
+            split &&
+            "hidden @[800px]/work:flex @[800px]/work:max-w-80 @[800px]/work:border-e @[800px]/work:px-2",
+        )}
+      >
+        {workspace ? (
+          <QueueTools
+            search={section.taskTools}
+            primary={
+              canWrite &&
+              !section.teamId && (
                 <Button size="sm-touch" disabled={busy} onClick={() => setDispatch(null)}>
                   <PlusIcon aria-hidden />
                   {t("New task")}
                 </Button>
-              </div>
+              )
+            }
+            filtered={filtered}
+            filters={filters}
+            onClear={() => {
+              setFilter("all");
+              setAssignment("all");
+              if (planId) section.showPlan?.(undefined);
+            }}
+          />
+        ) : (
+          <div className="max-h-[60%] shrink-0 space-y-2 overflow-y-auto">{filters}</div>
+        )}
+        {error && (
+          <p role="alert" className="text-xs wrap-anywhere text-destructive">
+            {error}
+          </p>
+        )}
+        {target && !split && (
+          <Sheet
+            open
+            onOpenChange={(open) => {
+              if (!open) close();
+            }}
+          >
+            <SheetPopup side="right" variant="right-panel" width="wide" showCloseButton={false}>
+              <SheetHeader visuallyHidden>
+                <SheetTitle>{detailTitle}</SheetTitle>
+              </SheetHeader>
+              {detailPane}
+            </SheetPopup>
+          </Sheet>
+        )}
+        {(dispatch !== undefined || (section.compose && canWrite)) && (
+          <TaskDispatchDialog
+            entry={dispatch ?? null}
+            section={section}
+            canWorktree={actions.canWorktree}
+            close={() => {
+              setDispatch(undefined);
+              if (section.compose) section.onComposed?.();
+              if (!dispatch) setFilter("all");
+            }}
+          />
+        )}
+        {view === "board" ? (
+          <TodoBoardView
+            onDispatch={setDispatch}
+            section={section}
+            actions={actions}
+            todos={term || assignment !== "all" ? visible : scoped}
+            blockers={blockers}
+            executionThreads={executionKeys}
+            threadStatus={(id) => shells.get(id) ?? null}
+            busy={busy}
+            deliveries={new Map(rows.map(({ todo, delivery }) => [todo.id, delivery]))}
+            run={run}
+            onOpenDetails={(todo) => show(todo.id)}
+          />
+        ) : (
+          <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            {split &&
+            canWrite &&
+            !todos.length &&
+            !section.teamId &&
+            !data.teams?.length &&
+            !data.globalTeams?.length &&
+            !term &&
+            !filtered ? (
+              <FirstTeam environmentId={section.environmentId} projectId={section.projectId} />
+            ) : visible.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                {term || filter !== "all" || assignment !== "all"
+                  ? t("No matching tasks")
+                  : t("No tasks yet")}
+              </p>
+            ) : split ? (
+              <WorkQueue
+                rows={results}
+                expanded={Boolean(term || filtered || detail?.done)}
+                recap={
+                  !archived &&
+                  !filtered &&
+                  !term &&
+                  !target && <QueueRecap key={scope} rows={rows} scope={scope} />
+                }
+                render={({ todo, delivery, waiting }) => (
+                  <DeliveryRow
+                    key={todo.id}
+                    todo={todo}
+                    delivery={delivery}
+                    blockers={waiting}
+                    section={section}
+                    actions={actions}
+                    busy={busy}
+                    show={() => show(todo.id)}
+                    dispatch={() => setDispatch(todo)}
+                    run={run}
+                  />
+                )}
+              />
+            ) : (
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+                accessibility={{
+                  screenReaderInstructions: {
+                    draggable: t(
+                      "Press Space to pick up a task, use the arrow keys to move it, then Space to drop or Escape to cancel.",
+                    ),
+                  },
+                  announcements: {
+                    onDragStart: ({ active }) =>
+                      t("Picked up {title}", { title: title(active.id) }),
+                    onDragOver: ({ over }) =>
+                      over ? t("Over {title}", { title: title(over.id) }) : undefined,
+                    onDragEnd: ({ active }) => t("Dropped {title}", { title: title(active.id) }),
+                    onDragCancel: () => t("Reorder canceled"),
+                  },
+                }}
+                onDragEnd={({ active, over }) => {
+                  if (!over || active.id === over.id) return;
+                  const from = visibleIds.indexOf(String(active.id));
+                  const to = visibleIds.indexOf(String(over.id));
+                  if (from < 0 || to < 0) return;
+                  const ids = reorderTodos(todos, visibleIds, from, to);
+                  void run(() => mutate({ type: "reorder", ids }, data.revision));
+                }}
+              >
+                <SortableContext items={visibleIds} strategy={verticalListSortingStrategy}>
+                  <ul className="divide-y divide-border/60" aria-label={t("Tasks")}>
+                    {results.map(({ todo, statuses, delivery, waiting }) => {
+                      return (
+                        <TodoRow
+                          statuses={statuses}
+                          activityStatus={taskStatus(todo, statuses, waiting)}
+                          delivery={workspace ? delivery : undefined}
+                          onDetails={() => show(todo.id)}
+                          key={todo.id}
+                          todo={todo}
+                          context={context}
+                          blockers={waiting}
+                          actions={actions}
+                        />
+                      );
+                    })}
+                  </ul>
+                </SortableContext>
+              </DndContext>
             )}
           </div>
         )}
-        {canWrite && (!section.taskTools || quick) && <TodoEditor context={context} />}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {section.showPlan && (plans.size > 0 || planId) && (
-            <select
-              aria-label={t("Filter by plan")}
-              value={planId ?? ""}
-              className="min-h-9 min-w-0 max-w-full truncate rounded-md border bg-background px-2 text-sm max-sm:min-h-11 max-sm:w-full sm:max-w-60"
-              onChange={(e) => section.showPlan?.(e.target.value || undefined)}
-            >
-              <option value="">{t("All plans")}</option>
-              {planId && !plans.has(planId) && (
-                <option value={planId} disabled>
-                  {t("Plan unavailable")}
-                </option>
-              )}
-              {Array.from(plans.values(), (plan) => (
-                <option value={plan.id} key={plan.id}>
-                  {plan.title}
-                </option>
-              ))}
-            </select>
-          )}
-          <div className="w-36 max-w-full">
-            <Picker<TaskAssignmentFilter>
-              label={t("Task owner")}
-              value={assignment}
-              options={[
-                { value: "all", label: say("全部负责人", "All owners") },
-                { value: "unassigned", label: t("Unassigned") },
-                ...owners.map((owner) => ({
-                  value: `role:${owner}` as const,
-                  label: owner,
-                })),
-              ]}
-              onChange={setAssignment}
-            />
-          </div>
-          <div className="w-36 max-w-full">
-            {view === "list" ? (
-              <Picker<TodoFilter>
-                label={t("Filter tasks")}
-                value={filter}
-                options={[
-                  { value: "all", label: t("All tasks") },
-                  { value: "queued", label: t("Queued") },
-                  { value: "running", label: t("In progress") },
-                  { value: "actionRequired", label: t("Needs you") },
-                  { value: "review", label: t("Awaiting acceptance") },
-                  { value: "ready", label: t("Ready") },
-                  { value: "blocked", label: t("Blocked") },
-                  { value: "completed", label: t("Completed") },
-                  { value: "archived", label: t("Archived") },
-                ]}
-                onChange={setFilter}
-              />
-            ) : (
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {t("{done} of {total} completed", {
-                  done: completed,
-                  total: scoped.length,
-                })}
-              </span>
-            )}
-          </div>
-          <div className="ms-auto flex items-center gap-2">
-            <ToggleGroup
-              size="touch"
-              aria-label={t("Task view")}
-              value={[view]}
-              onValueChange={([value]) => {
-                if (value === "board" || value === "list") setView(value);
-              }}
-            >
-              <Toggle value="list">
-                <ListIcon aria-hidden className="size-3.5" />
-                <span className="sr-only">{t("List")}</span>
-              </Toggle>
-              <Toggle value="board">
-                <KanbanIcon aria-hidden className="size-3.5" />
-                <span className="sr-only">{t("Board")}</span>
-              </Toggle>
-            </ToggleGroup>
-            {view === "list" && (
-              <span className="text-xs text-muted-foreground tabular-nums max-sm:hidden">
-                {t("{done} of {total} completed", {
-                  done: completed,
-                  total: scoped.length,
-                })}
-              </span>
-            )}
-          </div>
-        </div>
       </div>
-      {error && (
-        <p role="alert" className="text-xs wrap-anywhere text-destructive">
-          {error}
-        </p>
-      )}
-      {target && (
-        <Sheet
-          open
-          onOpenChange={(open) => {
-            if (!open) close();
+      {target && split && (
+        <div
+          role="dialog"
+          aria-label={detailTitle}
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
+          onKeyDown={(event) => {
+            if (
+              event.key === "Escape" &&
+              !event.defaultPrevented &&
+              !event.nativeEvent.isComposing &&
+              event.currentTarget.contains(event.target as Node)
+            )
+              close();
           }}
         >
-          <SheetPopup side="right" variant="right-panel" width="wide" showCloseButton={false}>
-            <SheetHeader visuallyHidden>
-              <SheetTitle>{detail ? title(detail.id) : t("Task unavailable")}</SheetTitle>
-            </SheetHeader>
-            {detail ? (
-              <TodoTaskDetails
-                key={detail.id}
-                section={section}
-                todo={detail}
-                actions={actions}
-                tab={
-                  tab?.id === detail.id
-                    ? tab.index
-                    : section.taskTools && !detail.task?.submittedAt
-                      ? 3
-                      : 0
-                }
-                setTab={(index) => setTab({ id: detail.id, index })}
-                onBack={close}
-                editorError={error}
-                editor={
-                  canWrite && section.selectedId === detail.id ? (
-                    <TodoEditor context={context} entry={detail} />
-                  ) : null
-                }
-              />
-            ) : (
-              <div className="m-auto grid justify-items-center gap-3 text-sm">
-                <p role="status">{t("Task unavailable")}</p>
-                <Button variant="outline" onClick={close}>
-                  {t("Back")}
-                </Button>
-              </div>
-            )}
-          </SheetPopup>
-        </Sheet>
-      )}
-      {(dispatch !== undefined || (section.compose && canWrite)) && (
-        <TaskDispatchDialog
-          entry={dispatch ?? null}
-          section={section}
-          canWorktree={actions.canWorktree}
-          close={() => {
-            setDispatch(undefined);
-            if (section.compose) section.onComposed?.();
-            if (!dispatch) setFilter("all");
-          }}
-        />
-      )}
-      {view === "board" ? (
-        <TodoBoardView
-          onDispatch={setDispatch}
-          section={section}
-          actions={actions}
-          todos={term || assignment !== "all" ? visible : scoped}
-          blockers={blockers}
-          executionThreads={executionKeys}
-          threadStatus={(id) => shells.get(id) ?? null}
-          busy={busy}
-          run={run}
-          onOpenDetails={(todo) => show(todo.id)}
-        />
-      ) : (
-        <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          {visible.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              {term || filter !== "all" || assignment !== "all"
-                ? t("No matching tasks")
-                : t("No tasks yet")}
-            </p>
-          ) : (
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
-              accessibility={{
-                screenReaderInstructions: {
-                  draggable: t(
-                    "Press Space to pick up a task, use the arrow keys to move it, then Space to drop or Escape to cancel.",
-                  ),
-                },
-                announcements: {
-                  onDragStart: ({ active }) => t("Picked up {title}", { title: title(active.id) }),
-                  onDragOver: ({ over }) =>
-                    over ? t("Over {title}", { title: title(over.id) }) : undefined,
-                  onDragEnd: ({ active }) => t("Dropped {title}", { title: title(active.id) }),
-                  onDragCancel: () => t("Reorder canceled"),
-                },
-              }}
-              onDragEnd={({ active, over }) => {
-                if (!over || active.id === over.id) return;
-                const from = visibleIds.indexOf(String(active.id));
-                const to = visibleIds.indexOf(String(over.id));
-                if (from < 0 || to < 0) return;
-                const ids = reorderTodos(todos, visibleIds, from, to);
-                void run(() => mutate({ type: "reorder", ids }, data.revision));
-              }}
-            >
-              <SortableContext items={visibleIds} strategy={verticalListSortingStrategy}>
-                <ul className="divide-y divide-border/60" aria-label={t("Tasks")}>
-                  {visible.map((todo) => {
-                    const statuses = executionKeys(todo).map((key) => shells.get(key) ?? null);
-                    return (
-                      <TodoRow
-                        statuses={statuses}
-                        activityStatus={taskStatus(todo, statuses, blockers.get(todo.id) ?? [])}
-                        onDetails={() => show(todo.id)}
-                        key={todo.id}
-                        todo={todo}
-                        context={context}
-                        blockers={blockers.get(todo.id) ?? []}
-                        actions={actions}
-                      />
-                    );
-                  })}
-                </ul>
-              </SortableContext>
-            </DndContext>
-          )}
+          {detailPane}
         </div>
       )}
     </div>

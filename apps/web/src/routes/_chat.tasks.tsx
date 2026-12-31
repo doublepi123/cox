@@ -20,6 +20,7 @@ type TaskSearch = {
   readonly plan?: string | undefined;
   readonly compose?: boolean | undefined;
   readonly team?: string | undefined;
+  readonly template?: boolean | undefined;
   readonly inbox?: boolean | undefined;
   readonly sourceDocument?: string | undefined;
 };
@@ -35,6 +36,7 @@ export const Route = createFileRoute("/_chat/tasks")({
     plan: typeof raw.plan === "string" && raw.plan ? raw.plan : undefined,
     compose: raw.compose === true || undefined,
     team: raw.compose === true && typeof raw.team === "string" ? raw.team : undefined,
+    template: raw.tab === "teams" && raw.template === true ? true : undefined,
     inbox: raw.inbox === true || undefined,
     sourceDocument:
       typeof raw.sourceDocument === "string" && raw.sourceDocument ? raw.sourceDocument : undefined,

@@ -11,7 +11,7 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { boardLabels } from "./TodoBoardView";
-import { columnForTask, taskActionLabel, todoBoardOrder } from "./todoBoard.logic";
+import { todoBoardOrder } from "./todoBoard.logic";
 import {
   mutateProjectKnowledge,
   projectTaskList,
@@ -26,8 +26,9 @@ import {
   taskMatchesAssignment,
   taskMatchesStatus,
   taskMatchesTeam,
-  taskStatus,
 } from "./taskFilters";
+import { useTaskDelivery } from "./useTaskDelivery";
+import { deliveryColumn, FirstTeam, QueueIcon, QueueTools, WorkQueue } from "./WorkQueue";
 import { TaskMeta } from "./TaskMeta";
 import { ArchiveCompleted } from "./ArchiveCompleted";
 import { copy } from "./TeamManagerData";
@@ -39,13 +40,21 @@ interface Props {
   readonly open: (project: ProjectId, task: string) => void;
   readonly create: (project: ProjectId) => void;
   readonly teamId?: string | undefined;
+  readonly suggestTemplate?: boolean;
 }
 
 const Layout = Schema.Literals(["list", "board"]);
 const isAssignment = Schema.is(TaskAssignmentFilter);
 const isStatus = Schema.is(TaskStatusFilter);
 
-export function AllProjectTasks({ environmentId, projects, open, create, teamId }: Props) {
+export function AllProjectTasks({
+  environmentId,
+  projects,
+  open,
+  create,
+  teamId,
+  suggestTemplate,
+}: Props) {
   const { t, language } = useTranslation();
   const say = (zh: string, en: string) => copy(language, zh, en);
   const registry = useContext(RegistryContext);
@@ -97,6 +106,7 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
     [results, teamId],
   );
   const activity = useTaskActivity(environmentId, null, tasks);
+  const deliveryFor = useTaskDelivery(environmentId, null);
   const labels = {
     all: t("All tasks"),
     ...boardLabels(t),
@@ -123,15 +133,9 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
     if (!taskMatchesAssignment(task.owner, assignment, task.task.ownerTeamId)) return [];
     const statuses = executionKeys(task).map((key) => activity.get(key) ?? null);
     const blockers = task.blocked ? [task.id] : [];
-    if (!taskMatchesStatus(task, filter, statuses, blockers)) return [];
-    const column = columnForTask(task, statuses, blockers);
-    const current = taskStatus(task, statuses, blockers);
-    const status = task.task.archivedAt
-      ? labels.archived
-      : current === "actionRequired"
-        ? t(taskActionLabel(statuses))
-        : labels[current];
-    return [{ task, column, status }];
+    const delivery = deliveryFor(task, statuses, blockers);
+    if (!taskMatchesStatus(task, filter, statuses, blockers, delivery.status)) return [];
+    return [{ task, delivery, column: deliveryColumn(delivery.status) }];
   });
   const completed = rows.filter(({ task }) => task.done && !task.task.archivedAt && task.revision);
   const changeArchive = async (items: typeof rows, restore = false) => {
@@ -172,168 +176,181 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
         {t("You cannot view tasks in this project.")}
       </p>
     );
-  const list = (items: typeof rows) => (
-    <ul
-      ref={view === "list" ? scroll : undefined}
-      className="min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto overscroll-contain"
-    >
-      {items.map((item) => {
-        const { task, status } = item;
-        const title = task.displayTitle ?? task.title;
-        const archived = Boolean(task.task.archivedAt);
-        return (
-          <li
-            key={JSON.stringify([task.project.id, task.id])}
-            className="flex min-w-0 items-center gap-1"
-          >
-            <button
-              type="button"
-              className="grid min-h-11 min-w-0 flex-1 cursor-pointer gap-1 rounded-md p-3 text-start text-sm hover:bg-accent focus-visible:outline-ring"
-              onClick={() => open(task.project.id, task.id)}
+  const render = (item: (typeof rows)[number]) => {
+    const { task, delivery } = item;
+    const title = task.displayTitle ?? task.title;
+    const archived = Boolean(task.task.archivedAt);
+    return (
+      <li
+        key={JSON.stringify([task.project.id, task.id])}
+        className="flex min-w-0 items-center gap-1"
+      >
+        <button
+          type="button"
+          className="flex min-h-11 min-w-0 flex-1 cursor-pointer gap-2.5 rounded-lg p-3 text-start hover:bg-accent focus-visible:outline-ring"
+          onClick={() => open(task.project.id, task.id)}
+        >
+          <QueueIcon status={delivery.status} />
+          <span className="grid min-w-0 gap-1">
+            <span
+              className={cn(
+                "line-clamp-2 text-base font-medium wrap-anywhere sm:text-sm",
+                task.done && "text-muted-foreground line-through",
+              )}
             >
-              <span
-                className={cn(
-                  "font-medium wrap-anywhere",
-                  task.done && "text-muted-foreground line-through",
-                )}
-              >
-                {title}
+              {title}
+            </span>
+            <span className="flex flex-wrap gap-x-2 gap-y-1 text-sm text-muted-foreground sm:text-xs">
+              <span className="max-w-full truncate">{task.project.title}</span>
+              <span>{delivery.label}</span>
+              <TaskMeta owner={task.owner} count={task.attachmentCount} />
+              {task.priority !== "normal" && (
+                <span>{task.priority === "high" ? t("High") : t("Low")}</span>
+              )}
+              {task.plan && <span className="max-w-full truncate">{task.plan}</span>}
+            </span>
+            {delivery.next && (
+              <span className="line-clamp-2 text-sm wrap-anywhere text-muted-foreground sm:text-xs">
+                {delivery.next}
               </span>
-              <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <span className="max-w-full truncate">{task.project.title}</span>
-                <span>{status}</span>
-                <TaskMeta owner={task.owner} count={task.attachmentCount} />
-                {task.priority !== "normal" && (
-                  <span>{task.priority === "high" ? t("High") : t("Low")}</span>
-                )}
-                {task.plan && <span className="max-w-full truncate">{task.plan}</span>}
-              </span>
-            </button>
-            {writable && task.revision && (task.done || archived) && (
-              <Button
-                variant="ghost-muted"
-                size="icon-xl"
-                aria-label={
-                  archived ? t("Unarchive {title}", { title }) : t("Archive {title}", { title })
-                }
-                title={archived ? t("Unarchive") : t("Archive")}
-                disabled={saving}
-                onClick={() => void changeArchive([item], archived)}
-              >
-                {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
-              </Button>
             )}
-          </li>
-        );
-      })}
-    </ul>
-  );
+          </span>
+        </button>
+        {writable && task.revision && (task.done || archived) && (
+          <Button
+            variant="ghost-muted"
+            size="icon-xl"
+            aria-label={
+              archived ? t("Unarchive {title}", { title }) : t("Archive {title}", { title })
+            }
+            title={archived ? t("Unarchive") : t("Archive")}
+            disabled={saving}
+            onClick={() => void changeArchive([item], archived)}
+          >
+            {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
+          </Button>
+        )}
+      </li>
+    );
+  };
+  const filtered = assignment !== "all" || filter !== "all";
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <TaskSearchTools
-          query={query}
-          setQuery={setQuery}
-          loading={results.some(({ result }) => result.waiting)}
-          refresh={() => {
-            for (const request of requests) registry.refresh(request.query);
-          }}
-        />
-        {writable && (
-          <div className="ms-auto flex flex-wrap items-center gap-1">
-            <ArchiveCompleted
-              count={completed.length}
-              disabled={loading || saving}
-              archive={() => changeArchive(completed)}
-            />
-            {projects.length === 1 ? (
-              <Button size="sm-touch" onClick={() => create(projects[0]!.id)}>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col px-2 sm:px-4">
+      <QueueTools
+        filtered={filtered}
+        onClear={() => {
+          setFilter("all");
+          setAssignment("all");
+        }}
+        search={
+          <TaskSearchTools
+            query={query}
+            setQuery={setQuery}
+            loading={results.some(({ result }) => result.waiting)}
+            refresh={() => {
+              for (const request of requests) registry.refresh(request.query);
+            }}
+          />
+        }
+        primary={
+          writable &&
+          !teamId &&
+          (projects.length === 1 ? (
+            <Button size="sm-touch" onClick={() => create(projects[0]!.id)}>
+              <PlusIcon />
+              {t("New task")}
+            </Button>
+          ) : (
+            <Menu>
+              <MenuTrigger render={<Button size="sm-touch" />}>
                 <PlusIcon />
                 {t("New task")}
-              </Button>
-            ) : (
-              <Menu>
-                <MenuTrigger render={<Button size="sm-touch" />}>
-                  <PlusIcon />
-                  {t("New task")}
-                </MenuTrigger>
-                <MenuPopup align="end">
-                  {projects.map((project) => (
-                    <MenuItem key={project.id} onClick={() => create(project.id)}>
-                      {project.title}
-                    </MenuItem>
-                  ))}
-                </MenuPopup>
-              </Menu>
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {projects.map((project) => (
+                  <MenuItem key={project.id} onClick={() => create(project.id)}>
+                    {project.title}
+                  </MenuItem>
+                ))}
+              </MenuPopup>
+            </Menu>
+          ))
+        }
+        filters={
+          <>
+            {writable && (
+              <ArchiveCompleted
+                count={completed.length}
+                disabled={loading || saving}
+                archive={() => changeArchive(completed)}
+              />
             )}
-          </div>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap gap-2">
-          <select
-            className="min-h-9 min-w-0 max-w-48 rounded-md border bg-background px-2 text-sm max-sm:min-h-11"
-            aria-label={t("Task owner")}
-            value={assignment}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (isAssignment(value)) setAssignment(value);
-            }}
-          >
-            <option value="all">{say("全部负责人", "All owners")}</option>
-            <option value="unassigned">{t("Unassigned")}</option>
-            {owners.map((owner) => (
-              <option key={owner} value={`role:${owner}`}>
-                {owner}
-              </option>
-            ))}
-          </select>
-          <select
-            className="min-h-9 min-w-0 rounded-md border bg-background px-2 text-sm max-sm:min-h-11"
-            aria-label={t("Filter tasks")}
-            value={filter}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (isStatus(value)) setFilter(value);
-            }}
-          >
-            {(
-              [
-                "all",
-                "queued",
-                "running",
-                "actionRequired",
-                "review",
-                "ready",
-                "blocked",
-                "completed",
-                "archived",
-              ] as const
-            ).map((id) => (
-              <option key={id} value={id}>
-                {labels[id]}
-              </option>
-            ))}
-          </select>
-        </div>
-        <ToggleGroup
-          size="touch"
-          aria-label={t("Task view")}
-          value={[view]}
-          onValueChange={([next]) => {
-            if (next === "board" || next === "list") setView(next);
-          }}
-        >
-          <Toggle value="list">
-            <ListIcon />
-            <span className="sr-only">{t("List")}</span>
-          </Toggle>
-          <Toggle value="board">
-            <KanbanIcon />
-            <span className="sr-only">{t("Board")}</span>
-          </Toggle>
-        </ToggleGroup>
-      </div>
+            <div className="flex min-w-0 flex-wrap gap-2">
+              <select
+                className="min-h-9 min-w-0 max-w-48 rounded-md border bg-background px-2 text-sm max-sm:min-h-11"
+                aria-label={t("Task owner")}
+                value={assignment}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (isAssignment(value)) setAssignment(value);
+                }}
+              >
+                <option value="all">{say("全部负责人", "All owners")}</option>
+                <option value="unassigned">{t("Unassigned")}</option>
+                {owners.map((owner) => (
+                  <option key={owner} value={`role:${owner}`}>
+                    {owner}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="min-h-9 min-w-0 rounded-md border bg-background px-2 text-sm max-sm:min-h-11"
+                aria-label={t("Filter tasks")}
+                value={filter}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (isStatus(value)) setFilter(value);
+                }}
+              >
+                {(
+                  [
+                    "all",
+                    "queued",
+                    "running",
+                    "actionRequired",
+                    "review",
+                    "ready",
+                    "blocked",
+                    "completed",
+                    "archived",
+                  ] as const
+                ).map((id) => (
+                  <option key={id} value={id}>
+                    {labels[id]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <ToggleGroup
+              size="touch"
+              aria-label={t("Task view")}
+              value={[view]}
+              onValueChange={([next]) => {
+                if (next === "board" || next === "list") setView(next);
+              }}
+            >
+              <Toggle value="list">
+                <ListIcon />
+                <span className="sr-only">{t("List")}</span>
+              </Toggle>
+              <Toggle value="board">
+                <KanbanIcon />
+                <span className="sr-only">{t("Board")}</span>
+              </Toggle>
+            </ToggleGroup>
+          </>
+        }
+      />
       {loading && (
         <p role="status" className="text-sm text-muted-foreground">
           {t("Loading…")}
@@ -363,7 +380,15 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
           </Button>
         </div>
       )}
-      {!rows.length ? (
+      {suggestTemplate &&
+      !tasks.length &&
+      !term &&
+      !filtered &&
+      writable &&
+      !loading &&
+      !failures.length ? (
+        <FirstTeam environmentId={environmentId} />
+      ) : !rows.length ? (
         !loading &&
         !failures.length && (
           <p className="py-8 text-center text-sm text-muted-foreground">
@@ -373,7 +398,9 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
           </p>
         )
       ) : view === "list" ? (
-        list(rows)
+        <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <WorkQueue rows={rows} expanded={Boolean(term || filtered)} render={render} />
+        </div>
       ) : (
         <div
           ref={scroll}
@@ -390,7 +417,9 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
                   {labels[column]}
                   <span className="tabular-nums">{items.length}</span>
                 </h3>
-                {list(items)}
+                <ul className="min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto overscroll-contain">
+                  {items.map(render)}
+                </ul>
               </section>
             );
           })}

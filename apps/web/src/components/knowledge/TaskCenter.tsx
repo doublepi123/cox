@@ -1,10 +1,11 @@
 import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentId, ProjectId, TeamProfile } from "@t3tools/contracts";
-import { ArrowLeftIcon, ChevronLeftIcon, SendIcon, UsersRoundIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeftIcon, UsersRoundIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useTranslation } from "~/i18n";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { useProjects, useServerConfigs, useThreadShell } from "~/state/entities";
@@ -13,7 +14,6 @@ import { getMainThreadTarget, useNavigateToMainApp } from "../sidebar/mainAppLoc
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Spinner } from "../ui/spinner";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { SidebarInset } from "../ui/sidebar";
 import { openAttention } from "../attention/attentionEvents";
@@ -24,12 +24,12 @@ import { openKnowledge } from "./knowledgeEvents";
 import { ProjectTaskView } from "./ProjectTaskView";
 import { TeamConversation } from "./TeamConversation";
 import { TeamManager } from "./TeamManager";
+import { TeamScope, useRecentTeam } from "./TeamScope";
 import { copy } from "./TeamManagerData";
 import { useAgentDirectory } from "./useAgentDirectory";
 import { useKnowledgeReadPermission, useProjectKnowledge } from "./useProjectKnowledge";
 
-const workspaceTabs = ["tasks", "chat", "teams", "members", "settings"] as const;
-type WorkspaceTab = (typeof workspaceTabs)[number];
+type WorkspaceTab = "tasks" | "chat" | "teams" | "members" | "settings";
 type WorkspaceProject = { readonly id: ProjectId; readonly title: string };
 
 export function TaskCenter() {
@@ -53,66 +53,82 @@ export function TaskCenter() {
   );
   const project = search.project ? projects.find((item) => item.id === search.project) : undefined;
   const unavailable = Boolean(search.project && !project);
+  const phone = useMediaQuery("max-sm");
+  const switchProject = (id: string) => {
+    if (!environmentId) return;
+    const target = projects.find((item) => item.id === id);
+    void navigate({
+      to: "/tasks",
+      search: {
+        env: environmentId,
+        project: target?.id,
+        space: search.space,
+        tab: search.tab === "tasks" && !search.space ? undefined : search.tab,
+        all: target ? undefined : true,
+      },
+    });
+  };
   const say = (zh: string, en: string) => copy(language, zh, en);
+  const header = (scope?: ReactNode) => (
+    <WorkspacePageHeader className="gap-1 border-b sm:gap-2">
+      <h1 className="shrink-0 text-base font-semibold max-sm:sr-only">{say("团队", "Teams")}</h1>
+      {environmentId && projects.length > 0 && (!phone || !scope) && (
+        <select
+          aria-label={t("Project")}
+          className="min-h-9 min-w-16 max-w-52 flex-1 truncate rounded-md border bg-background px-1 text-sm max-sm:min-h-11"
+          value={
+            unavailable ? "unavailable" : search.all && !search.task ? "" : (project?.id ?? "")
+          }
+          onChange={(event) => switchProject(event.target.value)}
+        >
+          {unavailable && (
+            <option value="unavailable" disabled>
+              {t("Project unavailable")}
+            </option>
+          )}
+          <option value="">{t("All projects")}</option>
+          {projects.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.title}
+            </option>
+          ))}
+        </select>
+      )}
+      {scope}
+      <div className={scope ? "ms-auto max-sm:hidden" : "ms-auto"}>
+        <Button variant="ghost-muted" size="icon-xl" onClick={() => void back()}>
+          <ArrowLeftIcon />
+          <span className="sr-only">{t("Back to chat")}</span>
+        </Button>
+      </div>
+    </WorkspacePageHeader>
+  );
+  const problem =
+    !environmentId || !online
+      ? t("Offline")
+      : unavailable
+        ? t("Project unavailable")
+        : search.task && !project
+          ? t("Task unavailable")
+          : null;
   return (
     <SidebarInset viewport="dynamic" {...workspaceAreaProps("tasks", 1)}>
-      <WorkspacePageHeader className="gap-2 border-b">
-        <h1 className="shrink-0 text-base font-semibold">{say("团队", "Teams")}</h1>
-        {environmentId && projects.length > 0 && (
-          <select
-            aria-label={t("Project")}
-            className="min-h-9 min-w-0 max-w-72 flex-1 truncate rounded-md border bg-background px-2 text-sm max-sm:min-h-11"
-            value={
-              unavailable ? "unavailable" : search.all && !search.task ? "" : (project?.id ?? "")
-            }
-            onChange={(event) => {
-              const target = projects.find((item) => item.id === event.target.value);
-              void navigate({
-                to: "/tasks",
-                search: {
-                  env: environmentId,
-                  project: target?.id,
-                  space: search.space,
-                  tab: search.tab,
-                  all: target ? undefined : true,
-                },
-              });
-            }}
-          >
-            {unavailable && (
-              <option value="unavailable" disabled>
-                {t("Project unavailable")}
-              </option>
-            )}
-            <option value="">{t("All projects")}</option>
-            {projects.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.title}
-              </option>
-            ))}
-          </select>
-        )}
-        <div className="ms-auto">
-          <Button variant="ghost-muted" size="sm-touch" onClick={() => void back()}>
-            <ArrowLeftIcon />
-            <span className="max-sm:sr-only">{t("Back to chat")}</span>
-          </Button>
-        </div>
-      </WorkspacePageHeader>
-      {!environmentId || !online ? (
-        <p role="status" className="m-auto text-sm text-muted-foreground">
-          {t("Offline")}
-        </p>
-      ) : unavailable ? (
-        <p role="status" className="m-auto text-sm text-muted-foreground">
-          {t("Project unavailable")}
-        </p>
-      ) : search.task && !project ? (
-        <p role="status" className="m-auto text-sm text-muted-foreground">
-          {t("Task unavailable")}
-        </p>
+      {!environmentId || problem ? (
+        <>
+          {header()}
+          <p role="status" className="m-auto text-sm text-muted-foreground">
+            {problem}
+          </p>
+        </>
       ) : (
-        <TeamWorkspace environmentId={environmentId} projects={projects} project={project} />
+        <TeamWorkspace
+          key={JSON.stringify([environmentId, project?.id])}
+          environmentId={environmentId}
+          projects={projects}
+          project={project}
+          header={header}
+          switchProject={switchProject}
+        />
       )}
     </SidebarInset>
   );
@@ -122,10 +138,14 @@ function TeamWorkspace({
   environmentId,
   projects,
   project,
+  header,
+  switchProject,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projects: readonly WorkspaceProject[];
   readonly project: WorkspaceProject | undefined;
+  readonly header: (scope: ReactNode) => ReactNode;
+  readonly switchProject: (id: string) => void;
 }) {
   const { t, language } = useTranslation();
   const search = useSearch({ from: "/_chat/tasks" });
@@ -146,17 +166,8 @@ function TeamWorkspace({
     : requestedTab === "chat" || requestedTab === "settings"
       ? "tasks"
       : requestedTab;
-  const openTab = (next: WorkspaceTab) =>
-    void navigate({
-      to: "/tasks",
-      search: {
-        env: environmentId,
-        project: search.project,
-        space: search.space,
-        tab: next,
-        all: next === "tasks" ? search.all : undefined,
-      },
-    });
+  const scope = { environmentId, projectId: activeProject?.id, directory, team };
+  useRecentTeam(scope);
   const compose = (projectId: ProjectId, profile: TeamProfile) => {
     setDispatch(null);
     void navigate({
@@ -181,85 +192,36 @@ function TeamWorkspace({
     void navigate({
       to: "/tasks",
       search: {
+        ...search,
         env: environmentId,
-        project: search.project,
+        space: undefined,
+        compose: undefined,
+        team: undefined,
         tab: tab === "chat" || tab === "settings" ? "teams" : tab,
-        all: search.all,
       },
       replace: true,
     });
-  }, [
-    directoryUnavailable,
-    directory.error,
-    environmentId,
-    navigate,
-    search.all,
-    search.project,
-    tab,
-  ]);
+  }, [directoryUnavailable, directory.error, environmentId, navigate, search, tab]);
   return (
     <>
-      <div className="flex shrink-0 flex-col gap-2 border-b border-border/70 px-3 py-2 sm:px-5">
-        {search.space && (
-          <div className="flex min-w-0 items-center gap-2">
+      {header(
+        <>
+          <TeamScope {...scope} projects={projects} switchProject={switchProject} />
+          {team && directory.canWrite && (tab === "tasks" || (tab === "chat" && activeProject)) && (
             <Button
               size="sm-touch"
-              variant="ghost-muted"
               onClick={() =>
-                void navigate({
-                  to: "/tasks",
-                  search: {
-                    env: environmentId,
-                    project: search.project,
-                    tab: "teams",
-                    all: search.all,
-                  },
-                })
+                tab === "chat"
+                  ? window.dispatchEvent(new CustomEvent("cox:preview-team-draft"))
+                  : dispatchTeam(team)
               }
+              disabled={!projects.length}
             >
-              <ChevronLeftIcon />
-              {say("我的团队", "My teams")}
+              {say("交办", "Dispatch")}
             </Button>
-            <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-              {team?.name ?? say("团队不可用", "Team unavailable")}
-            </span>
-            {team && (
-              <Button
-                size="sm-touch"
-                onClick={() => dispatchTeam(team)}
-                disabled={!projects.length}
-              >
-                <SendIcon />
-                <span className="max-sm:sr-only">{say("派发任务", "Dispatch")}</span>
-              </Button>
-            )}
-          </div>
-        )}
-        <div className="-my-1 min-w-0 overflow-x-auto overflow-y-hidden overscroll-contain py-1">
-          <ToggleGroup
-            size="default"
-            aria-label={say("工作区视图", "Workspace views")}
-            value={[tab]}
-            onValueChange={([value]) => {
-              if (workspaceTabs.some((item) => item === value)) openTab(value as WorkspaceTab);
-            }}
-          >
-            <Toggle value="tasks">{t("Tasks")}</Toggle>
-            {search.space ? (
-              <>
-                <Toggle value="chat">{say("对话", "Chat")}</Toggle>
-                <Toggle value="members">{say("成员", "Members")}</Toggle>
-                <Toggle value="settings">{t("Settings")}</Toggle>
-              </>
-            ) : (
-              <>
-                <Toggle value="teams">{say("我的团队", "My teams")}</Toggle>
-                <Toggle value="members">{say("成员", "Members")}</Toggle>
-              </>
-            )}
-          </ToggleGroup>
-        </div>
-      </div>
+          )}
+        </>,
+      )}
       {search.space && directory.loading ? (
         <div className="m-auto flex items-center gap-2 text-sm text-muted-foreground">
           <Spinner size="md" /> {t("Loading…")}
@@ -290,6 +252,12 @@ function TeamWorkspace({
           project={activeProject}
           all={all}
           team={team}
+          suggestTemplate={
+            !directory.error &&
+            !directory.loading &&
+            !directory.globalTeams.length &&
+            directory.canWriteGlobal
+          }
           tab={tab}
           openTeam={(profile) =>
             void navigate({
@@ -352,6 +320,7 @@ function WorkspaceBody({
   project,
   all,
   team,
+  suggestTemplate,
   tab,
   openTeam,
   openProject,
@@ -362,6 +331,7 @@ function WorkspaceBody({
   readonly project: WorkspaceProject | undefined;
   readonly all: boolean;
   readonly team: TeamProfile | undefined;
+  readonly suggestTemplate: boolean;
   readonly tab: WorkspaceTab;
   readonly openTeam: (team: TeamProfile) => void;
   readonly openProject: (projectId: ProjectId) => void;
@@ -380,6 +350,7 @@ function WorkspaceBody({
         environmentId={environmentId}
         projectId={project?.id ?? null}
         view={tab}
+        startWithTemplate={search.template === true}
         selectedTeamId={team?.id}
         {...(team ? {} : { onOpenTeam: openTeam })}
         onDispatch={dispatchTeam}
@@ -450,6 +421,7 @@ function WorkspaceBody({
     return (
       <AllProjectTasks
         key={JSON.stringify([environmentId, team?.id])}
+        suggestTemplate={suggestTemplate}
         environmentId={environmentId}
         projects={projects}
         teamId={team?.id}

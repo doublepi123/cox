@@ -46,6 +46,8 @@ import {
   type TodoBoardThreadStatus,
 } from "./todoBoard.logic";
 import type { KnowledgeActions } from "./useKnowledgeActions";
+import type { TaskDelivery } from "./useTaskDelivery";
+import { deliveryColumn } from "./WorkQueue";
 
 export interface TodoBoardViewProps {
   readonly section: KnowledgeSectionProps;
@@ -58,6 +60,7 @@ export interface TodoBoardViewProps {
   readonly run: (action: () => Promise<unknown>) => Promise<boolean>;
   readonly onOpenDetails: (todo: KnowledgeEntry) => void;
   readonly onDispatch: (todo: KnowledgeEntry) => void;
+  readonly deliveries: ReadonlyMap<string, TaskDelivery>;
 }
 
 export function TodoBoardView(props: TodoBoardViewProps) {
@@ -74,10 +77,19 @@ export function TodoBodyPreview({ todo }: { todo: KnowledgeEntry }) {
 }
 
 function useBoardInput(props: TodoBoardViewProps): TodoBoardInput {
-  const { todos, blockers, threadStatus, executionThreads } = props;
+  const { todos, blockers, threadStatus, executionThreads, deliveries, section } = props;
   return useMemo(
-    () => ({ todos, blockers, threadStatus, executionThreads }),
-    [todos, blockers, threadStatus, executionThreads],
+    () => ({
+      todos,
+      blockers,
+      threadStatus,
+      executionThreads,
+      deliveryColumn: (id: string) => {
+        const delivery = section.taskTools && deliveries.get(id);
+        return delivery ? deliveryColumn(delivery.status) : undefined;
+      },
+    }),
+    [todos, blockers, threadStatus, executionThreads, section.taskTools, deliveries],
   );
 }
 
@@ -98,6 +110,7 @@ function TodoCard({
   const { canWrite, mutate, data } = section;
   const title = data.taskTitles?.[todo.id] ?? todo.title;
   const statuses = props.executionThreads(todo).map(props.threadStatus);
+  const delivery = section.taskTools ? props.deliveries.get(todo.id) : undefined;
   const inFlight = statuses.some((thread) => thread && thread.runtime?.status !== "failed");
   const {
     attributes,
@@ -176,25 +189,34 @@ function TodoCard({
                 {t("Blocked by {todos}", { todos: blocked.join(", ") })}
               </span>
             )}
-            {column === "running" && <span>{t("In progress")}</span>}
-            {column === "needsYou" && (
+            {delivery && <span>{delivery.label}</span>}
+            {!delivery && column === "running" && <span>{t("In progress")}</span>}
+            {!delivery && column === "needsYou" && (
               <span>
                 {todo.task?.submittedAt ? t("Awaiting acceptance") : t(taskActionLabel(statuses))}
               </span>
             )}
           </div>
-          {canWrite && !todo.done && !blocked.length && !inFlight && !todo.task?.submittedAt && (
-            <div className="mt-1">
-              <Button
-                size="sm-touch"
-                variant="outline"
-                disabled={busy}
-                onClick={() => props.onDispatch(todo)}
-              >
-                {todo.threadId ? t("Continue task") : t("Start task")}
-              </Button>
-            </div>
+          {delivery?.next && !blocked.length && (
+            <p className="mt-1 text-xs wrap-anywhere text-muted-foreground">{delivery.next}</p>
           )}
+          {canWrite &&
+            (!delivery || (delivery.status === "ready" && !delivery.issue)) &&
+            !todo.done &&
+            !blocked.length &&
+            !inFlight &&
+            !todo.task?.submittedAt && (
+              <div className="mt-1">
+                <Button
+                  size="sm-touch"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => props.onDispatch(todo)}
+                >
+                  {todo.threadId ? t("Continue task") : t("Start task")}
+                </Button>
+              </div>
+            )}
         </div>
       </div>
     </li>

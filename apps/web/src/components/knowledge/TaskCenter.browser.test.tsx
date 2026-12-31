@@ -92,6 +92,8 @@ it("shows the latest stopped team run, searches both titles and archives only th
   );
   await using app = await openWorkflowApp({
     route: `/tasks?env=${ENVIRONMENT_ID}&project=${PROJECT_ID}`,
+    width: 1440,
+    height: 900,
     projects: [{ id: PROJECT_ID, title: "Product", workspaceRoot: "/product" }],
     snapshot: {
       workflows: [],
@@ -121,11 +123,24 @@ it("shows the latest stopped team run, searches both titles and archives only th
   const search = main.getByRole("searchbox", { name: "Search tasks" });
   const button = (name: string) => main.getByRole("button", { name, exact: true });
   await expect.element(main.getByText("Failed", { exact: true })).toBeVisible();
+  await button("Filters and view").click();
   await expect.element(button("Archive completed (2)")).toBeVisible();
   await button(stopped.title).click();
   const dialog = page.getByRole("dialog");
   await expect.element(dialog.getByText("Missing isolated workspace")).toBeVisible();
+  await expect.element(button(stopped.title)).toBeVisible();
+  expect(button(stopped.title).element().getBoundingClientRect().right).toBeLessThanOrEqual(
+    dialog.element().getBoundingClientRect().left,
+  );
+  const listSearch = search.element();
+  await page.viewport(390, 844);
+  await expect.element(dialog).toBeVisible();
+  await expect.poll(() => listSearch.getBoundingClientRect().width).toBe(0);
+  expect(listSearch.isConnected).toBe(true);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   await dialog.getByRole("button", { name: "Back", exact: true }).click();
+  await expect.element(button(stopped.title)).toBeVisible();
+  await page.viewport(1440, 900);
   await search.fill("many tasks");
   await expect.element(button(title)).toBeVisible();
   expect(main.getByText(raw).query()).toBeNull();
@@ -217,6 +232,8 @@ it("archives just the filtered completed tasks, distinguishes project IDs and re
   });
   const main = app.screen.getByRole("main");
   const search = main.getByRole("searchbox", { name: "Search tasks" });
+  await main.getByRole("button", { name: "Filters and view", exact: true }).click();
+  await main.getByRole("button", { name: /Recently finished/ }).click();
   const clear = main.getByRole("button", { name: /Archive completed/ });
   await expect.element(clear).toHaveTextContent("Archive completed (2)");
   await expect.element(main.getByRole("button", { name: /Verify migration First/ })).toBeVisible();

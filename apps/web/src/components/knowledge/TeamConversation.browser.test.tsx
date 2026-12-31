@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { answerRpc, openWorkflowApp, PROJECT_ID } from "../../../test/workflowApp";
 import { setLanguagePreference } from "~/i18n";
 
@@ -226,6 +226,81 @@ function setup(withLeader = false) {
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const input = page.getByRole("textbox", { name: "Message team" });
 
+it("restores the task form and file selection separately from the conversation draft", async () => {
+  using state = setup();
+  await using app = await state.open();
+  await input.fill("Still discussing");
+  const search = { project: PROJECT_ID, space: team.id };
+  await app.router.navigate({ to: "/tasks", search: { ...search, tab: "tasks" } });
+  await expect.element(input).not.toBeInTheDocument();
+  await button("Dispatch").click();
+  const description = page.getByRole("textbox", { name: "Description" });
+  await description.fill("Task draft");
+  const picker = page
+    .getByRole("dialog")
+    .element()
+    .querySelector<HTMLInputElement>("input[type=file]")!;
+  await userEvent.upload(picker, new File(["report"], "report.txt"));
+  await expect.element(button("Remove report.txt")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(description).not.toBeInTheDocument();
+  await button("Dispatch").click();
+  await expect.element(description).toHaveValue("Task draft");
+  await expect.element(button("Remove report.txt")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(description).not.toBeInTheDocument();
+  await app.router.navigate({ to: "/tasks", search: { ...search, tab: "chat" } });
+  await expect.element(input).toHaveValue("Still discussing");
+  await input.fill("");
+  expect(state.changes).toEqual([]);
+  expect(state.calls).toEqual([]);
+});
+
+it("opens the active draft from the toolbar and keeps preview edits without writing", async () => {
+  using state = setup();
+  await using _app = await state.open();
+  await expect.element(input).toBeVisible();
+  await button("Dispatch").click();
+  expect(document.activeElement).toBe(input.element());
+  await input.fill("帮我看看任务列表的样式，修复手机上按钮被遮挡的问题");
+  await expect.element(button("Preview tasks")).toBeEnabled();
+  await button("Dispatch").click();
+  await expect.element(page.getByText("Review tasks (1)")).toBeVisible();
+  await button("Back").click();
+  const text = "先修复手机登录页遮挡，再补回归测试，然后给我验收";
+  await input.fill(text);
+  await button("Preview tasks").click();
+  const title = page.getByRole("textbox", { name: "Task title 1" });
+  await expect.element(title).toHaveValue("修复手机登录页遮挡");
+  await title.fill("Mobile");
+  await _app.router.navigate({
+    to: "/tasks",
+    search: { project: PROJECT_ID, space: team.id, tab: "tasks" },
+  });
+  await expect.element(title).not.toBeInTheDocument();
+  await _app.router.navigate({
+    to: "/tasks",
+    search: { project: PROJECT_ID, space: team.id, tab: "chat" },
+  });
+  await expect.element(title).toHaveValue("Mobile");
+  await button("Back").click();
+  await expect.element(input).toHaveValue(text);
+  await button("Preview tasks").click();
+  await expect.element(title).toHaveValue("Mobile");
+  await button("Split into 2").click();
+  await expect
+    .element(page.getByRole("textbox", { name: "Message 2", exact: true }))
+    .toHaveValue("补回归测试\n给我验收");
+  await expect.element(page.getByRole("textbox", { name: "Task title 3" })).not.toBeInTheDocument();
+  await button("Merge into one").click();
+  expect(state.calls).toEqual([]);
+  expect(state.changes).toEqual([]);
+  await button("Save without running").click();
+  await expect.element(input).toHaveValue("");
+  expect(state.changes).toHaveLength(1);
+  expect(state.calls).toEqual([]);
+});
+
 it.each(["validate", "publish", "run"] as const)(
   "binds a single %s workflow to the reviewed task without launching it during preview",
   async (mode) => {
@@ -322,6 +397,12 @@ it("saves without a run, opens the same task and starts it only after confirmati
   await input.fill("Review saved work");
   await button("Preview tasks").click();
   await button("Save without running").click();
+  await input.fill("Keep my next draft");
+  await button("Prepare run").click();
+  await expect.element(input).toHaveValue("Review saved work");
+  await button("Cancel").click();
+  await expect.element(input).toHaveValue("Keep my next draft");
+  await input.fill("");
   await button("Prepare run").click();
   await button("Review follow-up").click();
   expect(state.calls).toEqual([]);

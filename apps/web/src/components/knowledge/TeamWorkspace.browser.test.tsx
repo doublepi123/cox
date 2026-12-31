@@ -117,14 +117,16 @@ it("keeps project and team in workspace navigation and scopes members and settin
   await expect.poll(() => app.router.state.location.search.space).toBe(first.id);
   await expect.poll(() => app.router.state.location.search.tab).toBe("tasks");
   expect(app.router.state.location.search.project).toBe(PROJECT_ID);
-  await button("Members").click();
+  await button("Switch team").click();
+  await page.getByRole("menuitem", { name: "Members", exact: true }).click();
   await expect.element(page.getByText("Lead", { exact: true })).toBeVisible();
   await expect.element(page.getByText("Developer", { exact: true })).toBeVisible();
   expect(page.getByText("Reviewer", { exact: true }).query()).toBeNull();
   expect(app.router.state.location.search.project).toBe(PROJECT_ID);
   expect(app.router.state.location.search.space).toBe(first.id);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
-  await button("Settings").click();
+  await button("Switch team").click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   await expect.element(page.getByRole("heading", { name: "First", exact: true })).toBeVisible();
   expect(page.getByRole("heading", { name: "Second", exact: true }).query()).toBeNull();
   await button("Edit First").click();
@@ -146,6 +148,23 @@ it("keeps project and team in workspace navigation and scopes members and settin
   expect(app.router.state.location.search.project).toBe(other);
   expect(app.router.state.location.search.tab).toBe("tasks");
   expect(page.getByText("Team unavailable", { exact: true }).query()).toBeNull();
+  await page.viewport(320, 780);
+  await button("Switch team").click();
+  await page.getByRole("menuitem", { name: "First project", exact: true }).click();
+  await expect.poll(() => app.router.state.location.search.space).toBe(first.id);
+  expect(app.router.state.location.search.project).toBe(PROJECT_ID);
+  await button("Switch team").click();
+  await page.getByRole("menuitem", { name: "All work", exact: true }).click();
+  await expect.poll(() => app.router.state.location.search.space).toBeUndefined();
+  await button("Switch team").click();
+  await page.getByRole("menuitem", { name: "Second project", exact: true }).click();
+  await expect.poll(() => app.router.state.location.search.project).toBe(other);
+  await button("Switch team").click();
+  await page.getByRole("menuitem", { name: "First project", exact: true }).click();
+  await expect.poll(() => app.router.state.location.search.project).toBe(PROJECT_ID);
+  await expect.element(button("My teams")).toBeVisible();
+  expect(app.router.state.location.search.space).toBeUndefined();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 });
 
 it("filters cross-project summaries without opening global team chat before a project is explicit", async () => {
@@ -273,6 +292,7 @@ it("filters summaries by role and unassigned ownership", async () => {
     ]),
   );
   await using _app = await openWorkflowApp({ route: "/tasks" });
+  await button("Filters and view").click();
   const owner = page.getByRole("combobox", { name: "Task owner", exact: true });
   await owner.selectOptions("unassigned");
   await expect.element(page.getByRole("button", { name: /Unassigned delivery/ })).toBeVisible();
