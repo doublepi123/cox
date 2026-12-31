@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -182,6 +183,79 @@ const databaseFile = () =>
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cox-studio-" });
     return path.join(directory, "state.sqlite");
   });
+
+it.effect(
+  "team deliveries freeze only matching project workflows and flag revoked mappings for review",
+  () =>
+    Effect.gen(function* () {
+      const file = yield* databaseFile();
+      const started: unknown[] = [];
+      const projectId = ProjectId.make("project-1");
+      const roleId = "7ae88eca-fb84-438c-9f56-50739a06fea1";
+      yield* Effect.provide(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO workflow_project_files(project_id,file,root,fingerprint,managed)
+        VALUES (${projectId},'upstream-port.mjs','/project','','cox-project-port.mjs')`;
+          yield* WorkflowStudio.workflowStudio({
+            action: "taskTeam",
+            key: roleId,
+            revision: "rev",
+            team: {
+              taskId: roleId,
+              projectId,
+              title: "Release",
+              brief: "Review delivery",
+              mode: "parallel",
+              lead: null,
+              participants: [
+                {
+                  id: roleId,
+                  name: "Research",
+                  role: "Read",
+                  assignment: "Read",
+                  model: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+                  skills: [],
+                  worktree: false,
+                  concurrency: 1,
+                  runtimeMode: "approval-required",
+                },
+              ],
+              team: {
+                id: roleId,
+                name: "Engineering",
+                description: "",
+                isDefault: false,
+                leadId: null,
+                strategy: "parallel",
+                parallelism: 1,
+                maxSteps: 3,
+                nativeParallel: false,
+                members: [{ roleId, assignment: "Read", required: true }],
+              },
+            },
+          });
+          assert.lengthOf(started, 1);
+          assert.nestedPropertyVal(
+            started[0],
+            "input.delivery.reviewFiles[0]",
+            "upstream-port.mjs",
+          );
+          assert.nestedPropertyVal(started[0], "input.delivery.workflows.length", 1);
+          assert.nestedPropertyVal(started[0], "input.delivery.workflows[0].name", "release");
+        }),
+        stack(file, {
+          started,
+          entries: [
+            { ...entry, projectId },
+            { ...entry, name: "other", projectId: "project-2" },
+            { ...entry, name: "untrusted", projectId, file: "upstream-port.mjs" },
+            { ...entry, name: "global" },
+          ],
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("every studio action refuses while workflows are off", () =>
   Effect.gen(function* () {

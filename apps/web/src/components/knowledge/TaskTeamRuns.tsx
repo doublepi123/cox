@@ -11,18 +11,28 @@ import {
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
 import type { ThreadUsageAmount } from "@t3tools/client-runtime/state/thread-usage";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import { useRef, useState } from "react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { PaperclipIcon } from "lucide-react";
 import { useThreadShell } from "~/state/entities";
 import { environmentThreadDetails } from "~/state/threads";
+import { serverEnvironment } from "~/state/server";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { useTranslation } from "~/i18n";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { SaveTaskResult } from "./SaveTaskResult";
 import { Button } from "../ui/button";
 import { hasThreadUsageAmount, ThreadUsageAmountView } from "../chat/ThreadUsageAmount";
-import { taskDeliveryProgress, taskDeliveryStepName, taskQuestionText } from "./taskDelivery.logic";
+import {
+  deliveryStepStatus,
+  hasTeamHandoff,
+  taskDeliveryProgress,
+  taskDeliveryStepName,
+  taskQuestionText,
+} from "./taskDelivery.logic";
 import type { TaskActivityStatus } from "./useTaskActivity";
 
 const statusLabels = {
@@ -34,6 +44,9 @@ const statusLabels = {
   cancelled: "Cancelled",
   skipped: "Skipped",
   failed: "Failed",
+  blocked: "Blocked",
+  changes: "Returned for changes",
+  approval: "Waiting",
 } as const;
 
 const executionStatusLabels = {
@@ -207,8 +220,19 @@ function MemberStep({
             ? "针对性返工"
             : "Targeted rework"
           : resolved;
+  const result = step.result;
+  const outcome =
+    result && typeof result === "object" && !Array.isArray(result)
+      ? "report" in result
+        ? result.report
+        : "evidence" in result
+          ? result.evidence
+          : "resolution" in result && "reason" in result
+            ? result.reason
+            : null
+      : null;
   const report =
-    step.said ??
+    (typeof outcome === "string" ? outcome : step.said) ??
     (typeof step.result === "string"
       ? step.result
       : (step.detail ?? (step.result == null ? "" : JSON.stringify(step.result))));
@@ -219,7 +243,7 @@ function MemberStep({
       )}
       <details>
         <summary className="min-h-11 cursor-pointer py-3 text-sm wrap-anywhere sm:min-h-7 sm:py-1">
-          {label} · {t(statusLabels[step.status])}
+          {label} · {t(statusLabels[deliveryStepStatus(step)])}
         </summary>
         {thread && !thread.deletedAt && (
           <div>
@@ -330,6 +354,61 @@ function DirectExecution({
   );
 }
 
+function ResumeDelivery({
+  section,
+  detail,
+}: {
+  section: KnowledgeSectionProps;
+  detail: WorkflowRunDetail;
+}) {
+  const { environmentId, canWrite, saving } = section;
+  const { language, t } = useTranslation();
+  const allowed = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
+  const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, {
+    label: "workflow resume",
+    reportFailure: false,
+  });
+  const lock = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const { run } = detail;
+  const retry = async () => {
+    if (lock.current || !allowed || !canWrite || saving || run.status !== "paused") return;
+    lock.current = true;
+    setPending(true);
+    setError("");
+    const result = await resume({ environmentId, input: { runId: run.runId } });
+    if (result._tag === "Failure") {
+      setError(atomCommandFailureMessage(result) || t("Could not resume the run."));
+      lock.current = false;
+      setPending(false);
+    }
+  };
+  if (!allowed || !canWrite) return null;
+  return (
+    <div className="grid justify-items-start gap-1">
+      <p className="text-xs text-muted-foreground">
+        {language === "zh"
+          ? "解决阻塞后再继续。已完成的独立步骤会保留。"
+          : "Resolve the blocker first. Completed independent steps will be kept."}
+      </p>
+      <Button
+        size="sm-touch"
+        variant="outline"
+        disabled={pending || saving}
+        onClick={() => void retry()}
+      >
+        {language === "zh" ? "从受阻步骤继续" : "Resume blocked step"}
+      </Button>
+      {error && (
+        <p role="alert" className="text-destructive-foreground">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function TaskTeamRuns({
   section,
   todo,
@@ -397,7 +476,15 @@ export function TaskTeamRuns({
                 <span className="min-w-0 wrap-anywhere">{record.title}</span>
               </Button>
               <span className="text-xs text-muted-foreground">
-                {queued ? t("Queued") : detail ? t(statusLabels[detail.run.status]) : t("Open run")}
+                {queued
+                  ? t("Queued")
+                  : detail
+                    ? t(
+                        hasTeamHandoff(detail.run)
+                          ? "Awaiting review"
+                          : statusLabels[detail.run.status],
+                      )
+                    : t("Open run")}
               </span>
               {progress.total > 0 && (
                 <span className="text-xs text-muted-foreground tabular-nums">
@@ -409,11 +496,20 @@ export function TaskTeamRuns({
                 </span>
               )}
             </div>
-            {detail?.run.status === "stopped" && detail.run.detail && (
-              <p className="whitespace-pre-wrap wrap-anywhere text-warning-foreground">
-                {detail.run.detail}
-              </p>
-            )}
+            {(detail?.run.status === "stopped" || detail?.run.status === "paused") &&
+              detail.run.detail && (
+                <p className="whitespace-pre-wrap wrap-anywhere text-warning-foreground">
+                  {detail.run.detail}
+                </p>
+              )}
+            {detail?.run.workflow === TASK_TEAM_WORKFLOW &&
+              detail.run.status === "paused" &&
+              !todo.done &&
+              !todo.task?.archivedAt &&
+              !todo.task?.submittedAt &&
+              detail.steps.some(
+                (s) => s.kind === "step" && s.name.startsWith("blocked-") && s.status === "failed",
+              ) && <ResumeDelivery key={detail.run.pauses} section={section} detail={detail} />}
             {detail?.questions?.map((question) => (
               <WorkflowQuestionRow
                 key={`${question.runId}:${question.name}`}

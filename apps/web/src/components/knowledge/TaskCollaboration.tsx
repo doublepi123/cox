@@ -1,10 +1,14 @@
 import { useNavigate } from "@tanstack/react-router";
 import {
   AuthOrchestrationOperateScope,
+  TASK_TEAM_WORKFLOW,
+  TEAM_HANDOFF_TAG,
+  TeamWorkflowHandoff,
   type TaskTeamInput,
   type WorkflowStudioEntry,
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "~/i18n";
 import { randomUUID } from "~/lib/utils";
@@ -21,6 +25,10 @@ import { taskDeliveryReceipt } from "./taskDelivery.logic";
 const Launcher = lazy(() =>
   import("../workflows/WorkflowLauncher").then((m) => ({ default: m.WorkflowLauncher })),
 );
+const Library = lazy(() =>
+  import("../workflows/WorkflowLibrary").then((m) => ({ default: m.WorkflowLibrary })),
+);
+const isHandoff = Schema.is(TeamWorkflowHandoff);
 
 type Props = TaskTeamInputs & {
   readonly details: ReadonlyMap<string, WorkflowRunDetail>;
@@ -41,6 +49,18 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
   const [error, setError] = useState("");
   const [catalog, setCatalog] = useState<readonly WorkflowStudioEntry[] | null>(null);
   const [launch, setLaunch] = useState<WorkflowStudioEntry | null>(null);
+  const [reviewFile, setReviewFile] = useState<string | null>(null);
+  const latest = details.get(todo.task?.runs?.at(-1)?.id ?? "");
+  const suggestion =
+    latest?.run.workflow === TASK_TEAM_WORKFLOW && latest.run.status === "stopped"
+      ? latest.steps.find(
+          (s) => s.kind === "step" && s.name === TEAM_HANDOFF_TAG && s.status === "completed",
+        )?.result
+      : null;
+  const handoff: typeof TeamWorkflowHandoff.Type | null =
+    isHandoff(suggestion) && suggestion.projectId === projectId && suggestion.taskId === todo.id
+      ? suggestion
+      : null;
   const [unlinked, setUnlinked] = useState<{
     id: string;
     name: string;
@@ -58,6 +78,7 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
     !busy &&
     !unlinked &&
     !todo.done &&
+    !todo.task?.archivedAt &&
     !todo.task?.submittedAt &&
     !knowledgeTodoBlocked(todo, data.entries);
   const perform = async (
@@ -166,6 +187,40 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
     });
   return (
     <div className="grid min-w-0 gap-2">
+      {handoff && canWrite && (
+        <div className="grid justify-items-start gap-2 rounded-md border p-3 text-sm wrap-anywhere">
+          <strong>
+            {language === "zh" ? "负责人建议使用项目工作流" : "Project workflow recommended"} ·{" "}
+            {handoff.name}
+          </strong>
+          <p>{handoff.reason}</p>
+          <Button
+            size="sm-touch"
+            variant="outline"
+            disabled={!canRun}
+            onClick={() =>
+              void perform(async () => {
+                if ("file" in handoff) {
+                  setReviewFile(handoff.file);
+                  return;
+                }
+                const found = (await load()).find(
+                  (e) =>
+                    e.projectId === projectId &&
+                    e.name === handoff.name &&
+                    e.fingerprint === handoff.fingerprint &&
+                    e.version === handoff.version,
+                );
+                if (!found)
+                  throw new Error(t("Workflow changed. Bind the current version before running."));
+                setLaunch(found);
+              })
+            }
+          >
+            {language === "zh" ? "审阅工作流" : "Review workflow"}
+          </Button>
+        </div>
+      )}
       {canWrite && (
         <details
           className="min-w-0 border-y py-2"
@@ -326,6 +381,21 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
             {t("Retry linking only")}
           </Button>
         </div>
+      )}
+      {reviewFile && canRun && (
+        <Suspense fallback={null}>
+          <Library
+            environmentId={environmentId}
+            preferredProjectId={projectId}
+            fromKnowledge
+            initialProjectFile={{ projectId, file: reviewFile }}
+            onClose={() => setReviewFile(null)}
+            onStarted={(id, entry) => {
+              if (entry.projectId === projectId && entry.file === reviewFile)
+                void perform(() => record(id, entry.name));
+            }}
+          />
+        </Suspense>
       )}
       {launch && (
         <Suspense fallback={null}>

@@ -2914,17 +2914,28 @@ const studioTeam = {
   studio: { fingerprint: taskTeamWorkflow.fingerprint },
 };
 
-const runTeamDelivery = (input: unknown, provider: WorkflowAgents["Service"]) =>
+const runTeamDelivery = (
+  input: unknown,
+  provider: WorkflowAgents["Service"],
+  resumeBlocked = false,
+) =>
   Effect.gen(function* () {
     const { boot } = yield* harness(undefined, provider);
     return yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         const { runId } = yield* workflows.start(taskTeamWorkflow.name, input, studioTeam);
-        const ended = yield* workflows.waitFor(
+        let ended = yield* workflows.waitFor(
           runId,
           status("completed", "paused", "stopped", "cancelled"),
         );
+        if (resumeBlocked) {
+          assert.equal(ended.status, "paused", ended.detail ?? "");
+          assert.include(ended.detail ?? "", "blocked-work-1");
+          assert.equal(ended.resumesAt, null);
+          yield* workflows.resume(runId);
+          ended = yield* workflows.waitFor(runId, status("completed", "paused", "stopped"));
+        }
         return { ...ended, steps: (yield* workflows.get(runId)).steps };
       }),
       [taskTeamWorkflow],

@@ -11,7 +11,7 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { boardLabels } from "./TodoBoardView";
-import { columnForTask, todoBoardOrder } from "./todoBoard.logic";
+import { columnForTask, taskActionLabel, todoBoardOrder } from "./todoBoard.logic";
 import {
   mutateProjectKnowledge,
   projectTaskList,
@@ -128,8 +128,8 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
     const current = taskStatus(task, statuses, blockers);
     const status = task.task.archivedAt
       ? labels.archived
-      : current === "actionRequired" && statuses.some((s) => s?.runtime?.status === "failed")
-        ? t("Failed")
+      : current === "actionRequired"
+        ? t(taskActionLabel(statuses))
         : labels[current];
     return [{ task, column, status }];
   });

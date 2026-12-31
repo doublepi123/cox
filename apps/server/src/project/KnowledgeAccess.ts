@@ -86,6 +86,7 @@ function authorizedModels(role: TaskRole, member: TaskParticipant, managed: bool
 function validRecipe(data: KnowledgeSnapshot, team: TaskTeamInput) {
   if (
     team.experience !== undefined ||
+    team.delivery !== undefined ||
     team.teamScope !== undefined ||
     team.consultation !== undefined
   )

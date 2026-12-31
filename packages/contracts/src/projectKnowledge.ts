@@ -217,6 +217,7 @@ export const AgentDirectoryWrite = knowledgeStruct({
 });
 export type AgentDirectoryWrite = typeof AgentDirectoryWrite.Type;
 export const TASK_TEAM_WORKFLOW = "cox-task-team";
+export const TEAM_HANDOFF_TAG = "team-handoff";
 export const TaskParticipant = knowledgeStruct({
   ...teamProfile,
   id: EntryId,
@@ -230,7 +231,30 @@ export const TaskParticipant = knowledgeStruct({
   assignment: Schema.String.check(Schema.isMaxLength(4000)),
 });
 export type TaskParticipant = typeof TaskParticipant.Type;
+const handoffFields = {
+  projectId: KnowledgeProjectId,
+  taskId: EntryId,
+  name: TaskMessage,
+  reason: Schema.String.check(Schema.isMaxLength(4000), isNonBlank),
+};
+export const TeamWorkflowHandoff = Schema.Union([
+  knowledgeStruct({ ...handoffFields, version: PositiveInt, fingerprint: TaskMessage }),
+  knowledgeStruct({ ...handoffFields, file: TaskMessage }),
+]);
 export const TaskTeamInput = knowledgeStruct({
+  delivery: Schema.optionalKey(
+    knowledgeStruct({
+      reviewFiles: Schema.optionalKey(Schema.Array(TaskMessage).check(Schema.isMaxLength(32))),
+      workflows: Schema.Array(
+        knowledgeStruct({
+          name: TaskMessage,
+          version: PositiveInt,
+          fingerprint: TaskMessage,
+          description: Schema.String.check(Schema.isMaxLength(240)),
+        }),
+      ).check(Schema.isMaxLength(32)),
+    }),
+  ),
   teamScope: Schema.optionalKey(Schema.Literals(["project", "global"])),
   consultation: Schema.optionalKey(Schema.Boolean),
   team: Schema.optionalKey(TeamProfile),

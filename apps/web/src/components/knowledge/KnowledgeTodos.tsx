@@ -53,6 +53,7 @@ import { useTaskScroll } from "./taskViewState";
 import { useTaskFiles } from "./useTaskFiles";
 import { TaskMeta, taskOwner } from "./TaskMeta";
 import { ArchiveCompleted } from "./ArchiveCompleted";
+import { taskActionLabel } from "./todoBoard.logic";
 import { type KnowledgeActions, useKnowledgeActions } from "./useKnowledgeActions";
 import { copy } from "./TeamManagerData";
 import {
@@ -556,11 +557,7 @@ function TodoRow({
               ) : activityStatus === "queued" ? (
                 <span>{t("Queued")}</span>
               ) : activityStatus === "actionRequired" ? (
-                <span>
-                  {statuses.some((s) => s?.runtime?.status === "failed")
-                    ? t("Failed")
-                    : t("Needs you")}
-                </span>
+                <span>{t(taskActionLabel(statuses))}</span>
               ) : activityStatus === "ready" ? (
                 <span>{t("Ready")}</span>
               ) : null}

@@ -7,11 +7,14 @@ import { agent, type AgentOptions, SingleAgentTurn } from "./workflowAgent.ts";
 import { WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
 import { jsonText } from "./WorkflowStore.ts";
 import {
+  DeliveryPlan,
+  DeliveryProgress,
   repairTarget,
   TeamActionDecision,
   TeamActionRequest,
   TeamPlan,
   TeamProgress,
+  TeamResolution,
 } from "./TeamPlan.ts";
 import { teamCapacity } from "./TeamCapacity.ts";
 
@@ -74,6 +77,13 @@ const TeamVerdict = Schema.Struct({
   repairId: repairTarget,
   request: Schema.optionalKey(TeamActionRequest),
 });
+const DeliveryVerdict = Schema.Struct({
+  ...TeamVerdict.fields,
+  verdict: Schema.Literals(["pass", "changes", "blocked", "failed", "approval"]),
+  safeToRetry: Schema.optionalKey(Schema.Boolean),
+});
+const isDeliveryPlan = Schema.is(DeliveryPlan);
+const isDeliveryProgress = Schema.is(DeliveryProgress);
 const Plan = Schema.Struct({
   plan: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(6000)),
   specialistIds: Schema.Array(Schema.String).check(Schema.isMaxLength(8)),
@@ -86,6 +96,7 @@ interface RoleStep extends Assignment {
   readonly allowance: number;
   readonly structuredReport?: boolean;
   readonly decide?: boolean;
+  readonly resolve?: boolean;
   readonly continueThread?: string;
 }
 
@@ -113,6 +124,7 @@ export const roleRunner = Effect.fnUntraced(function* (
   return Effect.fnUntraced(function* (step: RoleStep) {
     const { member, name, allowance } = step;
     const options = taskRoleOptions(team, member, step);
+    const delivery = team.delivery && !team.consultation;
     const candidates = [member.model, ...(member.fallbacks ?? [])].filter(
       (item, index, list) =>
         list.findIndex(
@@ -123,6 +135,15 @@ export const roleRunner = Effect.fnUntraced(function* (
       const key = i ? `${name}-alt-${i}` : name;
       const attempt = Effect.gen(function* () {
         if (team.team) {
+          if (step.resolve)
+            return yield* agent.try(key, {
+              ...options,
+              model,
+              runtimeMode: "approval-required",
+              interactionMode: "plan",
+              returns: TeamResolution,
+              timeout: "2 minutes",
+            });
           if (step.decide)
             return yield* agent.try(key, {
               ...options,
@@ -134,9 +155,34 @@ export const roleRunner = Effect.fnUntraced(function* (
             });
           if (step.continueThread) {
             const continuation = { thread: { threadId: step.continueThread }, brief: step.job };
+            if (delivery)
+              return step.verify
+                ? yield* agent.try(key, { ...continuation, returns: DeliveryVerdict })
+                : yield* agent.try(key, { ...continuation, returns: DeliveryProgress });
             return step.verify
               ? yield* agent.try(key, { ...continuation, returns: TeamVerdict })
               : yield* agent.try(key, continuation);
+          }
+          if (delivery) {
+            if (name === "plan")
+              return yield* agent.try(key, {
+                ...options,
+                model,
+                runtimeMode: "approval-required",
+                interactionMode: "plan",
+                returns: DeliveryPlan,
+              });
+            if (step.verify)
+              return yield* agent.try(key, { ...options, model, returns: DeliveryVerdict });
+            if (step.structuredReport)
+              return yield* agent.try(key, { ...options, model, returns: DeliveryProgress });
+            if (name === "review")
+              return yield* agent.try(key, {
+                ...options,
+                model,
+                runtimeMode: "approval-required",
+                interactionMode: "plan",
+              });
           }
           if (step.verify)
             return yield* agent.try(key, { ...options, model, returns: TeamVerdict });
@@ -171,6 +217,16 @@ export const roleRunner = Effect.fnUntraced(function* (
         const items = data && "items" in data ? data.items : undefined;
         const progress = data && "split" in data ? data : undefined;
         const repairId = data && "repairId" in data ? data.repairId : null;
+        const status = isDeliveryProgress(data) ? data.status : check?.verdict;
+        const request = data && "request" in data ? data.request : undefined;
+        if (
+          delivery &&
+          (Boolean(request) !== (status === "approval") ||
+            (status !== "completed" && progress?.split.length) ||
+            (status !== "changes" && repairId))
+        ) {
+          return yield* stop(`${key}: conflicting delivery status, request or repair target.`);
+        }
         const text =
           typeof result.value === "string"
             ? result.value
@@ -178,10 +234,17 @@ export const roleRunner = Effect.fnUntraced(function* (
         if (!text.trim()) return yield* stop(`${key}: empty report.`);
         return {
           used,
-          check,
+          check:
+            check && (check.verdict === "pass" || check.verdict === "changes")
+              ? { ...check, verdict: check.verdict }
+              : undefined,
           plan,
           items,
-          request: data && "request" in data ? data.request : undefined,
+          request,
+          deliveryPlan: delivery && isDeliveryPlan(data) ? data : undefined,
+          resolution: data && "resolution" in data ? data : undefined,
+          blocked: status === "blocked" || status === "failed" ? status : undefined,
+          safeToRetry: data && "safeToRetry" in data && data.safeToRetry === true,
           decision: data && "decision" in data ? data : undefined,
           split: progress?.split ?? [],
           repairId,
@@ -191,6 +254,7 @@ export const roleRunner = Effect.fnUntraced(function* (
         };
       }
       if (
+        !delivery &&
         step.verify &&
         /^the agent( did not return a result|'s result did not fit)/.test(result.reason)
       ) {

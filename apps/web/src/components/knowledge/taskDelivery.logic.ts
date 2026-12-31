@@ -1,3 +1,4 @@
+import { TASK_TEAM_WORKFLOW, TEAM_HANDOFF_TAG } from "@t3tools/contracts";
 import type {
   TaskTeamInput,
   WorkflowRun,
@@ -7,6 +8,14 @@ import type {
 import type { TodoBoardThreadStatus } from "./todoBoard.logic";
 
 export type TaskActivityStatus = TodoBoardThreadStatus & { readonly queued?: boolean };
+
+export function hasTeamHandoff(run: WorkflowRun) {
+  return (
+    run.workflow === TASK_TEAM_WORKFLOW &&
+    run.status === "stopped" &&
+    run.tags?.includes(TEAM_HANDOFF_TAG)
+  );
+}
 
 export function activeLinkedRunIds(
   runs: readonly Pick<WorkflowRun, "runId" | "endedAt">[],
@@ -42,6 +51,13 @@ export function workflowActivityStatus(
   const pending = stepThreads.filter((thread) => thread !== null);
   const queued = detail?.steps.some((step) => step.kind === "queue" && step.status === "running");
   return {
+    ...(hasTeamHandoff(run)
+      ? { deliveryState: "handoff" as const }
+      : run.workflow === TASK_TEAM_WORKFLOW &&
+          run.status === "paused" &&
+          run.detail?.startsWith("blocked-")
+        ? { deliveryState: "blocked" as const }
+        : {}),
     hasPendingApprovals: pending.some((thread) => thread.hasPendingApprovals),
     hasPendingUserInput:
       (run.status === "paused" && !run.resumesAt) ||
@@ -65,11 +81,26 @@ export function workflowActivityStatus(
   };
 }
 
+export function deliveryStepStatus(step: WorkflowStep) {
+  const result = step.result;
+  if (
+    step.status === "completed" &&
+    result &&
+    typeof result === "object" &&
+    !Array.isArray(result)
+  ) {
+    const state = "status" in result ? result.status : "verdict" in result ? result.verdict : null;
+    if (state === "blocked" || state === "failed" || state === "changes" || state === "approval")
+      return state;
+  }
+  return step.status;
+}
+
 export function taskDeliveryProgress(detail: WorkflowRunDetail | undefined) {
   const steps = detail?.steps.filter((step) => step.kind === "agent") ?? [];
   return {
-    done: steps.filter((step) => step.status === "completed").length,
-    failed: steps.filter((step) => step.status === "failed").length,
+    done: steps.filter((step) => deliveryStepStatus(step) === "completed").length,
+    failed: steps.filter((step) => deliveryStepStatus(step) === "failed").length,
     active: steps.some((step) => step.status === "running"),
     queued:
       detail?.steps.some((step) => step.kind === "queue" && step.status === "running") ?? false,

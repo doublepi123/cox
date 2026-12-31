@@ -13,6 +13,7 @@ export type TodoBoardThreadStatus = Pick<
   | "blockedOnThreadWait"
   | "connectionPhase"
 > & {
+  readonly deliveryState?: "handoff" | "blocked";
   runtime: Pick<
     NonNullable<EnvironmentThreadShell["runtime"]>,
     "status" | "activeRunId" | "activityStartedAt"
@@ -20,6 +21,12 @@ export type TodoBoardThreadStatus = Pick<
 };
 
 export type TodoBoardStatus = TodoBoardColumnId | "blocked";
+
+export function taskActionLabel(statuses: readonly (TodoBoardThreadStatus | null)[]) {
+  if (statuses.some((s) => s?.deliveryState === "handoff")) return "Awaiting review";
+  if (statuses.some((s) => s?.deliveryState === "blocked")) return "Blocked";
+  return statuses.some((s) => s?.runtime?.status === "failed") ? "Failed" : "Needs you";
+}
 
 export function todoBoardThreadState(
   shell: TodoBoardThreadStatus | null,

@@ -131,6 +131,24 @@ it("uses role names for generic steps and counts only delivery jobs", () => {
   ).toEqual({ done: 1, failed: 0, active: true, queued: true, total: 2 });
 });
 
+it("does not count a blocker, failed worker or rejection as delivered work", () => {
+  const reports = [
+    { status: "blocked" },
+    { status: "failed" },
+    { verdict: "changes" },
+    { status: "completed" },
+  ];
+  expect(
+    taskDeliveryProgress(detail(reports.map((result) => step({ result, status: "completed" })))),
+  ).toEqual({
+    done: 1,
+    failed: 1,
+    total: 4,
+    active: false,
+    queued: false,
+  });
+});
+
 it("keeps team receipts concise and separate from review intent", () => {
   expect(taskDeliveryReceipt({ title: "Fix mobile" }, true)).toBe(
     "Read-only consultation requested: Fix mobile",

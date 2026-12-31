@@ -119,6 +119,7 @@ export function WorkflowLibrary({
   environmentId,
   threadId,
   preferredProjectId,
+  initialProjectFile,
   fromKnowledge = false,
   onClose,
   onStarted,
@@ -126,9 +127,10 @@ export function WorkflowLibrary({
   readonly environmentId: EnvironmentId;
   readonly threadId?: string | undefined;
   readonly preferredProjectId?: string | undefined;
+  readonly initialProjectFile?: WorkflowProjectSelection | undefined;
   readonly fromKnowledge?: boolean | undefined;
   readonly onClose: () => void;
-  readonly onStarted?: ((runId: string) => void) | undefined;
+  readonly onStarted?: ((runId: string, entry: WorkflowStudioEntry) => void) | undefined;
 }) {
   const { t: gt } = useTranslation();
   const navigate = useNavigate();
@@ -153,7 +155,7 @@ export function WorkflowLibrary({
   const [actionError, setActionError] = useState<string | null>(null);
   const [launching, setLaunching] = useState<WorkflowStudioEntry | null>(null);
   const [projectReturnTarget, setProjectReturnTarget] = useState<WorkflowProjectSelection | null>(
-    null,
+    initialProjectFile ?? null,
   );
   const [authoring, setAuthoring] = useState<{
     readonly file?: string;
@@ -358,7 +360,7 @@ export function WorkflowLibrary({
         entry={launching}
         {...(threadId === undefined ? {} : { threadId })}
         onStarted={(runId) => {
-          onStarted?.(runId);
+          onStarted?.(runId, launching);
           onClose();
         }}
         onClose={() => setLaunching(null)}

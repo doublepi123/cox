@@ -96,8 +96,247 @@ export function savedTeamCases(
   run: (
     input: unknown,
     provider: Provider,
+    resumeBlocked?: boolean,
   ) => Effect.Effect<WorkflowRun & { readonly steps: readonly WorkflowStep[] }>,
 ) {
+  const workflow = {
+    name: "upstream-port",
+    version: 14,
+    fingerprint: "verified",
+    description: "Port upstream",
+  };
+  const delivery = { workflows: [workflow] };
+  const job = (item: typeof fix) => ({ ...item, workspace: "root" });
+  const complete = { status: "completed", report: "Checks passed", split: [] };
+  const blocked = { status: "blocked", report: "No verified base", split: [], safeToRetry: true };
+  const plan = { items: [job(scan), job(fix), job(qa)] };
+  const managed = { ...input(), delivery };
+  it.effect("delivery rejects an impossible isolated plan before assigning work", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({
+        plan: { items: [job(scan), { ...job(fix), workspace: "shared-isolated" }, job(qa)] },
+      });
+      const ended = yield* run(managed, provider);
+      assert.equal(ended.status, "stopped");
+      assert.include(ended.detail ?? "", "workspace");
+      assert.deepEqual(
+        calls.map((c) => c.origin.step),
+        ["plan"],
+      );
+      assert.include(calls[0]!.prompt, "upstream-port");
+    }),
+  );
+  it.effect("delivery stops at a failed prerequisite instead of dispatching dependents", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({
+        plan,
+        "work-1": blocked,
+        "resolve-work-1": { resolution: "stop", reason: "Missing remote access" },
+      });
+      const ended = yield* run(managed, provider);
+      assert.equal(ended.status, "stopped");
+      assert.include(ended.detail ?? "", "No verified base");
+      assert.include(ended.detail ?? "", "Missing remote access");
+      assert.deepEqual(
+        calls.map((c) => c.origin.step),
+        ["plan", "work-1", "resolve-work-1"],
+      );
+      assert.equal(calls[2]?.launch?.interactionMode, "plan");
+    }),
+  );
+  it.effect("delivery rejects unclassified reports and conflicting approval outcomes", () =>
+    Effect.gen(function* () {
+      for (const report of [
+        { report: "No workspace", split: [] },
+        { ...blocked, request: { action: "Stop", reason: "Cannot verify" } },
+        { ...complete, status: "approval" },
+      ]) {
+        const { provider, calls } = script({ plan, "work-1": report });
+        const ended = yield* run(managed, provider);
+        assert.equal(ended.status, "stopped");
+        assert.deepEqual(
+          calls.map((c) => c.origin.step),
+          ["plan", "work-1"],
+        );
+      }
+    }),
+  );
+  it.effect(
+    "delivery retries within the approved assignment but rejects a broader replacement",
+    () =>
+      Effect.gen(function* () {
+        for (const allowed of [true, false]) {
+          const backup = {
+            ...reader,
+            id: role("explorer", 6).id,
+            name: "Backup",
+            runtimeMode: allowed ? reader.runtimeMode : "full-access",
+          };
+          const team = input([reader, backup, editor, reviewer]);
+          const { provider, calls } = script({
+            plan: {
+              items: [
+                job(scan),
+                { ...job(scan), id: "other", roleId: backup.id },
+                job(fix),
+                job(qa),
+              ],
+            },
+            "work-1": blocked,
+            "work-2": complete,
+            "work-3": complete,
+            "work-4": pass,
+            "resolve-work-1": {
+              resolution: "retry",
+              roleId: backup.id,
+              reason: "Inspect existing records only",
+            },
+            "retry-work-1": complete,
+          });
+          const ended = yield* run({ ...team, delivery }, provider);
+          const retry = calls.find((c) => c.origin.step === "retry-work-1");
+          if (allowed) {
+            assert.deepInclude(resultOf(ended), { accepted: true });
+            assert.include(retry?.title ?? "", "Backup");
+            assert.include(retry?.prompt ?? "", "Inspect existing records only");
+          } else {
+            assert.equal(ended.status, "stopped");
+            assert.isUndefined(retry);
+          }
+        }
+      }),
+  );
+  it.effect("delivery keeps fixed teams structured and requires evidence after lead approval", () =>
+    Effect.gen(function* () {
+      const fixed = input([editor, reviewer], "sequence", 8);
+      const { provider, calls } = script({
+        plan: { items: [], guidance: "Check the fixture" },
+        "work-1": {
+          ...complete,
+          status: "approval",
+          request: { action: "Change test fixture", reason: "Required for test" },
+        },
+        "decide-work-1": { decision: "approve", reason: "Within scope" },
+        "approved-work-1": complete,
+        "work-2": pass,
+      });
+      const ended = yield* run(
+        { ...fixed, delivery, lead, team: { ...fixed.team, leadId: lead.id } },
+        provider,
+      );
+      assert.deepInclude(resultOf(ended), { accepted: true });
+      assert.equal(calls.find((c) => c.origin.step === "approved-work-1")?.thread, "thread-work-1");
+    }),
+  );
+  it.effect("delivery keeps revoked project workflow files review-only", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({
+        plan: { items: [], workflow: "upstream-port", reason: "Isolated port" },
+      });
+      const ended = yield* run(
+        { ...managed, delivery: { workflows: [], reviewFiles: ["upstream-port.mjs"] } },
+        provider,
+      );
+      assert.equal(ended.status, "stopped");
+      assert.deepInclude(ended.steps.find((s) => s.name === "team-handoff")?.result, {
+        file: "upstream-port.mjs",
+      });
+      assert.deepEqual(ended.tags, ["team-handoff"]);
+      assert.lengthOf(calls, 1);
+    }),
+  );
+  it.effect("delivery resumes only the blocked job and keeps successful parallel evidence", () =>
+    Effect.gen(function* () {
+      const other = { ...job(scan), id: "other" };
+      const { provider, calls } = script({
+        plan: { items: [job(scan), other, { ...job(fix), dependsOn: ["scan", "other"] }, job(qa)] },
+        "work-1": blocked,
+        "work-2": { ...complete, report: "Saved evidence" },
+        "resolve-work-1": { resolution: "pause", reason: "Wait for workspace repair" },
+        "retry-work-1": { ...complete, report: "Verified base" },
+        "work-3": complete,
+        "work-4": pass,
+      });
+      const ended = yield* run(managed, provider, true);
+      assert.deepInclude(resultOf(ended), { accepted: true });
+      assert.lengthOf(
+        calls.filter((c) => c.origin.step === "work-2"),
+        1,
+      );
+      assert.lengthOf(
+        calls.filter((c) => c.origin.step === "plan"),
+        1,
+      );
+      const edit = calls.find((c) => c.origin.step === "work-3")!.prompt;
+      assert.include(edit, "Saved evidence");
+      assert.include(edit, "Verified base");
+      assert.notInclude(edit, "No verified base");
+    }),
+  );
+  it.effect(
+    "delivery rechecks the root cause and affected descendants, not independent research",
+    () =>
+      Effect.gen(function* () {
+        const { provider, calls } = script({
+          plan: { items: [job(scan), { ...job(scan), id: "other" }, job(fix), job(qa)] },
+          "work-1": complete,
+          "work-2": complete,
+          "work-3": complete,
+          "work-4": { ...pass, verdict: "changes", repairId: "scan", evidence: "Wrong baseline" },
+          "redo-work-1": { ...complete, report: "Correct baseline" },
+          "redo-work-3": complete,
+          "redo-work-4": pass,
+        });
+        const ended = yield* run(managed, provider);
+        assert.deepInclude(resultOf(ended), { accepted: true, rework: 1 });
+        assert.deepEqual(
+          calls.slice(-4).map((c) => c.origin.step),
+          ["redo-work-1", "redo-work-3", "redo-work-4", "review"],
+        );
+        assert.include(calls.at(-3)!.prompt, "Correct baseline");
+      }),
+  );
+  it.effect("delivery offers a registered workflow handoff without executing it", () =>
+    Effect.gen(function* () {
+      for (const name of ["upstream-port", "foreign"]) {
+        const { provider, calls } = script({
+          plan: { items: [], workflow: name, reason: "Needs shared isolation" },
+        });
+        const ended = yield* run(managed, provider);
+        assert.equal(ended.status, "stopped");
+        const handoff = ended.steps.find((s) => s.name === "team-handoff");
+        if (name === "foreign") assert.isUndefined(handoff);
+        else
+          assert.deepInclude(handoff?.result, {
+            name,
+            version: 14,
+            fingerprint: "verified",
+            taskId: managed.taskId,
+          });
+        assert.lengthOf(calls, 1);
+      }
+    }),
+  );
+  it.effect("delivery cannot replay an edit with an unknown effect or bypass the step budget", () =>
+    Effect.gen(function* () {
+      for (const safeToRetry of [false, true]) {
+        const { provider, calls } = script({
+          plan,
+          "work-1": complete,
+          "work-2": { ...blocked, status: "failed", safeToRetry },
+          "resolve-work-2": { resolution: "retry", reason: "Check the inputs" },
+        });
+        const ended = yield* run(
+          { ...input(undefined, "adaptive", safeToRetry ? 6 : 12), delivery },
+          provider,
+        );
+        assert.equal(ended.status, "stopped");
+        assert.isFalse(
+          calls.some((c) => c.origin.step === "retry-work-2" || c.origin.step === "work-3"),
+        );
+      }
+    }),
+  );
   for (const decision of ["approve", "deny"] as const) {
     it.effect(
       `a team leader can ${decision} a single proposed action without elevating the worker`,

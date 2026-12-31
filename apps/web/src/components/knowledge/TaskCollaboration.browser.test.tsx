@@ -1,4 +1,6 @@
 import {
+  TASK_TEAM_WORKFLOW,
+  type WorkflowRunDetail,
   ProviderInstanceId,
   type KnowledgeChange,
   type KnowledgeSnapshot,
@@ -107,6 +109,161 @@ function language() {
   setLanguagePreference("en");
   return { [Symbol.dispose]: () => setLanguagePreference("system") };
 }
+
+it.each(["blocked", "handoff", "changed", "untrusted"] as const)(
+  "handles a %s team delivery without repeating the dispatch",
+  async (scenario) => {
+    using _language = language();
+    const data = snapshot();
+    const blocked = scenario === "blocked";
+    const detail: WorkflowRunDetail = {
+      run: {
+        runId,
+        workflow: TASK_TEAM_WORKFLOW,
+        version: 1,
+        title: "Delivery",
+        status: blocked ? "paused" : "stopped",
+        tags: blocked ? [] : ["team-handoff"],
+        detail: blocked ? "Missing workspace" : "Use upstream-port",
+        result: null,
+        pauses: blocked ? 1 : 0,
+        retired: false,
+        resumesAt: null,
+        parentRunId: null,
+        parentStep: null,
+        startedAt: at,
+        updatedAt: at,
+        endedAt: blocked ? null : at,
+      },
+      references: [],
+      steps: [
+        {
+          name: blocked ? "blocked-work-1" : "team-handoff",
+          kind: "step",
+          status: blocked ? "failed" : "completed",
+          attempts: 1,
+          detail: null,
+          threadId: null,
+          environmentId: null,
+          said: null,
+          startedAt: at,
+          endedAt: at,
+          result: blocked
+            ? null
+            : {
+                name: "upstream-port",
+                ...(scenario === "untrusted"
+                  ? { file: "port.mjs" }
+                  : { version: 1, fingerprint: "reviewed" }),
+                taskId,
+                projectId: PROJECT_ID,
+                reason: "Shared workspace required",
+              },
+        },
+      ],
+    };
+    using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () =>
+      Effect.succeed({
+        ...data,
+        entries: data.entries.map((e) => ({
+          ...e,
+          task: { ...e.task, runs: [{ id: runId, title: "Delivery", at }] },
+        })),
+      }),
+    );
+    const calls: unknown[] = [];
+    await using _app = await openWorkflowApp({
+      route: `/tasks?env=${ENVIRONMENT_ID}&project=${PROJECT_ID}&task=${taskId}`,
+      width: 390,
+      height: 844,
+      detail: () => detail,
+      snapshot: { workflows: [], runs: [detail.run], questions: [] },
+      onAction: (method, input) => {
+        calls.push({ method, input });
+      },
+      studio: (input) => {
+        calls.push(input);
+        if (input.action === "project")
+          return {
+            files: [
+              {
+                file: "port.mjs",
+                source: "export default []",
+                fingerprint: "unreviewed",
+                trusted: false,
+              },
+            ],
+          };
+        return {
+          entries: [
+            {
+              name: "upstream-port",
+              projectId: PROJECT_ID,
+              version: 1,
+              file: "port.mjs",
+              fingerprint: scenario === "changed" ? "changed" : "reviewed",
+              description: "Port changes",
+              phases: [],
+              triggers: [],
+              enabled: true,
+              schema: { type: "object", properties: {} },
+            },
+          ],
+        };
+      },
+    });
+    if (blocked) {
+      await expect.element(page.getByText("Missing workspace")).toBeVisible();
+      await page.getByRole("button", { name: "Resume blocked step" }).click();
+      await expect
+        .poll(() => calls)
+        .toEqual([{ method: WS_METHODS.workflowsResume, input: { runId } }]);
+    } else {
+      if (scenario === "handoff") {
+        await expect
+          .element(
+            page.getByLabelText("Delivery progress").getByText("Awaiting review", { exact: true }),
+          )
+          .toBeVisible();
+        await expect
+          .element(
+            page
+              .getByLabelText("Tasks", { exact: true })
+              .getByText("Awaiting review", { exact: true }),
+          )
+          .toBeInTheDocument();
+        await expect
+          .element(page.getByRole("button", { name: "Review workflow", exact: true }))
+          .toBeVisible();
+      }
+      await page.getByRole("button", { name: "Review workflow", exact: true }).click();
+      if (scenario === "untrusted") {
+        await expect.element(page.getByRole("heading", { name: "port.mjs" })).toBeVisible();
+        expect(calls).toContainEqual({ action: "project", projectId: PROJECT_ID });
+        expect(
+          calls.every(
+            (c) =>
+              typeof c === "object" &&
+              c !== null &&
+              "action" in c &&
+              (c.action === "catalog" || c.action === "project"),
+          ),
+        ).toBe(true);
+        return;
+      }
+      if (scenario === "changed")
+        await expect
+          .element(page.getByText("Workflow changed. Bind the current version before running."))
+          .toBeVisible();
+      else
+        await expect
+          .element(page.getByRole("heading", { name: /Run upstream-port/ }))
+          .toBeVisible();
+      expect(calls).toEqual([{ action: "catalog" }]);
+    }
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  },
+);
 
 it("authorizes a collaborator before review and accepts the server's automatic run link", async () => {
   using _language = language();

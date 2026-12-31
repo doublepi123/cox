@@ -18,6 +18,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import { MANAGED_WORKFLOW_PREFIX } from "./ProjectWorkflowSnapshot.ts";
+import { readProjectMappings } from "./WorkflowAdmission.ts";
 import * as WorkflowProjects from "./WorkflowProjects.ts";
 import type * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import * as WorkflowStudioStore from "./WorkflowStudioStore.ts";
@@ -160,6 +161,57 @@ export const workflowStudio = Effect.fn("workflowStudio")(function* (
       )
         return yield* requestError("Task team workflow unavailable.");
       const threadId = input.action === "spaceTeam" ? undefined : input.threadId;
+      const delivery =
+        input.action === "taskTeam" &&
+        input.team.team &&
+        !input.team.consultation &&
+        input.intent !== "review";
+      const files = delivery
+        ? [...(yield* readProjectMappings().pipe(Effect.mapError(toRequestError))).values()].filter(
+            (row) => row.project_id === input.team.projectId && row.file.length <= 512,
+          )
+        : [];
+      const reviewFiles = files
+        .filter(
+          (row) =>
+            !row.fingerprint ||
+            !catalog.value.some(
+              (entry) =>
+                entry.projectId === input.team.projectId &&
+                entry.file === row.file &&
+                entry.fingerprint,
+            ),
+        )
+        .map((row) => row.file)
+        .slice(0, 32);
+      const team = delivery
+        ? {
+            ...input.team,
+            delivery: {
+              reviewFiles,
+              workflows: catalog.value
+                .filter(
+                  (entry) =>
+                    entry.projectId === input.team.projectId &&
+                    entry.fingerprint &&
+                    entry.version > 0 &&
+                    !files.some((row) => row.file === entry.file && !row.fingerprint),
+                )
+                .toSorted((a, b) => b.version - a.version)
+                .filter(
+                  (entry, index, entries) =>
+                    entries.findIndex((other) => other.name === entry.name) === index,
+                )
+                .slice(0, 32)
+                .map(({ name, version, fingerprint, description }) => ({
+                  name,
+                  version,
+                  fingerprint,
+                  description: description.slice(0, 240),
+                })),
+            },
+          }
+        : input.team;
       const idempotencyKey =
         input.action === "spaceTeam"
           ? `team-space:${input.team.projectId}:${input.team.team?.id}:${input.key}`
@@ -167,7 +219,7 @@ export const workflowStudio = Effect.fn("workflowStudio")(function* (
             ? `chat:${input.threadId}:${input.key}`
             : `task:${input.team.projectId}:${input.team.taskId}:${input.key}`;
       return yield* workflows
-        .start(TASK_TEAM_WORKFLOW, input.team, {
+        .start(TASK_TEAM_WORKFLOW, team, {
           idempotencyKey,
           version: 1,
           studio: {

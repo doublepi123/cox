@@ -661,6 +661,7 @@ describe("project todo task authorization and dependencies", () => {
       { team: { ...other, workerLimit: 16 } },
       { team: { ...other, maxActiveTasks: 8 } },
       { teamScope: "global" as const },
+      { delivery: { workflows: [], reviewFiles: ["spoof.mjs"] } },
       { consultation: true },
       { participants: run.participants.map((p) => ({ ...p, assignment: "Unapproved" })) },
     ])

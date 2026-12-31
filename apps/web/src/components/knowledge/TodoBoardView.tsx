@@ -33,6 +33,7 @@ import { Checkbox } from "../ui/checkbox";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import {
   boardReorderIds,
+  taskActionLabel,
   todoBoardColumnOf,
   todoBoardColumns,
   todoBoardCounts,
@@ -178,11 +179,7 @@ function TodoCard({
             {column === "running" && <span>{t("In progress")}</span>}
             {column === "needsYou" && (
               <span>
-                {todo.task?.submittedAt
-                  ? t("Awaiting acceptance")
-                  : statuses.some((s) => s?.runtime?.status === "failed")
-                    ? t("Failed")
-                    : t("Needs you")}
+                {todo.task?.submittedAt ? t("Awaiting acceptance") : t(taskActionLabel(statuses))}
               </span>
             )}
           </div>
