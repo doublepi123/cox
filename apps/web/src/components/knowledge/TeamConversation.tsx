@@ -154,14 +154,21 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
     noteId.current = "";
   };
   const send = async (start: boolean) => {
-    if (lock.current || disabled || !data || invalid || (start && problem)) return;
+    if (
+      lock.current ||
+      disabled ||
+      !data ||
+      invalid ||
+      (start && problem) ||
+      (!proposal && !prompt.trim())
+    )
+      return;
     lock.current = true;
     setBusy(true);
     setFailure("");
-    try {
+    const perform = async () => {
       if (!proposal) {
-        if (!prompt.trim()) return;
-        noteId.current ||= randomUUID();
+        if (!noteId.current) noteId.current = randomUUID();
         await mutate({
           type: "teamMessage",
           message: { id: noteId.current, teamId: team.id, kind: "note", text: prompt.trim() },
@@ -180,13 +187,16 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
         );
       }
       reset();
-    } catch (cause) {
-      setFailure(cause instanceof Error ? cause.message : t("Could not start the workflow."));
-    } finally {
-      refresh();
-      setBusy(false);
-      lock.current = false;
-    }
+    };
+    await perform()
+      .catch((cause: unknown) => {
+        setFailure(cause instanceof Error ? cause.message : t("Could not start the workflow."));
+      })
+      .finally(() => {
+        refresh();
+        setBusy(false);
+        lock.current = false;
+      });
   };
   return (
     <section

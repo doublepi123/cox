@@ -138,16 +138,14 @@ export function TodoTaskDetails({
       setReason("");
       setCorrection(null);
       setCandidate("");
-    };
-    try {
-      await perform();
       return true;
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("Could not update task."));
-      return false;
-    } finally {
-      setPending(false);
-    }
+    };
+    return perform()
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : t("Could not update task."));
+        return false;
+      })
+      .finally(() => setPending(false));
   };
   const setMain = (threadId: ThreadId | null) =>
     save({
