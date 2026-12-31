@@ -10682,4 +10682,20 @@ export const zh = {
   "failed to push some refs": "推送某些引用失败",
   "git checkout failed": "git checkout 失败",
   "git pull failed": "git pull 失败",
+  "Stop {title}": "停止 {title}",
+  "Stop {title}? Active agents and child runs will stop. Saved changes remain available.":
+    "停止 {title}？正在执行的智能体和子工作流也会停止，已保存的改动仍会保留。",
+  "Returning keeps the previous result and never starts rework automatically.":
+    "退回会保留上一轮结果，不会自动启动返工。",
+  "Supplement requirement": "补充要求",
+  Feedback: "反馈",
+  "Saved here only. No agent is notified.": "只保存在此任务，不会通知智能体。",
+  "Preview first. Sending does not confirm receipt or delivery.":
+    "先预览。发送不代表对方已收到，也不代表已经交付。",
+  "Recorded on this task. Nothing was sent.": "已记录在此任务，未发送任何消息。",
+  "Workflow request sent. Check the run for its current state.":
+    "工作流请求已发送，请查看运行确认当前状态。",
+  "Request sent to {label}. Receipt is not confirmed.": "请求已发送给 {label}，尚未确认对方收到。",
+  "Request sent to {label}. Task link is unconfirmed.": "请求已发送给 {label}，任务关联尚未确认。",
+  "Open sent conversation": "打开发送后的会话",
 } as const;

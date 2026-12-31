@@ -67,26 +67,27 @@ const statuses = {
 
 export function useTaskReply(
   { environmentId, projectId }: Pick<KnowledgeSectionProps, "environmentId" | "projectId">,
-  turn: TaskExecution,
+  turn: TaskExecution | undefined,
 ) {
-  const ref = scopeThreadRef(environmentId, turn.threadId);
+  const ref = turn ? scopeThreadRef(environmentId, turn.threadId) : null;
   const shell = useThreadShell(ref);
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const available = allowed && shell?.projectId === projectId && !shell.deletedAt;
   const detail = useThreadProjection(available ? ref : null)?.projection;
   const run =
-    detail?.thread.projectId === projectId
+    turn && detail?.thread.projectId === projectId
       ? detail.runs.findLast((r) => r.userMessageId === turn.messageId)
       : null;
-  const item = run
-    ? detail?.visibleTurnItems.findLast(
-        (row) =>
-          row.sourceThreadId === turn.threadId &&
-          row.item.runId === run.id &&
-          row.item.type === "assistant_message" &&
-          row.item.text.trim(),
-      )?.item
-    : null;
+  const item =
+    run && turn
+      ? detail?.visibleTurnItems.findLast(
+          (row) =>
+            row.sourceThreadId === turn.threadId &&
+            row.item.runId === run.id &&
+            row.item.type === "assistant_message" &&
+            row.item.text.trim(),
+        )?.item
+      : null;
   const answer =
     item?.type === "assistant_message"
       ? item
@@ -198,7 +199,8 @@ export function TaskActivity({
   reworkRef: Ref<(reason: string) => void>;
 }) {
   const { environmentId, projectId, canWrite, data, mutate } = section;
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const zh = language === "zh";
   const roster = useTaskRoster(section);
   const { project, agents, preferred, roles } = roster;
   const { breakdown } = useTaskBill({
@@ -219,6 +221,18 @@ export function TaskActivity({
   const [reply, setReply] = useState<ThreadId | null>(null);
   const [preview, setPreview] = useState("");
   const [error, setError] = useState("");
+  const [receipt, setReceipt] = useState<
+    | { readonly kind: "recorded" }
+    | {
+        readonly kind: "sent";
+        readonly label: string;
+        readonly threadId: ThreadId;
+        readonly messageId: string;
+        readonly linked: boolean;
+      }
+    | { readonly kind: "workflow"; readonly runId: string }
+    | null
+  >(null);
   const [uncertain, setUncertain] = useState(false);
   const [busy, setBusy] = useState(false);
   const files = useTaskFiles(section, busy || section.saving || !canWrite);
@@ -351,6 +365,7 @@ export function TaskActivity({
     setDelivery("queue");
   };
   useImperativeHandle(reworkRef, () => (reason: string) => {
+    setReceipt(null);
     setText((draft) => (draft.trim() ? draft : reason));
     choose("");
     requestAnimationFrame(() => editor.current?.focus());
@@ -358,12 +373,13 @@ export function TaskActivity({
 
   async function deliver(attachments: readonly TaskAttachment[]) {
     const extra = attachments.length ? { attachments } : {};
-    if (note)
+    if (note) {
       await mutate(
         { type: "task", id: todo.id, action: "note", text: message, ...extra },
         data.revision,
       );
-    else if (selection && label) {
+      setReceipt({ kind: "recorded" });
+    } else if (selection && label) {
       const threadId = reply ?? newThreadId(),
         messageId = newMessageId(),
         createdAt = new Date().toISOString();
@@ -440,16 +456,23 @@ export function TaskActivity({
         }
         return;
       }
-      await linkKnowledgeExecution(
-        { environmentId, projectId, threadId, entries: [], taskId: todo.id },
-        messageId,
-        {
-          agent: label.slice(0, 512),
-          text: message,
-          ...extra,
-          ...(role ? { roleId: role.id } : {}),
-        },
-      );
+      setReceipt({ kind: "sent", label, threadId, messageId, linked: false });
+      try {
+        await linkKnowledgeExecution(
+          { environmentId, projectId, threadId, entries: [], taskId: todo.id },
+          messageId,
+          {
+            agent: label.slice(0, 512),
+            text: message,
+            ...extra,
+            ...(role ? { roleId: role.id } : {}),
+          },
+        );
+        setReceipt({ kind: "sent", label, threadId, messageId, linked: true });
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : t("Could not update task."));
+        return;
+      }
     } else return;
     files.clear();
     setText("");
@@ -465,6 +488,7 @@ export function TaskActivity({
     lock.current = true;
     setBusy(true);
     setError("");
+    setReceipt(null);
     await files
       .withUploads(deliver)
       .catch((cause: unknown) => {
@@ -485,15 +509,6 @@ export function TaskActivity({
   ].sort((a, b) => b.at.localeCompare(a.at));
   return (
     <div className="mx-auto grid w-full max-w-3xl min-w-0 gap-3">
-      <TaskTeamRuns
-        section={section}
-        todo={todo}
-        details={details}
-        openRun={openRun}
-        open={open}
-        activity={activity}
-        usage={breakdown.total}
-      />
       <TaskRoles
         roster={roster}
         section={section}
@@ -512,6 +527,18 @@ export function TaskActivity({
             files.dragging && "ring-2 ring-primary",
           )}
         >
+          <div className="grid gap-1">
+            <strong className="text-sm font-medium">
+              {note
+                ? t("Supplement requirement")
+                : `${t("Feedback")} · @${label ?? (zh ? "负责人" : "owner")}`}
+            </strong>
+            <p className="text-xs text-muted-foreground">
+              {note
+                ? t("Saved here only. No agent is notified.")
+                : t("Preview first. Sending does not confirm receipt or delivery.")}
+            </p>
+          </div>
           <Textarea
             ref={editor}
             aria-label={t("Task message")}
@@ -523,6 +550,7 @@ export function TaskActivity({
             onChange={(e) => {
               setText(e.target.value);
               setPreview("");
+              if (receipt?.kind === "recorded") setReceipt(null);
             }}
           />
           {files.list}
@@ -669,6 +697,50 @@ export function TaskActivity({
           )}
         </div>
       )}
+      {receipt && (
+        <div role="status" className="grid min-w-0 gap-2 rounded-lg border bg-card p-3 text-sm">
+          <p className="wrap-anywhere">
+            {receipt.kind === "recorded"
+              ? t("Recorded on this task. Nothing was sent.")
+              : receipt.kind === "workflow"
+                ? t("Workflow request sent. Check the run for its current state.")
+                : receipt.linked
+                  ? t("Request sent to {label}. Receipt is not confirmed.", {
+                      label: receipt.label,
+                    })
+                  : t("Request sent to {label}. Task link is unconfirmed.", {
+                      label: receipt.label,
+                    })}
+          </p>
+          {receipt.kind === "sent" && (
+            <div>
+              <Button
+                size="sm-touch"
+                variant="ghost"
+                onClick={() => open(receipt.threadId, receipt.messageId)}
+              >
+                {t("Open sent conversation")}
+              </Button>
+            </div>
+          )}
+          {receipt.kind === "workflow" && (
+            <div>
+              <Button size="sm-touch" variant="ghost" onClick={() => openRun(receipt.runId)}>
+                {t("Open run")}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      <TaskTeamRuns
+        section={section}
+        todo={todo}
+        details={details}
+        openRun={openRun}
+        open={open}
+        activity={activity}
+        usage={breakdown.total}
+      />
       {context && (
         <Button size="sm-touch" variant="ghost" onClick={() => setHandoff(new Map())}>
           {t("Clear selected history")} ({handoff.size})
@@ -692,7 +764,8 @@ export function TaskActivity({
         hasMessageFiles={files.items.length > 0}
         history={context}
         details={details}
-        onSent={() => {
+        onSent={(runId) => {
+          setReceipt({ kind: "workflow", runId });
           setText("");
           setHandoff(new Map());
           choose("");

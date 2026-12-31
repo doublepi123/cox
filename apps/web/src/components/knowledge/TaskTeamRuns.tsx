@@ -28,6 +28,7 @@ import { serverEnvironment } from "~/state/server";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTranslation } from "~/i18n";
+import { requestConfirmDialog } from "~/confirmDialog";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { SaveTaskResult } from "./SaveTaskResult";
 import { Button } from "../ui/button";
@@ -273,12 +274,14 @@ function WorkflowQuestionRow({
   detail,
   open,
   openRun,
+  showText = true,
 }: {
   readonly question: WorkflowQuestion;
   readonly environmentId: EnvironmentId;
   readonly detail: WorkflowRunDetail;
   readonly open: (id: ThreadId, messageId?: string) => void;
   readonly openRun: (id: string) => void;
+  readonly showText?: boolean;
 }) {
   const { language } = useTranslation();
   const zh = language === "zh";
@@ -298,9 +301,11 @@ function WorkflowQuestionRow({
         {" · "}
         {zh ? "等待回答" : "Waiting for an answer"}
       </strong>
-      <p className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere text-sm text-muted-foreground">
-        {taskQuestionText(question.request)}
-      </p>
+      {showText && (
+        <p className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere text-sm text-muted-foreground">
+          {taskQuestionText(question.request)}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         {threadRef ? (
           <Button
@@ -359,54 +364,112 @@ function DirectExecution({
   );
 }
 
-function ResumeDelivery({
+export function TaskRunControls({
   section,
   detail,
 }: {
-  section: KnowledgeSectionProps;
-  detail: WorkflowRunDetail;
+  readonly section: KnowledgeSectionProps;
+  readonly detail: WorkflowRunDetail;
 }) {
   const { environmentId, canWrite, saving } = section;
   const { language, t } = useTranslation();
-  const allowed = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
+  const canResume = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
+  const canStop = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
   const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, {
     label: "workflow resume",
     reportFailure: false,
   });
+  const stop = useAtomCommand(serverEnvironment.cancelWorkflowRun, {
+    label: "workflow cancel",
+    reportFailure: false,
+  });
   const lock = useRef(false);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<"resume" | "stop" | null>(null);
+  const [requested, setRequested] = useState<"resume" | "stop" | null>(null);
   const [error, setError] = useState("");
   const { run } = detail;
-  const retry = async () => {
-    if (lock.current || !allowed || !canWrite || saving || run.status !== "paused") return;
+  const recoverable =
+    run.status === "paused" &&
+    detail.steps.some(
+      (step) =>
+        step.kind === "step" && step.name.startsWith("blocked-") && step.status === "failed",
+    );
+  const control = async (action: "resume" | "stop") => {
+    if (
+      lock.current ||
+      !canWrite ||
+      saving ||
+      (action === "resume" ? !canResume || !recoverable : !canStop || run.endedAt !== null)
+    )
+      return;
     lock.current = true;
-    setPending(true);
+    setPending(action);
     setError("");
-    const result = await resume({ environmentId, input: { runId: run.runId } });
-    if (result._tag === "Failure") {
-      setError(atomCommandFailureMessage(result) || t("Could not resume the run."));
+    const confirmed =
+      action === "resume" ||
+      (await requestConfirmDialog(
+        t("Stop {title}? Active agents and child runs will stop. Saved changes remain available.", {
+          title: run.title,
+        }),
+        { variant: "destructive" },
+      ));
+    if (!confirmed) {
       lock.current = false;
-      setPending(false);
+      setPending(null);
+      return;
     }
+    const result =
+      action === "resume"
+        ? await resume({ environmentId, input: { runId: run.runId } })
+        : await stop({ environmentId, input: { runId: run.runId } });
+    if (result._tag === "Failure") {
+      setError(
+        atomCommandFailureMessage(result) ||
+          (action === "resume" ? t("Could not resume the run.") : t("Could not stop the run.")),
+      );
+      lock.current = false;
+      setPending(null);
+      return;
+    }
+    setRequested(action);
+    setPending(null);
   };
-  if (!allowed || !canWrite) return null;
+  if (!canWrite || (!recoverable && run.endedAt !== null)) return null;
   return (
-    <div className="grid justify-items-start gap-1">
-      <p className="text-xs text-muted-foreground">
-        {language === "zh"
-          ? "解决阻塞后再继续。已完成的独立步骤会保留。"
-          : "Resolve the blocker first. Completed independent steps will be kept."}
-      </p>
-      <Button
-        size="sm-touch"
-        variant="outline"
-        disabled={pending || saving}
-        onClick={() => void retry()}
-      >
-        {language === "zh" ? "从受阻步骤继续" : "Resume blocked step"}
-      </Button>
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {canResume && recoverable && (
+        <Button
+          size="sm-touch"
+          disabled={pending !== null || requested !== null || saving}
+          onClick={() => void control("resume")}
+        >
+          {language === "zh" ? "从受阻步骤继续" : "Resume blocked step"}
+        </Button>
+      )}
+      {canStop && run.endedAt === null && (
+        <Button
+          size="sm-touch"
+          variant="ghost-destructive"
+          aria-label={t("Stop {title}", { title: run.title })}
+          disabled={pending !== null || requested !== null || saving}
+          onClick={() => void control("stop")}
+        >
+          {t("Stop")}
+        </Button>
+      )}
+      {requested && (
+        <span role="status" className="text-xs text-muted-foreground">
+          {requested === "resume"
+            ? language === "zh"
+              ? "已请求继续，等待运行状态更新。"
+              : "Resume requested. Waiting for the run state to update."
+            : language === "zh"
+              ? "已请求停止，等待运行状态更新。"
+              : "Stop requested. Waiting for the run state to update."}
+        </span>
+      )}
       {error && (
-        <p role="alert" className="text-destructive-foreground">
+        <p role="alert" className="basis-full text-destructive-foreground wrap-anywhere">
           {error}
         </p>
       )}
@@ -508,8 +571,10 @@ export function TaskTeamRuns({
           open={open}
         />
       ))}
-      {runs.map((record) => {
+      {runs.map((record, index) => {
         const detail = details.get(record.id);
+        const latest = record.id === todo.task?.runs?.at(-1)?.id;
+        const round = runs.length - index;
         const text = taskRunText(detail, target, zh);
         const progress = taskDeliveryProgress(detail);
         const queued =
@@ -536,6 +601,9 @@ export function TaskTeamRuns({
                       )
                     : t("Open run")}
               </span>
+              <span className="text-xs text-muted-foreground">
+                {zh ? `第 ${round} 轮` : `Round ${round}`}
+              </span>
               {progress.total > 0 && (
                 <span className="text-xs text-muted-foreground tabular-nums">
                   {zh
@@ -546,7 +614,8 @@ export function TaskTeamRuns({
                 </span>
               )}
             </div>
-            {(detail?.run.status === "stopped" || detail?.run.status === "paused") &&
+            {!latest &&
+              (detail?.run.status === "stopped" || detail?.run.status === "paused") &&
               detail.run.detail && (
                 <p className="whitespace-pre-wrap wrap-anywhere text-warning-foreground">
                   {detail.run.detail}
@@ -560,14 +629,17 @@ export function TaskTeamRuns({
                 openRun={openRun}
               />
             ))}
-            {detail?.run.workflow === TASK_TEAM_WORKFLOW &&
-              detail.run.status === "paused" &&
+            {!latest &&
+              detail &&
               !todo.done &&
               !todo.task?.archivedAt &&
-              !todo.task?.submittedAt &&
-              detail.steps.some(
-                (s) => s.kind === "step" && s.name.startsWith("blocked-") && s.status === "failed",
-              ) && <ResumeDelivery key={detail.run.pauses} section={section} detail={detail} />}
+              !todo.task?.submittedAt && (
+                <TaskRunControls
+                  key={`${detail.run.runId}:${detail.run.status}:${detail.run.pauses}`}
+                  section={section}
+                  detail={detail}
+                />
+              )}
             {detail?.questions?.map((question) => (
               <WorkflowQuestionRow
                 key={`${question.runId}:${question.name}`}
@@ -576,6 +648,7 @@ export function TaskTeamRuns({
                 detail={detail}
                 open={open}
                 openRun={openRun}
+                showText={!latest}
               />
             ))}
             {detail?.steps

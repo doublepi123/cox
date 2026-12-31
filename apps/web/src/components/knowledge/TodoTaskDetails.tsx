@@ -5,7 +5,7 @@ import {
   AuthOrchestrationReadScope,
   type KnowledgeChange,
   type KnowledgeEntry,
-  type ThreadId,
+  ThreadId,
   type WorkflowRunDetail,
   type TaskExecution,
 } from "@t3tools/contracts";
@@ -25,6 +25,12 @@ import { knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { TaskUsage } from "./TaskUsage";
 import { TaskActivity } from "./TaskActivity";
+import { TaskDeliverySummary } from "./TaskDeliverySummary";
+import { TaskReviewEvidence, useTaskReviewEvidence } from "./TaskReviewEvidence";
+import { TaskDispatchDialog } from "./TaskDispatchDialog";
+import { HandoffRepair } from "./HandoffControls";
+import { TaskRunControls } from "./TaskTeamRuns";
+import { taskOwner } from "./TaskMeta";
 import { TaskPlan } from "./TaskPlan";
 import { TaskDocuments } from "./TaskDocuments";
 import { TaskFilesSection } from "./useTaskFiles";
@@ -32,6 +38,7 @@ import { useTaskScroll } from "./taskViewState";
 import { taskWorkflowTurns } from "./taskUsage.logic";
 import type { KnowledgeActions } from "./useKnowledgeActions";
 import { executionKeys, useTaskActivity } from "./useTaskActivity";
+import { useTaskDelivery } from "./useTaskDelivery";
 
 type Props = {
   section: KnowledgeSectionProps;
@@ -58,7 +65,8 @@ export function TodoTaskDetails({
   tab,
   setTab,
 }: Props) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const zh = language === "zh";
   const navigate = useNavigate();
   const { environmentId, projectId, canWrite, data, mutate } = section;
   const title = data.taskTitles?.[todo.id] ?? todo.title;
@@ -82,6 +90,15 @@ export function TodoTaskDetails({
   );
   const [reason, setReason] = useState("");
   const [returning, setReturning] = useState(false);
+  const [reviewedAt, setReviewedAt] = useState(task?.submittedAt);
+  const submitting = Boolean(task?.submittedAt);
+  if (Boolean(reviewedAt) !== submitting) {
+    setReviewedAt(task?.submittedAt);
+    setReturning(false);
+    setReason("");
+  }
+  const replaced = submitting && reviewedAt !== task?.submittedAt;
+  const [starting, setStarting] = useState(false);
   const reworkRef = useRef<((reason: string) => void) | null>(null);
   const [limit, setLimit] = useState(String(task?.budget?.softTokenLimit ?? ""));
   const [pending, setPending] = useState(false);
@@ -123,13 +140,15 @@ export function TodoTaskDetails({
   ];
   const blocked = knowledgeTodoBlocked(todo, data.entries);
   const busy = !canWrite || pending || section.saving;
+  const saving = useRef(false);
   const main = available.find((thread) => thread.id === todo.threadId);
   const sourceThread = available.find((thread) => thread.id === historical);
   const source = useQuietThreadProjection(
     sourceThread ? scopeThreadRef(environmentId, sourceThread.id) : null,
   );
   const save = async (change: KnowledgeChange) => {
-    if (busy) return false;
+    if (busy || saving.current) return false;
+    saving.current = true;
     setPending(true);
     setError("");
     const perform = async () => {
@@ -146,7 +165,10 @@ export function TodoTaskDetails({
         setError(cause instanceof Error ? cause.message : t("Could not update task."));
         return false;
       })
-      .finally(() => setPending(false));
+      .finally(() => {
+        saving.current = false;
+        setPending(false);
+      });
   };
   const setMain = (threadId: ThreadId | null) =>
     save({
@@ -175,10 +197,140 @@ export function TodoTaskDetails({
     const thread = activity.get(key);
     return thread && thread.runtime?.status !== "failed";
   });
-  const submitting = Boolean(task?.submittedAt);
   const open = (threadId: ThreadId, messageId?: string) => actions.openThread(threadId, messageId);
+  const openRun = (id: string) =>
+    void navigate({
+      to: "/workflows",
+      search: { env: environmentId, run: id },
+    }).then(section.onClose);
+  const latestDetail = details.get(task?.runs?.at(-1)?.id ?? "");
+  const deliveryFor = useTaskDelivery(environmentId, projectId, data);
+  const dependencies = todo.dependsOn.flatMap((id) => {
+    const dependency = data.entries.find((entry) => entry.id === id);
+    if (dependency?.done && dependency.planId === todo.planId) return [];
+    return [data.taskTitles?.[id] ?? dependency?.title ?? t("This entry is no longer available.")];
+  });
+  const delivery = deliveryFor(
+    todo,
+    executionKeys(todo).map((key) => activity.get(key) ?? null),
+    dependencies,
+    latestDetail,
+  );
+  const question = latestDetail?.questions?.[0];
+  const latestRecord = task?.runs?.at(-1);
+  const latestRun =
+    latestDetail?.run ?? workflows.find((workflow) => workflow.runId === latestRecord?.id);
+  const latestTurn = task?.executions?.at(-1);
+  const deliveryAction = question
+    ? {
+        label: zh ? "回答首个问题" : "Answer first question",
+        onClick: () => {
+          if (question.thread?.threadId)
+            open(
+              ThreadId.make(question.thread.threadId),
+              latestDetail?.steps.find((step) => step.threadId === question.thread?.threadId)
+                ?.messageId,
+            );
+          else openRun(question.runId);
+        },
+      }
+    : latestRecord
+      ? {
+          label: zh ? "查看交付记录" : "Open delivery record",
+          onClick: () => openRun(latestRecord.id),
+        }
+      : latestTurn
+        ? {
+            label: zh ? "打开执行会话" : "Open execution conversation",
+            onClick: () => open(latestTurn.threadId, latestTurn.messageId),
+          }
+        : undefined;
+  const round = Math.max(1, task?.history?.filter((item) => item.action === "submit").length ?? 0);
+  const evidence = useTaskReviewEvidence(
+    environmentId,
+    projectId,
+    data,
+    submitting ? todo : undefined,
+    latestDetail,
+  );
+  const canStart = !delivery.issue && ["saved", "returned"].includes(delivery.phase);
+  const repair =
+    delivery.issue === t("Workflows are off")
+      ? "workflows"
+      : delivery.issue === t("No providers available")
+        ? "provider"
+        : null;
+  const deliveryActions = (
+    <>
+      {task?.archivedAt ? null : todo.done && canWrite ? (
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => void save({ ...base, action: "reopen" })}
+        >
+          {t("Reopen")}
+        </Button>
+      ) : replaced ? (
+        <div className="grid basis-full gap-2" role="status">
+          {zh
+            ? "已有新一轮交付，请重新核对证据。"
+            : "The submission changed. Review the new evidence first."}
+          <Button
+            size="sm-touch"
+            onClick={() => {
+              setReason("");
+              setReturning(false);
+              setReviewedAt(task?.submittedAt);
+            }}
+          >
+            {zh ? "查看新一轮交付" : "Review new submission"}
+          </Button>
+        </div>
+      ) : submitting ? (
+        <>
+          <TaskReviewEvidence evidence={evidence} />
+          {!canWrite ? (
+            <p className="text-muted-foreground">{t("Project knowledge is read-only")}</p>
+          ) : !returning ? (
+            <>
+              {evidence.available && (
+                <Button
+                  size="sm-touch"
+                  disabled={busy || blocked || inFlight}
+                  onClick={() => void save({ ...base, action: "approve" })}
+                >
+                  {t("Accept result")}
+                </Button>
+              )}
+              <Button
+                size="sm-touch"
+                disabled={busy}
+                variant="outline"
+                onClick={() => setReturning(true)}
+              >
+                {t("Return for changes")}
+              </Button>
+            </>
+          ) : null}
+        </>
+      ) : (
+        canWrite &&
+        canStart && (
+          <Button
+            disabled={busy || blocked || Boolean(task?.archivedAt)}
+            onClick={() => setStarting(true)}
+          >
+            {delivery.phase === "returned" ? t("Continue task") : t("Start task")}
+          </Button>
+        )
+      )}
+    </>
+  );
   return (
-    <div ref={scroll} className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3 text-sm">
+    <div
+      ref={scroll}
+      className="@container/task-details min-h-0 overflow-y-auto overscroll-contain px-4 py-3 text-sm"
+    >
       <div className={row}>
         <Button variant="ghost" size="sm-touch" onClick={onBack}>
           {t("Back")}
@@ -203,7 +355,7 @@ export function TodoTaskDetails({
         {canWrite && !editor && (
           <Menu>
             <MenuTrigger
-              render={<Button size="sm-touch" variant="ghost-muted" />}
+              render={<Button size="icon-xl" variant="ghost-muted" />}
               aria-label={t("Task actions: {title}", { title })}
               disabled={busy}
             >
@@ -238,7 +390,86 @@ export function TodoTaskDetails({
           {editorError}
         </p>
       )}
-      <div className="my-3 flex flex-wrap border-b pb-2 sm:gap-1">
+      {!editor && (
+        <>
+          <div className="mt-3">
+            <TaskDeliverySummary
+              delivery={delivery}
+              owner={taskOwner(data, todo)}
+              cause={latestRun?.detail}
+              round={round}
+              dependencies={dependencies}
+              action={deliveryAction}
+              actions={
+                <>
+                  {repair && !todo.done && !submitting && (
+                    <HandoffRepair
+                      environmentId={environmentId}
+                      workflowsOff={repair === "workflows"}
+                    />
+                  )}
+                  {latestDetail && !todo.done && !task?.archivedAt && !task?.submittedAt && (
+                    <TaskRunControls
+                      key={`${latestDetail.run.runId}:${latestDetail.run.status}:${latestDetail.run.pauses}`}
+                      section={section}
+                      detail={latestDetail}
+                    />
+                  )}
+                  {deliveryActions}
+                </>
+              }
+            />
+          </div>
+          {blocked && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {t("Only unfinished tasks with completed dependencies can be started.")}
+            </p>
+          )}
+          {inFlight && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {t("Wait for active work before accepting.")}
+            </p>
+          )}
+          {returning && !replaced && canWrite && submitting && !task?.archivedAt && (
+            <div className="mt-3 grid gap-2 rounded-xl border bg-card p-3">
+              <Textarea
+                aria-label={t("Reason for returning")}
+                placeholder={t("Reason for returning")}
+                value={reason}
+                maxLength={4000}
+                onChange={(e) => setReason(e.currentTarget.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                {t("Returning keeps the previous result and never starts rework automatically.")}
+              </p>
+              <div className={row}>
+                <Button variant="outline" onClick={() => setReturning(false)}>
+                  {t("Cancel")}
+                </Button>
+                <Button
+                  disabled={busy || !reason.trim()}
+                  onClick={() => void save({ ...base, action: "reject", reason: reason.trim() })}
+                >
+                  {t("Return without sending")}
+                </Button>
+                <Button
+                  disabled={busy || !reason.trim()}
+                  onClick={async () => {
+                    const text = reason.trim();
+                    if (text && (await save({ ...base, action: "reject", reason: text }))) {
+                      setTab(3);
+                      reworkRef.current?.(text);
+                    }
+                  }}
+                >
+                  {t("Prepare targeted rework")}
+                </Button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      <div className="my-3 grid grid-cols-2 gap-1 border-b pb-2 @md/task-details:flex @md/task-details:flex-wrap">
         {[t("Task details"), t("Linked conversations"), t("Usage"), t("Activity")].map(
           (label, index) => (
             <Button
@@ -269,12 +500,7 @@ export function TodoTaskDetails({
           todo={todo}
           section={section}
           open={open}
-          openRun={(id) =>
-            void navigate({
-              to: "/workflows",
-              search: { env: environmentId, run: id },
-            }).then(section.onClose)
-          }
+          openRun={openRun}
           details={details}
           executions={executions}
           activity={activity}
@@ -311,11 +537,6 @@ export function TodoTaskDetails({
               {t("Returned for changes")}: {task.rejectReason}
             </p>
           )}
-          {blocked && (
-            <p className="text-muted-foreground">
-              {t("Only unfinished tasks with completed dependencies can be started.")}
-            </p>
-          )}
           {!todo.done && (
             <label className={`${row} min-h-11`}>
               <input
@@ -329,90 +550,28 @@ export function TodoTaskDetails({
               {t("Require my acceptance")}
             </label>
           )}
-          <div className={row}>
-            {todo.done ? (
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => void save({ ...base, action: "reopen" })}
-              >
-                {t("Reopen")}
-              </Button>
-            ) : submitting ? (
-              <>
+          {!todo.done && !submitting && (
+            <div className={row}>
+              {needsReview && (
                 <Button
                   disabled={busy || blocked || inFlight}
-                  onClick={() => void save({ ...base, action: "approve" })}
+                  onClick={() => void save({ ...base, action: "submit" })}
                 >
-                  {t("Accept result")}
+                  {t("Submit for acceptance")}
                 </Button>
-                <Button disabled={busy} variant="outline" onClick={() => setReturning(true)}>
-                  {t("Return for changes")}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  disabled={busy || blocked || Boolean(task?.archivedAt)}
-                  onClick={() =>
-                    void actions.launch(
-                      todo,
-                      section.threadId || section.draftId ? "current" : "new",
-                    )
-                  }
-                >
-                  {section.threadId || section.draftId
-                    ? t("Add to current draft")
-                    : t("Draft in a new thread")}
-                </Button>
-                {needsReview && (
-                  <Button
-                    variant="outline"
-                    disabled={busy || blocked || inFlight}
-                    onClick={() => void save({ ...base, action: "submit" })}
-                  >
-                    {t("Submit for acceptance")}
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-          {returning && (
-            <>
-              <Textarea
-                aria-label={t("Reason for returning")}
-                placeholder={t("Reason for returning")}
-                value={reason}
-                maxLength={4000}
-                onChange={(e) => setReason(e.currentTarget.value)}
-              />
-              <div className={row}>
-                <Button variant="outline" onClick={() => setReturning(false)}>
-                  {t("Cancel")}
-                </Button>
-                <Button
-                  disabled={busy || !reason.trim()}
-                  onClick={() => void save({ ...base, action: "reject", reason: reason.trim() })}
-                >
-                  {t("Return without sending")}
-                </Button>
-                <Button
-                  disabled={busy || !reason.trim()}
-                  onClick={async () => {
-                    const text = reason.trim();
-                    if (text && (await save({ ...base, action: "reject", reason: text }))) {
-                      setTab(3);
-                      reworkRef.current?.(text);
-                    }
-                  }}
-                >
-                  {t("Prepare targeted rework")}
-                </Button>
-              </div>
-            </>
-          )}
-          {inFlight && (
-            <p className="text-muted-foreground">{t("Wait for active work before accepting.")}</p>
+              )}
+              <Button
+                variant="outline"
+                disabled={busy || blocked || Boolean(task?.archivedAt)}
+                onClick={() =>
+                  void actions.launch(todo, section.threadId || section.draftId ? "current" : "new")
+                }
+              >
+                {section.threadId || section.draftId
+                  ? t("Add to current draft")
+                  : t("Draft in a new thread")}
+              </Button>
+            </div>
           )}
           <TaskDocuments
             task={todo}
@@ -684,6 +843,14 @@ export function TodoTaskDetails({
               );
             })}
         </div>
+      )}
+      {starting && (
+        <TaskDispatchDialog
+          entry={todo}
+          section={section}
+          canWorktree={actions.canWorktree}
+          close={() => setStarting(false)}
+        />
       )}
     </div>
   );

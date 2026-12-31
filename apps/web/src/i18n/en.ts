@@ -11088,4 +11088,22 @@ export const en = {
   "failed to push some refs": "failed to push some refs",
   "git checkout failed": "git checkout failed",
   "git pull failed": "git pull failed",
+  "Stop {title}": "Stop {title}",
+  "Stop {title}? Active agents and child runs will stop. Saved changes remain available.":
+    "Stop {title}? Active agents and child runs will stop. Saved changes remain available.",
+  "Returning keeps the previous result and never starts rework automatically.":
+    "Returning keeps the previous result and never starts rework automatically.",
+  "Supplement requirement": "Supplement requirement",
+  Feedback: "Feedback",
+  "Saved here only. No agent is notified.": "Saved here only. No agent is notified.",
+  "Preview first. Sending does not confirm receipt or delivery.":
+    "Preview first. Sending does not confirm receipt or delivery.",
+  "Recorded on this task. Nothing was sent.": "Recorded on this task. Nothing was sent.",
+  "Workflow request sent. Check the run for its current state.":
+    "Workflow request sent. Check the run for its current state.",
+  "Request sent to {label}. Receipt is not confirmed.":
+    "Request sent to {label}. Receipt is not confirmed.",
+  "Request sent to {label}. Task link is unconfirmed.":
+    "Request sent to {label}. Task link is unconfirmed.",
+  "Open sent conversation": "Open sent conversation",
 } as const;

@@ -65,6 +65,29 @@ export function TaskRoles({
   );
   const owner = roles.find((r) => r.id === ownerId);
   const issue = owner && roster.issueFor(owner);
+  const shortcuts = roles.flatMap((role) => role.shortcuts.map((action) => ({ role, action })));
+  const quickActions = (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {shortcuts.map(({ role, action }) => (
+        <Button
+          key={JSON.stringify([role.id, action.id])}
+          variant="outline"
+          size="sm-touch"
+          shrink
+          disabled={saving}
+          title={action.text}
+          onClick={() => request(role, action.text)}
+        >
+          <span className="truncate">
+            @{role.name} · {action.name}
+            {roles.some((other) => other.id !== role.id && other.name === role.name) && (
+              <> · {scopeFor(role.id)}</>
+            )}
+          </span>
+        </Button>
+      ))}
+    </div>
+  );
   const assign = async (id: string) => {
     setError("");
     try {
@@ -142,33 +165,23 @@ export function TaskRoles({
           </p>
         )}
       </div>
-      {canWrite && roles.some((r) => r.shortcuts.length > 0) && (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="text-xs text-muted-foreground max-sm:basis-full">
-            {t("Agent quick actions")}
-          </span>
-          {roles.flatMap((r) =>
-            r.shortcuts.map((action) => (
-              <Button
-                key={JSON.stringify([r.id, action.id])}
-                variant="outline"
-                size="sm-touch"
-                shrink
-                disabled={saving}
-                title={action.text}
-                onClick={() => request(r, action.text)}
-              >
-                <span className="truncate">
-                  @{r.name} · {action.name}
-                  {roles.some((other) => other.id !== r.id && other.name === r.name) && (
-                    <> · {scopeFor(r.id)}</>
-                  )}
-                </span>
-              </Button>
-            )),
-          )}
-        </div>
-      )}
+      {canWrite &&
+        shortcuts.length > 0 &&
+        (shortcuts.length > 2 ? (
+          <details className="min-w-0 border-y py-2">
+            <summary className="min-h-11 cursor-pointer py-2 text-sm wrap-anywhere sm:min-h-7 sm:py-1">
+              {t("Agent quick actions")} ({shortcuts.length})
+            </summary>
+            <div className="pt-2">{quickActions}</div>
+          </details>
+        ) : (
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground max-sm:basis-full">
+              {t("Agent quick actions")}
+            </span>
+            {quickActions}
+          </div>
+        ))}
       {error && (
         <p role="alert" className="text-sm text-destructive-foreground wrap-anywhere">
           {error}

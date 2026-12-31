@@ -1,5 +1,6 @@
 import {
   TASK_TEAM_WORKFLOW,
+  type KnowledgeEntry,
   type KnowledgeSnapshot,
   type WorkflowRunDetail,
   WS_METHODS,
@@ -20,6 +21,38 @@ import { setLanguagePreference } from "../../i18n";
 const at = "2026-01-01T00:00:00Z";
 const taskId = "7ae88eca-fb84-438c-9f56-50739a06fea8";
 const runId = "delivery-run";
+
+function taskSnapshot(task: NonNullable<KnowledgeEntry["task"]>): KnowledgeSnapshot {
+  return {
+    revision: "a",
+    pins: [],
+    memoryEnabled: false,
+    repositoryEnabled: false,
+    toolsEnabled: true,
+    entries: [
+      {
+        id: taskId,
+        title: "Fix compact layout",
+        body: "Check the delivery on a phone.",
+        kind: "todo",
+        done: false,
+        author: "user",
+        source: null,
+        category: "",
+        priority: "normal",
+        createdAt: at,
+        updatedAt: at,
+        planId: null,
+        threadId: null,
+        dependsOn: [],
+        comments: [],
+        personal: false,
+        shared: false,
+        task,
+      },
+    ],
+  };
+}
 
 it("shows role delivery progress and workflow questions on phone and desktop", async () => {
   setLanguagePreference("en");
@@ -175,11 +208,15 @@ it("shows role delivery progress and workflow questions on phone and desktop", a
   using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
   using _write = answerRpc(WS_METHODS.projectsKnowledgeWrite, () => Effect.succeed(data));
   using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  const calls: unknown[] = [];
   await using app = await openWorkflowApp({
     route: `/tasks?env=${ENVIRONMENT_ID}&project=${PROJECT_ID}&task=${taskId}`,
     providers: [CODEX_PROVIDER],
     threads: [engineer],
     detail: () => detail,
+    onAction: (method, input) => {
+      calls.push({ method, input });
+    },
     width: 390,
     height: 844,
   });
@@ -196,7 +233,126 @@ it("shows role delivery progress and workflow questions on phone and desktop", a
     .toBeVisible();
   expect(page.getByText(/work-1/).query()).toBeNull();
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  await page.getByRole("button", { name: "Stop Delivery · Fix compact layout" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm" }).click();
+  await expect
+    .poll(() => calls)
+    .toContainEqual({ method: WS_METHODS.workflowsCancel, input: { runId } });
   await page.viewport(1100, 800);
   await page.getByRole("button", { name: "Open question", exact: true }).click();
   await expect.poll(() => app.router.state.location.pathname).toContain(engineer.id);
 });
+
+it("keeps a completed run's verdict and evidence distinct without offering acceptance", async () => {
+  setLanguagePreference("en");
+  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  const data = taskSnapshot({ runs: [{ id: runId, title: "Delivery", at }] });
+  const detail: WorkflowRunDetail = {
+    run: {
+      runId,
+      workflow: TASK_TEAM_WORKFLOW,
+      version: 1,
+      title: "Delivery",
+      status: "completed",
+      detail: null,
+      result: `Repaired the compact layout.\nCOX_TEAM_RESULT:${JSON.stringify({
+        projectId: PROJECT_ID,
+        taskId,
+        recipe: "team",
+        accepted: true,
+        evidence: "Tested at 390px",
+        lesson: "",
+      })}`,
+      pauses: 0,
+      retired: false,
+      resumesAt: null,
+      parentRunId: null,
+      parentStep: null,
+      startedAt: at,
+      updatedAt: at,
+      endedAt: at,
+    },
+    steps: [],
+    questions: [],
+    references: [],
+    children: [],
+  };
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  using _write = answerRpc(WS_METHODS.projectsKnowledgeWrite, () => Effect.succeed(data));
+  await using _app = await openWorkflowApp({
+    route: `/tasks?env=${ENVIRONMENT_ID}&project=${PROJECT_ID}&task=${taskId}`,
+    detail: () => detail,
+    snapshot: { workflows: [], runs: [detail.run], questions: [] },
+    width: 390,
+    height: 844,
+  });
+  const verdict = page.getByLabelText("Delivery verdict");
+  await expect.element(verdict.getByText("Verification passed", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/Tested at 390px/)).toBeVisible();
+  expect(page.getByText(/Tested at 390px/).elements()).toHaveLength(1);
+  expect(verdict.getByText(/Tested at 390px/).query()).toBeNull();
+  expect(page.getByRole("button", { name: "Accept result" }).query()).toBeNull();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+});
+
+it.each(["start", "repair"] as const)(
+  "uses the existing dispatch or repair path for a saved task: %s",
+  async (scenario) => {
+    setLanguagePreference("en");
+    using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+    const repair = scenario === "repair";
+    const ownerTeamId = "team-delivery";
+    const saved = taskSnapshot({
+      acceptance: "user",
+      ...(repair ? { ownerTeamId } : {}),
+    });
+    const data: KnowledgeSnapshot = repair
+      ? {
+          ...saved,
+          teams: [
+            {
+              id: ownerTeamId,
+              name: "Delivery",
+              description: "Product delivery",
+              strategy: "parallel",
+              isDefault: false,
+              leadId: null,
+              nativeParallel: false,
+              parallelism: 1,
+              maxSteps: 1,
+              members: [],
+            },
+          ],
+        }
+      : saved;
+    using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+    using _write = answerRpc(WS_METHODS.projectsKnowledgeWrite, () => Effect.succeed(data));
+    await using _app = await openWorkflowApp({
+      route: `/tasks?env=${ENVIRONMENT_ID}&project=${PROJECT_ID}&task=${taskId}`,
+      providers: [CODEX_PROVIDER],
+      settings: { workflowsEnabled: !repair },
+      width: 390,
+      height: 844,
+    });
+    expect(page.getByRole("button", { name: "Accept result" }).query()).toBeNull();
+    expect(page.getByRole("button", { name: "Submit for acceptance" }).query()).toBeNull();
+    if (repair) {
+      const link = page.getByRole("link", { name: "Open workflow settings" });
+      await expect.element(link).toBeVisible();
+      expect(link.element().getAttribute("href")).toContain("/settings/scheduled-tasks");
+      expect(page.getByRole("button", { name: "Start task" }).query()).toBeNull();
+      return;
+    }
+    await page.getByRole("button", { name: "Start task", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Start task", exact: true });
+    await expect.element(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "Task details", exact: true }).click();
+    await expect
+      .element(page.getByRole("button", { name: "Submit for acceptance", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Draft in a new thread", exact: true }))
+      .toBeVisible();
+  },
+);

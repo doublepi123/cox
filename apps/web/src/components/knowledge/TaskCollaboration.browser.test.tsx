@@ -457,4 +457,13 @@ it("prepares targeted rework with prior context and never auto-starts it", async
   expect(changes).toHaveLength(1);
   expect(changes[0]).toMatchObject({ type: "task", action: "reject", reason });
   expect(starts).toHaveLength(0);
+  await expect
+    .element(page.getByText("Saved here only. No agent is notified.", { exact: true }))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Post note", exact: true }).click();
+  await expect
+    .element(page.getByText("Recorded on this task. Nothing was sent.", { exact: true }))
+    .toBeVisible();
+  expect(changes[1]).toMatchObject({ type: "task", action: "note", text: reason });
+  expect(starts).toHaveLength(0);
 });

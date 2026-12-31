@@ -34,7 +34,7 @@ const isHandoff = Schema.is(TeamWorkflowHandoff);
 
 type Props = TaskTeamInputs & {
   readonly details: ReadonlyMap<string, WorkflowRunDetail>;
-  readonly onSent: () => void;
+  readonly onSent: (runId: string) => void;
 };
 
 export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
@@ -156,7 +156,7 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
       const messageId = attempt.current.key;
       attempt.current = null;
       sent();
-      onSent();
+      onSent(runId);
       await record(
         runId,
         team.team ? `${team.team.name} · ${todo.title}` : todo.title,
@@ -202,6 +202,11 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
             {handoff.name}
           </strong>
           <p>{handoff.reason}</p>
+          <p className="text-xs text-muted-foreground">
+            {language === "zh"
+              ? "这只是建议，尚未启动。审阅不会自动派发。"
+              : "Recommendation only. Nothing has started, and reviewing does not dispatch it."}
+          </p>
           <Button
             size="sm-touch"
             variant="outline"
@@ -377,17 +382,26 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
         </p>
       )}
       {unlinked && !busy && (
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm-touch" onClick={() => openRun(unlinked.id)}>
-            {t("Open run")}
-          </Button>
-          <Button
-            size="sm-touch"
-            variant="outline"
-            onClick={() => void perform(() => record(unlinked.id, unlinked.name, unlinked.message))}
-          >
-            {t("Retry linking only")}
-          </Button>
+        <div className="grid min-w-0 gap-2 rounded-lg border border-warning/32 bg-warning-surface p-3">
+          <p className="text-sm wrap-anywhere">
+            {language === "zh"
+              ? "运行已存在，但任务关联尚未确认。只补关联，不重新派发。"
+              : "The run exists, but its task link is unconfirmed. Retry linking only; never dispatch again."}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm-touch" onClick={() => openRun(unlinked.id)}>
+              {t("Open run")}
+            </Button>
+            <Button
+              size="sm-touch"
+              variant="outline"
+              onClick={() =>
+                void perform(() => record(unlinked.id, unlinked.name, unlinked.message))
+              }
+            >
+              {t("Retry linking only")}
+            </Button>
+          </div>
         </div>
       )}
       {reviewFile && canRun && (

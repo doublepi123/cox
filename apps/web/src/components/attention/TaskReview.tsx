@@ -1,18 +1,14 @@
-import {
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  type ProjectId,
-  type TaskExecution,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 import { useRef, useState } from "react";
 import { useTranslation } from "~/i18n";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { knowledgeTodoBlocked } from "../knowledge/knowledgeActions.logic";
-import { useTaskReply } from "../knowledge/TaskActivity";
+import { TaskDeliverySummary } from "../knowledge/TaskDeliverySummary";
 import { taskOwner } from "../knowledge/TaskMeta";
-import { taskRunText } from "../knowledge/TaskTeamRuns";
+import { TaskReviewEvidence, useTaskReviewEvidence } from "../knowledge/TaskReviewEvidence";
+import { useTaskDelivery } from "../knowledge/useTaskDelivery";
 import { useProjectKnowledge } from "../knowledge/useProjectKnowledge";
 import { executionKeys, useTaskActivity } from "../knowledge/useTaskActivity";
 import { Button } from "../ui/button";
@@ -20,24 +16,6 @@ import { Textarea } from "../ui/textarea";
 import type { AttentionItem } from "./TaskAttentionButton";
 
 type Review = Extract<AttentionItem, { kind: "review" }>;
-
-function Evidence({ text }: { text: string }) {
-  return (
-    <p dir="auto" className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere select-text">
-      {text}
-    </p>
-  );
-}
-
-function Reply(props: { environmentId: EnvironmentId; projectId: ProjectId; turn: TaskExecution }) {
-  const { answer } = useTaskReply(props, props.turn);
-  const { t } = useTranslation();
-  return answer && !answer.streaming ? (
-    <Evidence text={answer.text} />
-  ) : (
-    <p className="text-muted-foreground">{t("Open the task to review the full result.")}</p>
-  );
-}
 
 export default function TaskReview({
   environmentId,
@@ -49,7 +27,7 @@ export default function TaskReview({
   onResolved: () => void;
 }) {
   const { projectId, id } = review;
-  const { language, t } = useTranslation();
+  const { t } = useTranslation();
   const { data, error, canWrite, saving, refresh, mutate } = useProjectKnowledge(
     environmentId,
     projectId,
@@ -69,7 +47,6 @@ export default function TaskReview({
   );
   const task = todo?.task;
   const run = task?.runs?.at(-1);
-  const turn = task?.executions?.at(-1);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const result = useEnvironmentQuery(
     run && canRead
@@ -77,16 +54,25 @@ export default function TaskReview({
       : null,
   );
   const activity = useTaskActivity(environmentId, projectId, todo ? [todo] : []);
+  const deliveryFor = useTaskDelivery(environmentId, projectId, data);
+  const detail = result.data && result.data.run.runId === run?.id ? result.data : undefined;
+  const evidence = useTaskReviewEvidence(environmentId, projectId, data, todo, detail);
   if (!data) return error ? <p role="alert">{error}</p> : <p>{t("Loading…")}</p>;
   if (!todo || !task) return <p role="status">{t("Request closed or already handled.")}</p>;
 
   const owner = taskOwner(data, todo);
-  const note = task.notes?.at(-1);
-  const documents = data.entries.filter((doc) => task.documentIds?.includes(doc.id));
-  const report =
-    result.data && result.data.run.runId === run?.id
-      ? taskRunText(result.data, { projectId, taskId: id }, language === "zh")
-      : "";
+  const statuses = executionKeys(todo).map((key) => activity.get(key) ?? null);
+  const dependencies = todo.dependsOn.flatMap((dependencyId) => {
+    const dependency = data.entries.find((entry) => entry.id === dependencyId);
+    if (dependency?.done && dependency.planId === todo.planId) return [];
+    return [
+      data.taskTitles?.[dependencyId] ??
+        dependency?.title ??
+        t("This entry is no longer available."),
+    ];
+  });
+  const delivery = deliveryFor(todo, statuses, dependencies, detail);
+  const round = Math.max(1, task.history?.filter((item) => item.action === "submit").length ?? 0);
   const active = executionKeys(todo).some((key) => {
     const state = activity.get(key);
     return state && state.runtime?.status !== "failed";
@@ -100,7 +86,7 @@ export default function TaskReview({
       saving ||
       error ||
       failure ||
-      (approve ? blocked || result.isPending : !reason.trim())
+      (approve ? !evidence.available || blocked || result.isPending : !reason.trim())
     )
       return;
     locked.current = true;
@@ -120,37 +106,13 @@ export default function TaskReview({
   };
   return (
     <div className="grid min-w-0 gap-3">
-      {owner && <p className="wrap-anywhere text-muted-foreground">@{owner}</p>}
-      {todo.body && <Evidence text={todo.body} />}
-      <section className="grid min-w-0 gap-2 border-y py-3">
-        <h4 className="text-xs font-medium text-muted-foreground">{t("Delivery evidence")}</h4>
-        {run &&
-          (report ? (
-            <Evidence text={report} />
-          ) : (
-            <p className="text-muted-foreground">
-              {result.isPending ? t("Loading…") : t("Open the task to review the full result.")}
-            </p>
-          ))}
-        {turn && canRead && (
-          <Reply environmentId={environmentId} projectId={projectId} turn={turn} />
-        )}
-        {note && <Evidence text={note.text} />}
-        {note?.attachments?.length ? (
-          <p className="wrap-anywhere text-muted-foreground">
-            {t("Attachments")}: {note.attachments.map((file) => file.name).join(", ")}
-          </p>
-        ) : null}
-        {documents.map((doc) => (
-          <details key={doc.id}>
-            <summary className="cursor-pointer py-1 wrap-anywhere">{doc.title}</summary>
-            <Evidence text={doc.body} />
-          </details>
-        ))}
-        {!run && !(turn && canRead) && !note && !documents.length && (
-          <p className="text-muted-foreground">{t("No delivery evidence attached.")}</p>
-        )}
-      </section>
+      <TaskDeliverySummary
+        delivery={delivery}
+        owner={owner}
+        round={round}
+        dependencies={dependencies}
+      />
+      <TaskReviewEvidence evidence={evidence} loading={result.isPending} />
       {blocked && (
         <p role="status">
           {active
@@ -178,13 +140,15 @@ export default function TaskReview({
         <p className="text-muted-foreground">{t("Project knowledge is read-only")}</p>
       ) : reason === null ? (
         <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm-touch"
-            disabled={saving || blocked || result.isPending}
-            onClick={() => void decide()}
-          >
-            {t("Accept result")}
-          </Button>
+          {evidence.available && (
+            <Button
+              size="sm-touch"
+              disabled={saving || blocked || result.isPending}
+              onClick={() => void decide()}
+            >
+              {t("Accept result")}
+            </Button>
+          )}
           <Button size="sm-touch" variant="outline" disabled={saving} onClick={() => setReason("")}>
             {t("Return for changes")}
           </Button>
@@ -200,6 +164,9 @@ export default function TaskReview({
             disabled={saving}
             onChange={(e) => setReason(e.currentTarget.value)}
           />
+          <p className="text-xs text-muted-foreground">
+            {t("Returning keeps the previous result and never starts rework automatically.")}
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm-touch"
@@ -218,6 +185,14 @@ export default function TaskReview({
             </Button>
           </div>
         </>
+      )}
+      {todo.body && (
+        <p
+          dir="auto"
+          className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere select-text"
+        >
+          {todo.body}
+        </p>
       )}
     </div>
   );

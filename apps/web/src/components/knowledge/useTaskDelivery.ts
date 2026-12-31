@@ -108,7 +108,10 @@ export function useTaskDelivery(
           : id && !run && live.isPending
             ? "pending"
             : undefined;
-    const view = taskDeliveryView(todo, statuses, blocked, zh, issue, receipt);
+    const view = {
+      ...taskDeliveryView(todo, statuses, blocked, zh, issue, receipt),
+      changedAt: projectId && run && !run.archived ? run.updatedAt : undefined,
+    };
     if (!projectId || !run) return view;
     if (view.phase === "decision") {
       const question = questions.get(run.runId) ?? matching?.questions?.[0];
