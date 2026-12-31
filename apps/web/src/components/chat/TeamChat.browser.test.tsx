@@ -618,7 +618,7 @@ it("transfers only one selected answer and links the team run without restarting
   await page.getByRole("textbox", { name: "Task message" }).fill("Verify this");
   await page.getByRole("combobox", { name: "Link task" }).selectOptions(taskId);
   await expect
-    .element(page.getByText(/Supervised members may request command approval/))
+    .element(page.getByText(/Actions requiring extra approval are skipped/))
     .toBeVisible();
   await button("Dispatch").click();
   await expect.poll(() => writes.length).toBe(1);

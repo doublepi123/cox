@@ -2,6 +2,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type ModelSelection,
+  EnvironmentId,
+  ProviderDriverKind,
+  TASK_TEAM_WORKFLOW,
   type OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
@@ -20,6 +23,8 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import { teamTurnPolicy } from "./teamExecution.ts";
+import { buildCodexTurnStartParams } from "./Adapters/CodexAdapterV2.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -137,6 +142,66 @@ const layerTest = layerWithWorkspace(
     forThread: ({ worktreePath }) =>
       Effect.succeed(worktreePath === null ? trackedWorkspace : noWorkspace),
   }),
+);
+
+it.effect(
+  "team reads use Codex's noninteractive read-only sandbox only on server-owned steps",
+  () =>
+    Effect.gen(function* () {
+      const system = { createdBy: "system", creationSource: "server" } as const;
+      const thread = {
+        ...makeThread({
+          now: yield* DateTime.now,
+          worktreePath: null,
+          runtimeMode: "approval-required",
+        }),
+        ...system,
+        workflowRun: {
+          workflow: TASK_TEAM_WORKFLOW,
+          environmentId: EnvironmentId.make("here"),
+          runId: "delivery",
+          step: "work-1",
+        },
+      };
+      const base = {
+        cwd: "/project-root",
+        interactionMode: "default",
+        runtimeMode: "approval-required",
+      } as const;
+      const codex = ProviderDriverKind.make("codex");
+      const params = yield* buildCodexTurnStartParams({
+        nativeThreadId: "worker",
+        codexInput: [{ type: "text", text: "Inspect the working tree" }],
+        runtimePolicy: teamTurnPolicy(thread, system, codex, base),
+        modelSelection,
+      });
+      assert.equal(params.approvalPolicy, "never");
+      assert.equal(params.sandboxPolicy?.type, "readOnly");
+      const projectWorker = {
+        ...thread,
+        workflowRun: { ...thread.workflowRun, workflow: "custom", managedTeam: true as const },
+      };
+      assert.equal(teamTurnPolicy(projectWorker, system, codex, base).approvalPolicy, "never");
+      assert.strictEqual(
+        teamTurnPolicy(thread, { createdBy: "user", creationSource: "web" }, codex, base),
+        base,
+      );
+      assert.strictEqual(
+        teamTurnPolicy(
+          { ...thread, workflowRun: { ...thread.workflowRun, workflow: "custom" } },
+          system,
+          codex,
+          base,
+        ),
+        base,
+      );
+      assert.strictEqual(
+        teamTurnPolicy(thread, system, ProviderDriverKind.make("claude"), base),
+        base,
+      );
+      const override = { ...base, approvalPolicy: "untrusted" };
+      assert.strictEqual(teamTurnPolicy(thread, system, codex, override), override);
+    }),
 );
 
 // The real folder resolution over a recorded task folder, for a project that tracks `/tracked/api`.

@@ -640,9 +640,11 @@ function ParallelAgentPill({
           className="flex min-w-0 max-w-full basis-full items-center gap-1 text-muted-foreground @md/activity:max-w-[18rem] @md/activity:basis-auto"
           title={operationTarget ?? undefined}
         >
-          <span className="shrink-0 font-medium text-foreground">
-            {operationActionText(operation, gt)}
-          </span>
+          {operationActionText(operation, gt) !== liveStateLabel(liveState, gt) && (
+            <span className="shrink-0 font-medium text-foreground">
+              {operationActionText(operation, gt)}
+            </span>
+          )}
           {operationTarget === null ? null : (
             <span className="min-w-0 truncate">{operationTarget}</span>
           )}
@@ -676,10 +678,12 @@ function ParallelAgentPill({
 function LiveParallelOverview({
   environmentId,
   agents,
+  approvals,
   onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly agents: ReadonlyArray<WorkflowActivityStep>;
+  readonly approvals: number;
   readonly onOpenThread: (thread: {
     readonly threadId: string;
     readonly environmentId: string | null;
@@ -687,19 +691,33 @@ function LiveParallelOverview({
 }) {
   const { t: gt } = useTranslation();
   if (agents.length === 0) return null;
+  const running = agents.length - approvals;
   return (
     <section
       aria-label={gt("Live agent overview")}
       data-workflow-live-overview
-      className="rounded-lg border border-info/40 bg-info/8 p-2.5 dark:bg-info/12"
+      className={cn(
+        "rounded-lg border p-2.5",
+        running === 0
+          ? "border-warning/40 bg-warning/8"
+          : "border-info/40 bg-info/8 dark:bg-info/12",
+      )}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-info-foreground">
-          <span aria-hidden className="size-2 rounded-full bg-info" />
-          {agents.length === 1
-            ? gt("1 agent running")
-            : gt("{count} agents running in parallel", { count: agents.length })}
-        </span>
+        {approvals > 0 && (
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-warning-foreground">
+            <span aria-hidden className="size-2 rounded-full bg-warning" />
+            {gt("{count} awaiting approval", { count: approvals })}
+          </span>
+        )}
+        {running > 0 && (
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-info-foreground">
+            <span aria-hidden className="size-2 rounded-full bg-info" />
+            {running === 1
+              ? gt("1 agent running")
+              : gt("{count} agents running in parallel", { count: running })}
+          </span>
+        )}
       </div>
       <ul className="mt-2 flex flex-wrap gap-1.5">
         {agents.map((item) => (
@@ -991,6 +1009,7 @@ function AgentActivityRow({
 }
 
 export interface WorkflowActivityProps {
+  readonly approvals: number;
   readonly environmentId: EnvironmentId;
   readonly run: WorkflowRun;
   readonly steps: ReadonlyArray<WorkflowStep>;
@@ -1002,6 +1021,7 @@ export interface WorkflowActivityProps {
 }
 
 export function WorkflowActivity({
+  approvals,
   environmentId,
   run,
   steps,
@@ -1059,6 +1079,7 @@ export function WorkflowActivity({
       </div>
 
       <LiveParallelOverview
+        approvals={approvals}
         environmentId={environmentId}
         agents={view.runningAgents}
         onOpenThread={onOpenThread}
@@ -1073,7 +1094,7 @@ export function WorkflowActivity({
               total: view.summary.total,
             })}
           />
-          <Metric label={gt("Running")} value={view.summary.running} tone="info" />
+          <Metric label={gt("Running")} value={view.summary.running - approvals} tone="info" />
           <Metric label={gt("Queued")} value={view.summary.queued} tone="warning" />
           <Metric label={gt("Attempts")} value={view.summary.attempts} />
           <Metric

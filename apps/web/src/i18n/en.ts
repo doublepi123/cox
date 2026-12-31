@@ -44,6 +44,10 @@ export const en = {
   "Wait for active work before accepting.": "Wait for active work before accepting.",
   "Action inbox": "Action inbox",
   "Pending decisions": "Pending decisions",
+  "Team leads review risky proposals within the call budget. Members keep their permissions.":
+    "Team leads review risky proposals within the call budget. Members keep their permissions.",
+  "Routine work stays within each member’s permissions. Actions requiring extra approval are skipped.":
+    "Routine work stays within each member’s permissions. Actions requiring extra approval are skipped.",
   "Delivery evidence": "Delivery evidence",
   "No delivery evidence attached.": "No delivery evidence attached.",
   "Open the task to review the full result.": "Open the task to review the full result.",
@@ -10736,6 +10740,7 @@ export const en = {
   "{count} active workflow run": "{count} active workflow run",
   "{count} active workflow runs": "{count} active workflow runs",
   "{count} agents running in parallel": "{count} agents running in parallel",
+  "{count} awaiting approval": "{count} awaiting approval",
   "{count} fields": "{count} fields",
   "{count} helpers": "{count} helpers",
   "{count} items": "{count} items",

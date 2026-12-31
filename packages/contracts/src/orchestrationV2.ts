@@ -150,6 +150,7 @@ export const OrchestrationV2WorkflowOrigin = Schema.Struct({
   runId: TrimmedNonEmptyString,
   workflow: TrimmedNonEmptyString,
   step: TrimmedNonEmptyString,
+  managedTeam: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2WorkflowOrigin = typeof OrchestrationV2WorkflowOrigin.Type;
 

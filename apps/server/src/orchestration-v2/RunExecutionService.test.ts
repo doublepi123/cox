@@ -5,6 +5,7 @@ import {
   ChatAttachmentId,
   ChatFileAttachment,
   CommandId,
+  EnvironmentId,
   MessageId,
   NodeId,
   type OrchestrationV2AppThread,
@@ -25,7 +26,9 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
   ServerSettingsError,
+  TASK_TEAM_WORKFLOW,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -3381,8 +3384,77 @@ it.effect("keeps completed runs completed when pull request refresh fails", () =
   }),
 );
 
+it.effect(
+  "team steps decline an unsupported live permission without ever publishing it as pending",
+  () =>
+    Effect.gen(function* () {
+      const key = "team-command";
+      const requestId = RuntimeRequestId.make("team-command-request");
+      const providerSessionId = ProviderSessionId.make(`session:${key}`);
+      const seen: string[] = [];
+      const result = yield* captureRootRunTermination({
+        key,
+        teamStep: true,
+        shouldFinalizeRun: () => Effect.succeed(true),
+        events: (ids) => {
+          const approval = {
+            type: "runtime_request.updated",
+            driver,
+            threadId: ids.threadId,
+            runtimeRequest: {
+              id: requestId,
+              kind: "command",
+              status: "pending",
+              nodeId: NodeId.make("approval-node"),
+              providerTurnId: ids.rootProviderTurnId,
+              nativeRequestRef: null,
+              createdAt: DateTime.makeUnsafe(0),
+              resolvedAt: null,
+              responseCapability: { type: "live", providerSessionId },
+            },
+          } as const;
+          return Stream.fromIterable([
+            approval,
+            approval,
+            {
+              ...approval,
+              runtimeRequest: {
+                ...approval.runtimeRequest,
+                id: RuntimeRequestId.make("question"),
+                kind: "user_input" as const,
+              },
+            },
+            rootTerminalEvent(ids, "completed"),
+          ]);
+        },
+        ingestNormalized: ({ event }) =>
+          Effect.sync(() => {
+            if (event.type === "runtime_request.updated") seen.push(event.runtimeRequest.kind);
+            return [];
+          }),
+      });
+      assert.deepEqual(seen, ["user_input"]);
+      const requests = result.finalEvents.filter(
+        (event) => event.type === "runtime-request.updated",
+      );
+      assert.lengthOf(requests, 1);
+      assert.deepInclude(requests[0]?.payload, {
+        id: requestId,
+        status: "resolved",
+        decision: "decline",
+      });
+      assert.deepEqual(
+        result.committedEffects
+          .filter((e) => e.request.type === "runtime-request.respond")
+          .map((e) => e.request),
+        [{ type: "runtime-request.respond", providerSessionId, requestId, decision: "decline" }],
+      );
+    }),
+);
+
 function captureRootRunTermination(input: {
   readonly key: string;
+  readonly teamStep?: boolean;
   readonly shouldFinalizeRun: () => Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>;
   readonly rejectTerminalWrite?: boolean;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
@@ -3508,7 +3580,19 @@ function captureRootRunTermination(input: {
       const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
       const start = runExecution.startRootRun({
         commandId: CommandId.make(`command:${input.key}`),
-        appThread: rootAppThread(ids.threadId),
+        appThread: input.teamStep
+          ? {
+              ...rootAppThread(ids.threadId),
+              createdBy: "system",
+              creationSource: "server",
+              workflowRun: {
+                environmentId: EnvironmentId.make("local"),
+                workflow: TASK_TEAM_WORKFLOW,
+                runId: "delivery",
+                step: "work-1",
+              },
+            }
+          : rootAppThread(ids.threadId),
         providerSessionId: ProviderSessionId.make(`session:${input.key}`),
         session: {
           events: Stream.empty,
@@ -3594,8 +3678,8 @@ function captureRootRunTermination(input: {
           messageId: MessageId.make(`message:${input.key}`),
           text: "interrupt projection",
           attachments: [],
-          createdBy: "user",
-          creationSource: "web",
+          createdBy: input.teamStep ? "system" : "user",
+          creationSource: input.teamStep ? "server" : "web",
         },
         modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
         runtimePolicy: {
@@ -4053,6 +4137,7 @@ function runBackgroundItemScenario(
             ingestNormalized: (input) =>
               Effect.gen(function* () {
                 const event = input.event;
+                if (options?.onIngest) yield* options.onIngest(event, { inSharedCommit });
                 if (event.type === "turn_item.updated") {
                   yield* Ref.update(observed, (current) => [
                     ...current,

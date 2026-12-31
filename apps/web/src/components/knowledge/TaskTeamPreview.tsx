@@ -203,6 +203,17 @@ export function TaskTeamPreview({
           </li>
         ))}
       </ol>
+      {team.team && (
+        <p className={hint}>
+          {lead && !review
+            ? t(
+                "Team leads review risky proposals within the call budget. Members keep their permissions.",
+              )
+            : t(
+                "Routine work stays within each member’s permissions. Actions requiring extra approval are skipped.",
+              )}
+        </p>
+      )}
       {expanded && (
         <p className={hint}>
           {t("Runs continue after closing. Retries can cost extra. Shared checkouts may conflict.")}

@@ -298,6 +298,14 @@ Connect providers in **Settings → Providers**. Under **My teams → Templates*
 **Project** or **Global** and preview a template such as **Development team** or **Code review**.
 Creating a team does not start a task. Check each member's model and permissions before dispatch.
 
+Team tool approvals stay out of the user's inbox. Codex runs routine commands inside the
+member's existing sandbox without prompting. A saved team's worker can propose a risky action
+before executing it. A read-only lead review and a single continuation in the original thread
+count against the team's call and cost limits. The lead cannot grant broader access. Without a
+lead, a valid decision or enough budget, the action does not proceed. Provider requests for
+additional permission are declined, not silently approved. Questions and final acceptance
+remain separate from tool permissions.
+
 In **Add member**, select one specialty, a general preset or **Custom**. General presets prefer an available Codex
 instance and default to **Full access**, allowing commands and file edits without prompting.
 If unavailable, the first supported alternative is **Auto**, **Auto-accept edits**, then

@@ -98,6 +98,111 @@ export function savedTeamCases(
     provider: Provider,
   ) => Effect.Effect<WorkflowRun & { readonly steps: readonly WorkflowStep[] }>,
 ) {
+  for (const decision of ["approve", "deny"] as const) {
+    it.effect(
+      `a team leader can ${decision} a single proposed action without elevating the worker`,
+      () =>
+        Effect.gen(function* () {
+          const request = {
+            action: "Run the local integration fixture",
+            reason: "It writes test data",
+          };
+          const { provider, calls } = script({
+            plan: { items: [{ ...fix, dependsOn: [] }] },
+            "work-1": { report: "Inspected", split: [], request },
+            "decide-work-1": { decision, reason: "Checked the task scope" },
+          });
+          const mission = input([editor], "adaptive", 5);
+          const ended = yield* run(
+            {
+              ...mission,
+              lead: {
+                ...lead,
+                runtimeMode: "full-access",
+                model: { ...lead.model, model: "team-chief" },
+              },
+            },
+            provider,
+          );
+          const judge = calls.find((c) => c.origin.step === "decide-work-1");
+          assert.equal(judge?.model?.model, "team-chief");
+          assert.include(judge?.prompt ?? "", request.action);
+          assert.equal(judge?.launch?.interactionMode, "plan");
+          assert.equal(judge?.launch?.runtimeMode, "approval-required");
+          const resume = calls.filter((c) => c.origin.step === "approved-work-1");
+          assert.lengthOf(resume, decision === "approve" ? 1 : 0);
+          if (decision === "approve") {
+            assert.equal(
+              calls.find((c) => c.origin.step === "work-1")?.launch?.runtimeMode,
+              editor.runtimeMode,
+            );
+            assert.equal(resume[0]?.thread, "thread-work-1");
+            assert.isUndefined(resume[0]?.launch);
+            assert.include(resume[0]?.prompt ?? "", request.action);
+            assert.equal(ended.status, "completed");
+          } else {
+            assert.equal(ended.status, "stopped");
+          }
+          assert.isAtMost(calls.length, 5);
+        }),
+    );
+  }
+
+  it.effect("a missing or malformed leader answer cannot resume a worker", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({
+        plan: { items: [scan] },
+        "work-1": {
+          report: "Pending",
+          split: [],
+          request: { action: "Inspect", reason: "Check scope" },
+        },
+        "decide-work-1": { decision: "yes" },
+      });
+      const ended = yield* run(input([reader], "adaptive", 5), provider);
+      assert.equal(ended.status, "stopped");
+      assert.deepEqual(
+        calls.map((c) => c.origin.step),
+        ["plan", "work-1", "decide-work-1"],
+      );
+    }),
+  );
+
+  it.effect("a requested decision never consumes the call reserved for final review", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({
+        plan: { items: [scan] },
+        "work-1": {
+          report: "Inspected",
+          split: [],
+          request: { action: "Start fixture", reason: "Temporary state" },
+        },
+      });
+      const ended = yield* run(input([reader], "adaptive", 4), provider);
+      assert.equal(ended.status, "stopped");
+      assert.lengthOf(calls, 2);
+    }),
+  );
+
+  it.effect("structured action proposals cannot introduce extra jobs into a fixed team", () =>
+    Effect.gen(function* () {
+      const data = input([editor], "sequence", 6);
+      const { provider, calls } = script({
+        "work-1": { report: "Pending", split: ["Unplanned job"] },
+      });
+      const ended = yield* run(
+        { ...data, lead, team: { ...data.team, leadId: lead.id } },
+        provider,
+      );
+      assert.equal(ended.status, "stopped");
+      assert.include(ended.detail ?? "", "Split exceeds step allocation");
+      assert.deepEqual(
+        calls.map((call) => call.origin.step),
+        ["plan", "work-1"],
+      );
+    }),
+  );
+
   it.effect("saved team consultation downgrades editors and never repairs or delegates", () =>
     Effect.gen(function* () {
       const data = input([{ ...editor, runtimeMode: "full-access" }, reviewer], "parallel");

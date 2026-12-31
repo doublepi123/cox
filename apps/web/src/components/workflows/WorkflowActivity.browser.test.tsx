@@ -467,6 +467,37 @@ const usageSettings = {
 };
 
 describe("WorkflowActivity", () => {
+  it("does not count four pending approvals as four agents making progress", async () => {
+    const workers = Array.from({ length: 4 }, (_, i) =>
+      liveShell(ThreadId.make(`work-${i + 1}`), `Work ${i + 1}`, true),
+    );
+    const shell = updatingShellStream([shellSnapshot(workers), shellSynchronized]);
+    using _shells = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () => shell.stream);
+    const waiting = { ...run, status: "waiting" as const };
+    const tasks = workers.map((worker) =>
+      step(worker.id, { kind: "agent", threadId: worker.id, status: "running", endedAt: null }),
+    );
+    await using app = await openWorkflowApp({
+      route: `/workflows?env=${ENVIRONMENT_ID}&run=${run.runId}`,
+      snapshot: { workflows: [], runs: [waiting], questions: [] },
+      detail: () => ({ run: waiting, steps: tasks, references: [] }),
+    });
+    const overview = app.screen.getByRole("region", { name: "Live agent overview" });
+    await expect.element(overview.getByText("4 awaiting approval", { exact: true })).toBeVisible();
+    expect(overview.getByText(/running in parallel/).query()).toBeNull();
+    await expect
+      .element(app.screen.getByRole("progressbar", { name: "Run progress" }))
+      .toHaveAttribute("aria-valuetext", "0 of 4 steps finished · 4 awaiting approval");
+    shell.send(
+      shellSnapshot(
+        workers.map((worker) => ({ ...worker, pendingRuntimeRequest: null })),
+        2,
+      ),
+    );
+    await expect.element(overview.getByText("4 agents running in parallel")).toBeVisible();
+    expect(overview.getByText("4 awaiting approval").query()).toBeNull();
+  });
+
   it("shows attributable usage per agent and for the run, with live operations in the overview", async () => {
     using _shells = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () => shellStream());
     await using app = await openWorkflowApp({
@@ -483,7 +514,8 @@ describe("WorkflowActivity", () => {
     await expect.element(screen.getByText("1 of 5")).toBeVisible();
     await expect.element(screen.getByText("Lint failed").first()).toBeVisible();
     await expect.element(screen.getByText("Queued · 4 ahead").first()).toBeVisible();
-    await expect.element(screen.getByText("2 agents running in parallel")).toBeVisible();
+    await expect.element(screen.getByText("1 agent running", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("1 awaiting approval", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("GPT-5").first()).toBeVisible();
     await expect.element(screen.getByText("Model unknown").first()).toBeVisible();
     await expect.element(screen.getByText("Waiting for your approval").first()).toBeVisible();
@@ -600,9 +632,8 @@ describe("WorkflowActivity", () => {
     await expect.element(writeToggle.getByText("$0.0123", { exact: true })).toBeVisible();
 
     const overview = screen.getByRole("region", { name: "Live agent overview" });
-    await expect
-      .element(overview.getByText("2 agents running in parallel", { exact: true }))
-      .toBeVisible();
+    await expect.element(overview.getByText("1 agent running", { exact: true })).toBeVisible();
+    await expect.element(overview.getByText("1 awaiting approval", { exact: true })).toBeVisible();
     await expect.element(overview.getByText("Editing", { exact: true })).toBeVisible();
     await expect.element(overview.getByText("src/app.ts", { exact: true })).toBeVisible();
   });

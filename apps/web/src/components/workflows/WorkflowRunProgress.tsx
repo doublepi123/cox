@@ -15,7 +15,7 @@ import {
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
 import { Atom } from "effect/reactivity";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useMemo } from "react";
 
 import { useTranslation } from "../../i18n";
 import { cn } from "../../lib/utils";
@@ -165,12 +165,30 @@ export function WorkflowProgressView({
   const total = steps.length;
   const done = steps.filter((step) => step.status === "completed").length;
   const failed = steps.filter((step) => step.status === "failed").length;
-  const running = steps.filter((step) => step.status === "running").length;
+  const approvalCount = useMemo(
+    () =>
+      Atom.make((get) => {
+        let count = 0;
+        for (const step of steps) {
+          if (step.status !== "running" || step.kind !== "agent" || !step.threadId) continue;
+          const ref = scopeThreadRef(
+            step.environmentId ? EnvironmentId.make(step.environmentId) : environmentId,
+            ThreadId.make(step.threadId),
+          );
+          if (get(environmentThreadShells.quietThreadShellAtom(ref))?.hasPendingApprovals) count++;
+        }
+        return count;
+      }),
+    [environmentId, steps],
+  );
+  const approvals = useAtomValue(approvalCount);
+  const running = steps.filter((step) => step.status === "running").length - approvals;
   const share = (count: number) => (total === 0 ? 0 : Math.min(100, (count / total) * 100));
   const summary = gt("{done} of {total} steps finished", { done, total });
   const detail = [
     summary,
     failed === 0 ? null : gt("{count} failed", { count: failed }),
+    approvals === 0 ? null : gt("{count} awaiting approval", { count: approvals }),
     running === 0 ? null : gt("{count} running", { count: running }),
   ]
     .filter((part): part is string => part !== null)
@@ -210,6 +228,13 @@ export function WorkflowProgressView({
                 style={{ width: `${share(failed)}%` }}
               />
             )}
+            {approvals > 0 && (
+              <span
+                aria-hidden
+                className="h-full bg-warning"
+                style={{ width: `${share(approvals)}%` }}
+              />
+            )}
             {running === 0 ? null : (
               <span
                 aria-hidden
@@ -228,6 +253,7 @@ export function WorkflowProgressView({
         }
       >
         <WorkflowActivity
+          approvals={approvals}
           environmentId={environmentId}
           run={run}
           steps={steps}

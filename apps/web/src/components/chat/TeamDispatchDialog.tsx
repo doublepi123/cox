@@ -391,11 +391,15 @@ export default function TeamDispatchDialog({
                     · {person.worktree ? t("New worktree") : t("Current checkout")}
                   </p>
                 ))}
-                {participants.some((person) => person.runtimeMode === "approval-required") && (
+                {participants.length > 0 && (
                   <p className="mt-1 border-t pt-2 text-foreground">
-                    {zh
-                      ? "受监督的成员会单独请求命令审批，不继承当前对话的权限。可在「团队 → 成员 → 执行设置」中调整。"
-                      : "Supervised members may request command approval separately. They use their own permissions. Edit them in Teams → Members → Run settings."}
+                    {profile?.leadId && (create || taskId)
+                      ? t(
+                          "Team leads review risky proposals within the call budget. Members keep their permissions.",
+                        )
+                      : t(
+                          "Routine work stays within each member’s permissions. Actions requiring extra approval are skipped.",
+                        )}
                   </p>
                 )}
               </div>

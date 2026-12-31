@@ -3673,6 +3673,7 @@ it.effect("keeps workflow agent threads out of project thread lists", () => {
       runId: "run:1",
       workflow: "review",
       step: "agent",
+      managedTeam: true as const,
     };
     const launched = yield* launches.launch({
       ...launchInput({ command: "command:workflow-step", thread: "thread:workflow-step" }),

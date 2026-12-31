@@ -43,6 +43,10 @@ export const zh = {
   "Wait for active work before accepting.": "相关执行尚未结束，请稍后验收。",
   "Action inbox": "待处理",
   "Pending decisions": "等你决定",
+  "Team leads review risky proposals within the call budget. Members keep their permissions.":
+    "常规操作直接执行。风险操作由负责人在调用上限内审核，不扩大成员权限。",
+  "Routine work stays within each member’s permissions. Actions requiring extra approval are skipped.":
+    "常规操作在成员权限内执行，需要额外批准的操作会跳过。",
   "Delivery evidence": "交付证据",
   "No delivery evidence attached.": "暂无交付证据。",
   "Open the task to review the full result.": "请打开任务详情查看完整结果。",
@@ -10336,6 +10340,7 @@ export const zh = {
   "{count} active workflow run": "{count} 个工作流运行进行中",
   "{count} active workflow runs": "{count} 个工作流运行进行中",
   "{count} agents running in parallel": "{count} 个智能体并行运行",
+  "{count} awaiting approval": "{count} 项等待批准",
   "{count} fields": "{count} 个字段",
   "{count} helpers": "{count} 个辅助文件",
   "{count} items": "{count} 个条目",

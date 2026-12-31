@@ -1,5 +1,6 @@
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { isTeamExecution } from "./teamExecution.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   isOrchestrationV2WorkActive,
@@ -19,6 +20,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  ProviderRequestKind,
   type ProviderSessionId,
   type ProviderThreadId,
   type ProviderTurnId,
@@ -707,6 +709,7 @@ export type RunExecutionServiceV2Error = typeof RunExecutionServiceV2Error.Type;
 
 const isRunExecutionIngestError = Schema.is(RunExecutionIngestError);
 const isProviderEventStreamError = Schema.is(ProviderAdapter.ProviderAdapterEventStreamError);
+const isApproval = Schema.is(ProviderRequestKind);
 
 export interface RunExecutionServiceV2StartRootRunInput {
   readonly commandId: CommandId;
@@ -1220,6 +1223,8 @@ export const layer: Layer.Layer<
 
     return RunExecutionServiceV2.of({
       startRootRun: Effect.fn("RunExecutionService.startRootRun")(function* (input) {
+        const teamTurn = isTeamExecution(input.appThread, input.message);
+        const declinedRequests = new Set<string>();
         const rootTurnOrigin: ProviderEventIngestor.ProviderTurnOrigin = {
           createdBy: input.message.createdBy,
           creationSource: input.message.creationSource,
@@ -2125,7 +2130,94 @@ export const layer: Layer.Layer<
           accepted: boolean;
         }) {
           if (!accepted) return;
-          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          const occurredAt = yield* DateTime.now;
+          const now = DateTime.toEpochMillis(occurredAt);
+          if (teamTurn) {
+            if (
+              event.type === "runtime_request.updated" &&
+              event.runtimeRequest.status === "pending" &&
+              isApproval(event.runtimeRequest.kind) &&
+              (event.threadId === undefined || event.threadId === input.run.threadId) &&
+              event.runtimeRequest.providerTurnId !== null &&
+              event.runtimeRequest.providerTurnId ===
+                (yield* Ref.get(eventRouting)).rootProviderTurnId
+            ) {
+              const request = event.runtimeRequest;
+              if (declinedRequests.has(request.id)) return;
+              const live =
+                request.responseCapability.type === "live" &&
+                request.responseCapability.providerSessionId === input.providerSessionId;
+              const commandId = CommandId.make(`team:decline:${input.attemptId}:${request.id}`);
+              const result = yield* eventSink.writeIfRunCurrent({
+                threadId: input.run.threadId,
+                runId: input.run.id,
+                activeAttemptId: input.attemptId,
+                expectedStatus: "running",
+                events: [
+                  {
+                    id: yield* idAllocator.allocate.event({ threadId: input.run.threadId }),
+                    type: "runtime-request.updated",
+                    threadId: input.run.threadId,
+                    runId: input.run.id,
+                    nodeId: request.nodeId,
+                    providerInstanceId: input.run.providerInstanceId,
+                    driver: event.driver,
+                    occurredAt,
+                    payload: {
+                      ...request,
+                      status: "resolved",
+                      resolvedAt: occurredAt,
+                      decision: "decline",
+                    },
+                  },
+                ],
+                effects: live
+                  ? [
+                      {
+                        id: `effect:${commandId}:runtime-request.respond:${request.id}`,
+                        commandId,
+                        threadId: input.run.threadId,
+                        request: {
+                          type: "runtime-request.respond",
+                          providerSessionId: input.providerSessionId,
+                          requestId: request.id,
+                          decision: "decline",
+                        },
+                      },
+                    ]
+                  : [],
+              });
+              if (result.committed) declinedRequests.add(request.id);
+              return;
+            }
+            if (
+              event.type === "node.updated" &&
+              event.node.kind === "approval_request" &&
+              event.node.threadId === input.run.threadId &&
+              event.node.status === "waiting"
+            ) {
+              event = {
+                ...event,
+                node: { ...event.node, status: "cancelled", completedAt: occurredAt },
+              };
+            }
+            if (
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.threadId === input.run.threadId &&
+              event.turnItem.status === "waiting"
+            ) {
+              event = {
+                ...event,
+                turnItem: {
+                  ...event.turnItem,
+                  status: "cancelled",
+                  completedAt: occurredAt,
+                  updatedAt: occurredAt,
+                },
+              };
+            }
+          }
           if (event.type === "turn.terminal") {
             yield* Ref.set(terminalEvent, event);
             const pending = usage.finish();

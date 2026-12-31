@@ -74,7 +74,7 @@ export const taskTeamWorkflow = {
           const taskFiles = new TaskFiles(team, team.attachmentIds);
           roleAgents = {
             ...agents,
-            start: (input) => agents.start({ ...input, taskFiles }),
+            start: (input) => agents.start(input.thread ? input : { ...input, taskFiles }),
           };
         }
         yield* title(team.title);

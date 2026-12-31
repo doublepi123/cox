@@ -14,9 +14,15 @@ export type TeamItem = typeof Item.Type;
 export const TeamPlan = Schema.Struct({
   items: Schema.Array(Item).check(Schema.isMinLength(1), Schema.isMaxLength(24)),
 });
+export const TeamActionRequest = Schema.Struct({ action: job, reason: job });
+export const TeamActionDecision = Schema.Struct({
+  decision: Schema.Literals(["approve", "deny"]),
+  reason: job,
+});
 export const TeamProgress = Schema.Struct({
   report: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(8000)),
   split: Schema.Array(job).check(Schema.isMaxLength(4)),
+  request: Schema.optionalKey(TeamActionRequest),
 });
 export const repairTarget = Schema.NullOr(itemId);
 

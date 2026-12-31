@@ -111,6 +111,7 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import { teamTurnPolicy } from "./teamExecution.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -1466,10 +1467,15 @@ export const layer: Layer.Layer<
         sideChat === true && parentThreadId !== null
           ? (yield* projectionStore.getThreadRecords(parentThreadId, [])).thread
           : projection.thread;
-      const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
-        thread: { ...projection.thread, runtimeMode: permissionsThread.runtimeMode },
-        modelSelection: runSelection,
-      });
+      const resolvedRuntimePolicy = teamTurnPolicy(
+        projection.thread,
+        message,
+        providerThread.driver,
+        yield* runtimePolicy.resolve({
+          thread: { ...projection.thread, runtimeMode: permissionsThread.runtimeMode },
+          modelSelection: runSelection,
+        }),
+      );
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const initialNativeThreadId = providerThread.nativeThreadRef?.nativeId;
       const fullTurnRecords = yield* Effect.cached(

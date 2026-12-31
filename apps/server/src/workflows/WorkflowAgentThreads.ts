@@ -168,6 +168,17 @@ const make = Effect.gen(function* () {
             reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
           });
         }
+        if (
+          input.managedTeam &&
+          (shell.workflowRun?.runId !== input.origin.runId ||
+            shell.workflowRun.workflow !== input.origin.workflow ||
+            shell.workflowRun.environmentId !== here ||
+            (shell.workflowRun.workflow !== TASK_TEAM_WORKFLOW && !shell.workflowRun.managedTeam))
+        ) {
+          return yield* new WorkflowAgentError({
+            reason: "Team continuation is outside this run.",
+          });
+        }
         const sent = yield* threads
           .sendToThread({
             projectId: shell.projectId,
@@ -250,7 +261,11 @@ const make = Effect.gen(function* () {
         initialMessage: { messageId, text: input.prompt, attachments, ...outputSchema },
         createdBy: "system",
         creationSource: "server",
-        workflowRun: { environmentId: here, ...input.origin },
+        workflowRun: {
+          environmentId: here,
+          ...input.origin,
+          ...(input.managedTeam ? { managedTeam: true as const } : {}),
+        },
       });
       const launch = Effect.gen(function* () {
         if (!taskFiles) return yield* launches.launch(request([]));

@@ -259,8 +259,15 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
                   ? "咨询可能产生费用。仅提供建议，不修改文件。"
                   : "Consultations may incur costs. Advice only, no file edits."
                 : zh
-                  ? "运行可能产生费用。仅发送上方内容，岗位使用各自的权限。"
-                  : "Runs may incur costs. Only the content above is sent. Roles use their own permissions."}
+                  ? "运行可能产生费用。仅发送上方内容。"
+                  : "Runs may incur costs. Only the content above is sent."}{" "}
+              {proposal.kind !== "consult" && team.leadId
+                ? t(
+                    "Team leads review risky proposals within the call budget. Members keep their permissions.",
+                  )
+                : t(
+                    "Routine work stays within each member’s permissions. Actions requiring extra approval are skipped.",
+                  )}
             </p>
             {problem && <p role="alert">{problem}</p>}
           </div>

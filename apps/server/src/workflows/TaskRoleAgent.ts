@@ -6,7 +6,13 @@ import { RunContext, stop, within } from "./workflow.ts";
 import { agent, type AgentOptions, SingleAgentTurn } from "./workflowAgent.ts";
 import { WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
 import { jsonText } from "./WorkflowStore.ts";
-import { repairTarget, TeamPlan, TeamProgress } from "./TeamPlan.ts";
+import {
+  repairTarget,
+  TeamActionDecision,
+  TeamActionRequest,
+  TeamPlan,
+  TeamProgress,
+} from "./TeamPlan.ts";
 import { teamCapacity } from "./TeamCapacity.ts";
 
 interface Assignment {
@@ -35,6 +41,7 @@ export function taskRoleOptions(
       member.role,
       `Task: ${team.title}`,
       team.brief,
+      "Do routine work inside your existing permissions. Never ask the user for tool approval. Do not bypass a sandbox or retry a denied action. Report any blocked operation as a limitation.",
       `${team.consultation ? "Advise only on" : "Your assignment"}: ${assignment.job}`,
       "Report your result and evidence. Do not close or reassign this task.",
       !team.consultation &&
@@ -62,7 +69,11 @@ const Verdict = Schema.Struct({
   lesson: proof,
 });
 export type Verdict = typeof Verdict.Type;
-const TeamVerdict = Schema.Struct({ ...Verdict.fields, repairId: repairTarget });
+const TeamVerdict = Schema.Struct({
+  ...Verdict.fields,
+  repairId: repairTarget,
+  request: Schema.optionalKey(TeamActionRequest),
+});
 const Plan = Schema.Struct({
   plan: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(6000)),
   specialistIds: Schema.Array(Schema.String).check(Schema.isMaxLength(8)),
@@ -73,7 +84,9 @@ interface RoleStep extends Assignment {
   readonly name: string;
   readonly verify: boolean;
   readonly allowance: number;
-  readonly split?: boolean;
+  readonly structuredReport?: boolean;
+  readonly decide?: boolean;
+  readonly continueThread?: string;
 }
 
 const unavailable =
@@ -110,12 +123,27 @@ export const roleRunner = Effect.fnUntraced(function* (
       const key = i ? `${name}-alt-${i}` : name;
       const attempt = Effect.gen(function* () {
         if (team.team) {
+          if (step.decide)
+            return yield* agent.try(key, {
+              ...options,
+              model,
+              runtimeMode: "approval-required",
+              interactionMode: "plan",
+              returns: TeamActionDecision,
+              timeout: "2 minutes",
+            });
+          if (step.continueThread) {
+            const continuation = { thread: { threadId: step.continueThread }, brief: step.job };
+            return step.verify
+              ? yield* agent.try(key, { ...continuation, returns: TeamVerdict })
+              : yield* agent.try(key, continuation);
+          }
           if (step.verify)
             return yield* agent.try(key, { ...options, model, returns: TeamVerdict });
           if (name === "plan" && team.team.strategy === "adaptive") {
             return yield* agent.try(key, { ...options, model, returns: TeamPlan });
           }
-          if (step.split)
+          if (step.structuredReport)
             return yield* agent.try(key, { ...options, model, returns: TeamProgress });
         }
         if (step.verify) return yield* agent.try(key, { ...options, model, returns: Verdict });
@@ -153,6 +181,8 @@ export const roleRunner = Effect.fnUntraced(function* (
           check,
           plan,
           items,
+          request: data && "request" in data ? data.request : undefined,
+          decision: data && "decision" in data ? data : undefined,
           split: progress?.split ?? [],
           repairId,
           step: key,
@@ -169,6 +199,8 @@ export const roleRunner = Effect.fnUntraced(function* (
           check: undefined,
           plan: undefined,
           items: undefined,
+          request: undefined,
+          decision: undefined,
           split: [],
           repairId: null,
           step: key,
