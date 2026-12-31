@@ -1296,6 +1296,164 @@ it.effect("a thread lists the runs it started and the runs its agent steps ran i
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect(
+  "thread history skips a stored archive before its window and keeps a restored or cancelled run",
+  () =>
+    Effect.gen(function* () {
+      const file = yield* databaseFile();
+      yield* Effect.provide(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const threadId = "history-thread";
+          const historyWindow = 50;
+          const archiveOf = (status: string, pauses: number, updatedAt: string) =>
+            `ui/archive/${status}/${pauses}/${updatedAt}`;
+          const markNames = (runId: string) =>
+            sql<{ readonly name: string }>`
+              SELECT name FROM workflow_marks WHERE run_id = ${runId} ORDER BY name
+            `.pipe(
+              Effect.orDie,
+              Effect.map((rows) => rows.map((row) => row.name)),
+            );
+          const storedUpdatedAt = (runId: string) =>
+            sql<{ readonly updated_at: string }>`
+              SELECT updated_at FROM workflow_runs WHERE run_id = ${runId}
+            `.pipe(
+              Effect.orDie,
+              Effect.map((rows) => rows[0]?.updated_at),
+            );
+
+          const rawEnded = "2026-02-28T00:05:00.000Z";
+          const staleEnded = "2026-02-01T00:05:00.000Z";
+          const archivedEnded = "2026-02-15T00:05:00.000Z";
+          const archivedMark = archiveOf("cancelled", 0, archivedEnded);
+          const hiddenEnded = "2026-05-01T00:05:00.000Z";
+          const place = (
+            runId: string,
+            via: "origin" | "step" | "both",
+            endedAt: string,
+            marks: readonly string[] = [],
+            title = runId,
+          ) =>
+            Effect.gen(function* () {
+              const status =
+                marks.length || runId.startsWith("cancelled-") ? "cancelled" : "completed";
+              const fields = { runId, startedAt: endedAt, endedAt, status };
+              yield* insertRun(sql, { ...fields, workflow: "deploy", title });
+              if (via !== "step")
+                yield* insertStudioRun(sql, { runId, origin: "thread", threadId });
+              if (via !== "origin")
+                yield* insertStep(sql, { ...fields, threadId, kind: "agent", name: "publish" });
+              for (const mark of marks) {
+                yield* sql`INSERT INTO workflow_marks (run_id, name, count) VALUES (${runId}, ${mark}, 1)`.pipe(
+                  Effect.orDie,
+                );
+              }
+            });
+          for (let i = 0; i < historyWindow; i++) {
+            const minute = String(i).padStart(2, "0");
+            const ended = `2026-04-01T01:${minute}:30.000Z`;
+            const marks = [archiveOf("cancelled", 0, ended)];
+            yield* place(`origin-archived-${minute}`, "origin", ended, marks);
+            yield* place(
+              `step-archived-${minute}`,
+              "step",
+              ended,
+              marks,
+              `Step archive filler ${minute}`,
+            );
+          }
+          yield* place("cancelled-raw", "origin", rawEnded);
+          yield* place("cancelled-stale", "origin", staleEnded, [
+            "ui/archive",
+            archiveOf("cancelled", 0, "2025-06-01T00:00:00.000Z"),
+            archiveOf("cancelled", 3, staleEnded),
+            archiveOf("paused", 1, "2025-05-01T00:00:00.000Z"),
+          ]);
+          yield* place(
+            "cancelled-archived",
+            "both",
+            archivedEnded,
+            [archivedMark],
+            "Cancelled stored-archive-cancel",
+          );
+          yield* place("both-ways", "both", "2026-02-20T00:05:00.000Z");
+          yield* place("both-archived", "both", hiddenEnded, [
+            archiveOf("cancelled", 0, hiddenEnded),
+          ]);
+          yield* place("origin-kept", "origin", "2026-01-01T00:05:00.000Z");
+          yield* place("step-kept", "step", "2026-01-02T00:05:00.000Z");
+
+          const ids = (result: WorkflowStudioResult) => (result.runs ?? []).map((run) => run.runId);
+          const visible = [
+            "cancelled-raw",
+            "both-ways",
+            "cancelled-stale",
+            "step-kept",
+            "origin-kept",
+          ];
+          const archivedMarks = yield* markNames("cancelled-archived");
+          const staleMarks = yield* markNames("cancelled-stale");
+          const archivedUpdatedAt = yield* storedUpdatedAt("cancelled-archived");
+          const history = yield* WorkflowStudioStore.threadStudioRuns(threadId);
+          assert.deepStrictEqual(ids(history), visible);
+          assert.deepStrictEqual(yield* markNames("cancelled-archived"), archivedMarks);
+          assert.equal(yield* storedUpdatedAt("cancelled-archived"), archivedUpdatedAt);
+          const raw = history.runs?.find((run) => run.runId === "cancelled-raw");
+          assert.equal(raw?.status, "cancelled");
+          assert.equal(raw?.result, null);
+          assert.equal(raw?.endedAt, rawEnded);
+          assert.equal(raw?.updatedAt, rawEnded);
+          assert.notEqual(raw?.archived, true);
+          const stale = history.runs?.find((run) => run.runId === "cancelled-stale");
+          assert.equal(stale?.status, "cancelled");
+          assert.equal(stale?.result, null);
+          assert.equal(stale?.endedAt, staleEnded);
+          assert.notEqual(stale?.archived, true);
+          assert.deepStrictEqual(
+            ids(yield* WorkflowStudioStore.searchStudioRuns("stored-archive-cancel")),
+            ["cancelled-archived"],
+          );
+          const searchedFillers = ids(
+            yield* WorkflowStudioStore.searchStudioRuns("Step archive filler"),
+          );
+          assert.equal(searchedFillers.length, 40);
+          assert.equal(
+            searchedFillers[0],
+            `step-archived-${String(historyWindow - 1).padStart(2, "0")}`,
+          );
+          assert.equal(searchedFillers.includes("cancelled-raw"), false);
+
+          yield* sql`
+            DELETE FROM workflow_marks
+            WHERE run_id = 'cancelled-archived' AND name = ${archivedMark}
+          `.pipe(Effect.orDie);
+          const restored = yield* WorkflowStudioStore.threadStudioRuns(threadId);
+          assert.deepStrictEqual(ids(restored), [
+            "cancelled-raw",
+            "both-ways",
+            "cancelled-archived",
+            "cancelled-stale",
+            "step-kept",
+            "origin-kept",
+          ]);
+          const returned = restored.runs?.find((run) => run.runId === "cancelled-archived");
+          assert.equal(returned?.status, "cancelled");
+          assert.equal(returned?.result, null);
+          assert.equal(returned?.endedAt, archivedEnded);
+          assert.equal(returned?.updatedAt, archivedEnded);
+          assert.notEqual(returned?.archived, true);
+          assert.deepStrictEqual(yield* markNames("cancelled-stale"), staleMarks);
+          assert.deepStrictEqual(
+            ids(yield* WorkflowStudioStore.searchStudioRuns("stored-archive-cancel")),
+            ["cancelled-archived"],
+          );
+        }),
+        stack(file, [], new Map<string, string>()),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("keeps the studio's tables and a trigger switch pinned to its fingerprint", () =>
   Effect.gen(function* () {
     const file = yield* databaseFile();

@@ -16,7 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as WorkflowStepUsage from "./WorkflowStepUsage.ts";
 import { type ControlRow, controlsOf } from "./WorkflowCheckpoints.ts";
-import { cacheResultPreviews, legacyResultPreviewJson } from "./WorkflowStore.ts";
+import { archiveMarkName, cacheResultPreviews, legacyResultPreviewJson } from "./WorkflowStore.ts";
 import * as WorkflowsService from "./Workflows.ts";
 
 const INSPECTION_LOGS_KEPT = 2_000;
@@ -348,16 +348,18 @@ export const threadStudioRuns = Effect.fn("WorkflowStudioStore.threadStudioRuns"
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly run_id: string }>`
-    SELECT run_id FROM (
-      SELECT s.run_id AS run_id, r.started_at AS started_at, r.rowid AS order_id
-      FROM workflow_studio_runs s JOIN workflow_runs r ON r.run_id = s.run_id
-      WHERE s.thread_id = ${threadId}
+    SELECT workflow_runs.run_id AS run_id
+    FROM (
+      SELECT s.run_id FROM workflow_studio_runs s WHERE s.thread_id = ${threadId}
       UNION
-      SELECT step.run_id, r.started_at, r.rowid
-      FROM workflow_steps step JOIN workflow_runs r ON r.run_id = step.run_id
-      WHERE step.thread_id = ${threadId}
+      SELECT step.run_id FROM workflow_steps step WHERE step.thread_id = ${threadId}
+    ) matched
+    JOIN workflow_runs ON workflow_runs.run_id = matched.run_id
+    WHERE NOT EXISTS (
+      SELECT 1 FROM workflow_marks m
+      WHERE m.run_id = workflow_runs.run_id AND m.name = ${archiveMarkName(sql)}
     )
-    ORDER BY started_at DESC, order_id DESC
+    ORDER BY workflow_runs.started_at DESC, workflow_runs.rowid DESC
     LIMIT ${THREAD_RUNS_KEPT}
   `.pipe(Effect.orDie);
   const runs = yield* loadRuns(

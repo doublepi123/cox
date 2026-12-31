@@ -777,6 +777,9 @@ export const adoptStepTurn = Effect.fn("WorkflowStore.adoptStepTurn")(function* 
   return rows.length > 0;
 });
 
+export const archiveMarkName = (sql: SqlClient.SqlClient) =>
+  sql`'ui/archive/' || workflow_runs.status || '/' || workflow_runs.pauses || '/' || workflow_runs.updated_at`;
+
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const changes = yield* PubSub.unbounded<string>();
@@ -805,7 +808,7 @@ export const make = Effect.gen(function* () {
   const openQuestionRuns = sql`
     SELECT run_id FROM workflow_waits WHERE request_json IS NOT NULL AND signalled_at IS NULL
   `;
-  const archiveName = sql`'ui/archive/' || workflow_runs.status || '/' || workflow_runs.pauses || '/' || workflow_runs.updated_at`;
+  const archiveName = archiveMarkName(sql);
   const archiveColumn = sql`EXISTS (
     SELECT 1 FROM workflow_marks m WHERE m.run_id = workflow_runs.run_id AND m.name = ${archiveName}
   ) AS archived`;
