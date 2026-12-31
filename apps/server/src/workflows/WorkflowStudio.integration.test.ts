@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type Project,
+  type TaskRole,
   type WorkflowStudioEntry,
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
@@ -124,6 +125,7 @@ type StudioServices =
   | Path.Path;
 
 interface StudioFiles {
+  readonly agents?: WorkflowAgents["Service"];
   readonly globalFiles?: Readonly<Record<string, string>> | undefined;
   readonly projectFiles?: Readonly<Record<string, string>> | undefined;
   readonly threads?: Readonly<Record<string, "active" | "archived" | "deleted">> | undefined;
@@ -283,21 +285,22 @@ const withStudio = <A, E>(
     );
     const agents = Layer.succeed(
       WorkflowAgents,
-      WorkflowAgents.of({
-        start: (input) =>
-          Effect.fail(
-            new WorkflowAgentError({
-              reason: `Agent step ${input.key} is not used by the workflow studio test.`,
-            }),
-          ),
-        result: () =>
-          Effect.fail(
-            new WorkflowAgentError({
-              reason: "Agent results are not used by the workflow studio test.",
-            }),
-          ),
-        interrupt: () => Effect.succeed("ended"),
-      }),
+      options.agents ??
+        WorkflowAgents.of({
+          start: (input) =>
+            Effect.fail(
+              new WorkflowAgentError({
+                reason: `Agent step ${input.key} is not used by the workflow studio test.`,
+              }),
+            ),
+          result: () =>
+            Effect.fail(
+              new WorkflowAgentError({
+                reason: "Agent results are not used by the workflow studio test.",
+              }),
+            ),
+          interrupt: () => Effect.succeed("ended"),
+        }),
     );
     const stack = Layer.mergeAll(runtime, projects, projections).pipe(
       Layer.provideMerge(Layer.mergeAll(storage, NodeCrypto.layer, agents)),
@@ -323,6 +326,94 @@ const entryNamed = (
 
 const ticking = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.raceFirst(effect, Effect.forever(TestClock.adjust("1 second")));
+
+it.effect("trusted workflow resolves its project's Agents once and runs the selected role", () => {
+  const role: TaskRole = {
+    id: "30cc0179-e4e2-4140-97ca-cde896201666",
+    name: "Review",
+    specialty: "reviewer",
+    model: { instanceId: ProviderInstanceId.make("fixture"), model: "project-review" },
+    instructions: "Inspect the candidate.",
+    skills: ["check"],
+    runtimeMode: "approval-required",
+    concurrency: 1,
+    budget: null,
+    shortcuts: [],
+    worktree: false,
+  };
+  const reads: string[] = [];
+  const starts: Parameters<WorkflowAgents["Service"]["start"]>[0][] = [];
+  return withStudio(
+    {
+      agents: {
+        directory: (projectId) =>
+          Effect.sync(() => {
+            reads.push(projectId);
+            return {
+              workspaceRoot: "/fixture",
+              directory: {
+                revision: "one",
+                local: [role],
+                globals: [{ ...role, model: null }],
+              },
+            };
+          }),
+        start: (input) =>
+          Effect.sync(() => {
+            starts.push(input);
+            return { threadId: "review-thread", turnId: "review-turn" };
+          }),
+        result: () => Effect.succeed({ ending: "completed", reply: "verified", detail: "" }),
+        interrupt: () => Effect.succeed("ended"),
+      },
+      projectFiles: {
+        "roles.mjs": `Cox.workflow("roles", { version: 1, payload: Schema.Struct({}) }, () => Effect.gen(function* () {
+      const selected = yield* Cox.agents("roles", ["reviewer"]);
+      if (selected.outcome !== "done") return selected.reason;
+      const { members: [member], projectId } = selected.value;
+      const reviewed = yield* Cox.within("task-role:" + projectId + ":" + member.id, { limit: member.concurrency },
+        Cox.agent.try("review", { project: projectId, model: member.model, brief: member.brief, runtimeMode: member.runtimeMode }));
+      const absent = yield* Cox.agents("absent", ["engineer"]);
+      return [reviewed.value, absent.outcome];
+    }));`,
+      },
+    },
+    ({ projectId }) =>
+      ticking(
+        Effect.gen(function* () {
+          const studio = WorkflowStudio.workflowStudio;
+          const listed = yield* studio({ action: "project", projectId });
+          yield* studio({
+            action: "trust",
+            projectId,
+            file: "roles.mjs",
+            fingerprint: listed.files![0]!.fingerprint,
+            enabled: true,
+          });
+          const entry = entryNamed((yield* studio({ action: "catalog" })).entries, "roles");
+          const started = yield* studio({
+            action: "start",
+            workflow: "roles",
+            version: 1,
+            key: "agents",
+            input: {},
+            fingerprint: entry.fingerprint,
+          });
+          const done = yield* (yield* Workflows.Workflows).waitFor(
+            started.runId!,
+            (run) => run.status === "completed",
+          );
+          assert.deepEqual(done.result, ["verified", "failed"]);
+          assert.deepEqual(reads, [projectId, projectId]);
+          assert.equal(starts.length, 1);
+          assert.deepEqual(starts[0]?.model, role.model);
+          assert.equal(starts[0]?.project, projectId);
+          assert.equal(starts[0]?.launch?.runtimeMode, role.runtimeMode);
+          assert.include(starts[0]!.prompt, "$check\n\nInspect the candidate.");
+        }),
+      ),
+  );
+});
 
 const portSource = (revision: string, fixed = false, version = 1) => `Cox.workflow(
   "port",

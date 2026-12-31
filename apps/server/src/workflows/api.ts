@@ -26,4 +26,5 @@ export {
   workflow,
 } from "./workflow.ts";
 export { agent, ask } from "./workflowAgent.ts";
+export { agents } from "./workflowRoles.ts";
 export const supportsBusinessCheckpoints = true;

@@ -35,7 +35,7 @@ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { launchThread } from "../orchestration-v2/ThreadMessageIntake.ts";
 import { knowledgeScopeForProject } from "../project/KnowledgeAccess.ts";
-import { prepareTaskAttachments } from "../project/ProjectKnowledge.ts";
+import { prepareTaskAttachments, readAgentDirectory } from "../project/ProjectKnowledge.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { DocumentText } from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -77,8 +77,9 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const server = yield* Effect.serviceOption(ServerConfig);
   const storage = yield* Effect.all({
-    config: Effect.serviceOption(ServerConfig),
+    config: Effect.succeed(server),
     fs: Effect.serviceOption(FileSystem.FileSystem),
     documents: Effect.serviceOption(DocumentText),
   }).pipe(Effect.map(Option.all));
@@ -410,6 +411,22 @@ const make = Effect.gen(function* () {
   });
   // Thread launches and sends are user work, not engine bookkeeping, so they are never sampled.
   return WorkflowAgents.of({
+    directory: Effect.fn("WorkflowAgents.directory")(function* (id) {
+      if (Option.isNone(server)) {
+        return yield* new WorkflowAgentError({ reason: "Agent directory unavailable." });
+      }
+      const projectId = ProjectId.make(id);
+      const { project } = yield* projectDefaults(projectId);
+      const { stateDir } = server.value;
+      const scope = yield* knowledgeScopeForProject(projectId, project, stateDir).pipe(
+        Effect.mapError(failed("Could not resolve the agent directory")),
+      );
+      const directory = yield* Effect.tryPromise({
+        try: () => readAgentDirectory(stateDir, scope),
+        catch: () => new WorkflowAgentError({ reason: "Could not read the agent directory." }),
+      });
+      return { workspaceRoot: scope.workspaceRoot, directory };
+    }),
     checkTeamBudget: Effect.fn("WorkflowAgents.checkTeamBudget")(function* (runId, limit) {
       if (Option.isNone(sql)) return false;
       return yield* teamBudgetAllowsNext(runId, limit).pipe(

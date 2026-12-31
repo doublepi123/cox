@@ -74,6 +74,7 @@ export class RunContext extends Context.Service<
   {
     readonly runId: string;
     readonly workflow: string;
+    readonly projectId?: string | undefined;
     readonly store: WorkflowStore.WorkflowStore["Service"];
     readonly inherited: (
       name: string,
@@ -1438,6 +1439,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
           RunContext.of({
             runId,
             workflow: definition.name,
+            projectId: definition.projectId,
             store,
             inherited: Effect.fn("RunContext.inherited")(function* (name: string) {
               if (currentRun.recovered_from === null) return;
