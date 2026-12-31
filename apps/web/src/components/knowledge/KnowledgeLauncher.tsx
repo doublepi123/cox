@@ -1,5 +1,4 @@
 import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadId } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
 import { BookOpenIcon, PinIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef } from "react";
 
@@ -55,7 +54,6 @@ function MobilePins({ environmentId, projectId, threadId }: LauncherProps) {
 }
 
 export function KnowledgeMenuItems({ environmentId, projectId, threadId }: LauncherProps) {
-  const navigate = useNavigate();
   const { t } = useTranslation();
   const canRead = useKnowledgeReadPermission(environmentId);
   const pins = useKnowledgePins(environmentId, projectId, threadId);
@@ -69,16 +67,7 @@ export function KnowledgeMenuItems({ environmentId, projectId, threadId }: Launc
           {t("Project knowledge")}
         </span>
       </MenuItem>
-      <MenuItem onClick={() => openTasks({ environmentId, projectId })}>
-        {t("Project tasks")}
-      </MenuItem>
-      <MenuItem
-        onClick={() =>
-          void navigate({ to: "/agents", search: { env: environmentId, project: projectId } })
-        }
-      >
-        {t("Teams")}
-      </MenuItem>
+      <MenuItem onClick={() => openTasks({ environmentId, projectId })}>{t("Teams")}</MenuItem>
       {threadId !== null && pins.length > 0 ? (
         <MenuGroup>
           <MenuGroupLabel>

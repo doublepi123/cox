@@ -357,6 +357,7 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   return armed;
 }
 export interface ChatComposerHandle {
+  openTeam?: () => void;
   ownerDocument?: () => Document;
   isRightPanelOpen?: () => boolean;
   focusAtEnd: () => void;
@@ -2249,6 +2250,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     });
   };
+  const openTeamStable = useStableCallback(() => openTeam());
   const onSelectComposerItem = (item: ComposerCommandItem) => {
     if (composerSelectLockRef.current) return;
     composerSelectLockRef.current = true;
@@ -3512,6 +3514,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useImperativeHandle(
     composerRef,
     () => ({
+      openTeam: openTeamStable,
       ownerDocument: () => composerFormRef.current?.ownerDocument ?? document,
       focusAtEnd: () => {
         composerEditorRef.current?.focusAtEnd();
@@ -3806,6 +3809,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
       openModelPickerStable,
+      openTeamStable,
       readComposerSnapshotStable,
       resetComposerTrigger,
       setComposerTrigger,
@@ -4308,7 +4312,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   />
                 </div>
               ) : null}
-              {canDispatchTeam && (mention || teamChat.pinned || !showComposerAttachAction) && (
+              {canDispatchTeam && (mention || teamChat.pinned) && (
                 <div className="flex min-w-0 items-center gap-2 px-2 text-xs text-muted-foreground">
                   <button
                     type="button"

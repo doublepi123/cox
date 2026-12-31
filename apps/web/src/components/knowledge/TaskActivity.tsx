@@ -18,7 +18,7 @@ import {
 import { taskSkillPrompt } from "@t3tools/shared/inlineSkills";
 import { createModelSelection } from "@t3tools/shared/model";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
-import { useRef, useState } from "react";
+import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import { useTranslation } from "~/i18n";
 import { cn, newMessageId, newThreadId } from "~/lib/utils";
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -42,6 +42,8 @@ import { linkKnowledgeExecution } from "./useProjectKnowledge";
 import { TaskCollaboration } from "./TaskCollaboration";
 import { SaveTaskResult } from "./SaveTaskResult";
 import { useTaskText } from "./taskViewState";
+import { TaskTeamRuns } from "./TaskTeamRuns";
+import type { TaskActivityStatus } from "./useTaskActivity";
 
 type Props = {
   section: KnowledgeSectionProps;
@@ -178,9 +180,15 @@ export function TaskActivity({
   open,
   details,
   executions,
+  activity,
+  openRun,
+  reworkRef,
 }: Props & {
   details: ReadonlyMap<string, WorkflowRunDetail>;
   executions: readonly TaskExecution[];
+  activity: ReadonlyMap<string, TaskActivityStatus>;
+  openRun: (id: string) => void;
+  reworkRef: Ref<(reason: string) => void>;
 }) {
   const { environmentId, projectId, canWrite, data, mutate } = section;
   const { t } = useTranslation();
@@ -310,6 +318,7 @@ export function TaskActivity({
       message,
       `${t("Task details")}: ${todo.title}`,
       todo.body,
+      todo.task?.rejectReason ? `${t("Returned for changes")}: ${todo.task.rejectReason}` : null,
       context ? `${t("Selected history (reference only)")}\n${context}` : null,
     ]
       .filter(Boolean)
@@ -334,6 +343,12 @@ export function TaskActivity({
     setError("");
     setDelivery("queue");
   };
+  useImperativeHandle(reworkRef, () => (reason: string) => {
+    setText((draft) => (draft.trim() ? draft : reason));
+    choose("");
+    requestAnimationFrame(() => editor.current?.focus());
+  });
+
   async function deliver(attachments: readonly TaskAttachment[]) {
     const extra = attachments.length ? { attachments } : {};
     if (note)
@@ -463,6 +478,15 @@ export function TaskActivity({
   ].sort((a, b) => b.at.localeCompare(a.at));
   return (
     <div className="mx-auto grid w-full max-w-3xl min-w-0 gap-3">
+      <TaskTeamRuns
+        section={section}
+        todo={todo}
+        details={details}
+        openRun={openRun}
+        open={open}
+        activity={activity}
+        usage={breakdown.total}
+      />
       <TaskRoles
         roster={roster}
         section={section}

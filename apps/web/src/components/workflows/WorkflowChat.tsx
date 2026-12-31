@@ -1,4 +1,4 @@
-import type { EnvironmentId, WorkflowStudioEntry } from "@t3tools/contracts";
+import type { EnvironmentId, WorkflowRun, WorkflowStudioEntry } from "@t3tools/contracts";
 import type * as Schema from "effect/Schema";
 import {
   CircleAlertIcon,
@@ -6,6 +6,7 @@ import {
   PencilIcon,
   PlayIcon,
   SparklesIcon,
+  UsersRoundIcon,
   WorkflowIcon,
   XIcon,
 } from "lucide-react";
@@ -38,6 +39,9 @@ import {
 import { WORKFLOW_TRIGGER_CHOICE_LABELS } from "./workflowTemplates";
 
 export interface WorkflowChatProps {
+  readonly onOpenTeam?: (() => void) | undefined;
+  readonly onTeamRuns?: ((runs: readonly WorkflowRun[]) => void) | undefined;
+  readonly teamRevision?: number;
   readonly environmentId: EnvironmentId;
   readonly threadId: string | null;
   readonly messages: ReadonlyArray<WorkflowChatMessage>;
@@ -465,6 +469,9 @@ export function WorkflowChat(props: WorkflowChatProps) {
 }
 
 function WorkflowChatContent({
+  onOpenTeam,
+  onTeamRuns,
+  teamRevision = 0,
   environmentId,
   threadId,
   messages,
@@ -758,18 +765,31 @@ function WorkflowChatContent({
           </div>
         )}
 
-        <div className="flex">
+        <div className="flex gap-1.5">
           <Button type="button" size="xs" variant="glass" onClick={() => setLibraryOpen(true)}>
             <WorkflowIcon aria-hidden />
             <span>{gt("Workflows")}</span>
           </Button>
+          {onOpenTeam && (
+            <Button
+              type="button"
+              size="xs"
+              variant="glass"
+              disabled={!canPrompt}
+              onClick={onOpenTeam}
+            >
+              <UsersRoundIcon aria-hidden />
+              <span>{gt("Team")}</span>
+            </Button>
+          )}
         </div>
         {threadId === null ? null : (
           <Suspense fallback={null}>
             <LazyWorkflowChatRuns
               environmentId={environmentId}
               threadId={threadId}
-              revision={runsRevision}
+              revision={runsRevision + teamRevision}
+              onTeamRuns={onTeamRuns}
             />
           </Suspense>
         )}

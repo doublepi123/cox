@@ -17,7 +17,13 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { taskSelect } from "./AgentOptions";
-import { copy, newTeamDraft, type TeamGroup, type TeamScope } from "./TeamManagerData";
+import {
+  copy,
+  newTeamDraft,
+  teamQueueDefaults,
+  type TeamGroup,
+  type TeamScope,
+} from "./TeamManagerData";
 
 const field = "grid min-w-0 gap-1.5 text-sm font-medium";
 
@@ -62,6 +68,7 @@ export function TeamEditor({ initial, initialScope, groups, saving, close, save 
     draft.members.some((member) => !roleFor(member.roleId)) ||
     (draft.leadId !== null && !roleFor(draft.leadId));
   const numericCost = Number(cost);
+  const { maxActiveTasks, workerLimit } = { ...teamQueueDefaults, ...draft };
   const invalid = (() => {
     if (!group?.canWrite || (!initial && group.teams.length >= 32))
       return say(
@@ -83,6 +90,16 @@ export function TeamEditor({ initial, initialScope, groups, saving, close, save 
       );
     if (!Number.isInteger(draft.parallelism) || draft.parallelism < 1 || draft.parallelism > 8)
       return say("并行数须为 1 至 8 的整数。", "Parallelism must be a whole number from 1 to 8.");
+    if (!Number.isInteger(maxActiveTasks) || maxActiveTasks < 1 || maxActiveTasks > 8)
+      return say(
+        "同时处理的任务数须为 1 至 8 的整数。",
+        "Active tasks must be a whole number from 1 to 8.",
+      );
+    if (!Number.isInteger(workerLimit) || workerLimit < 1 || workerLimit > 16)
+      return say(
+        "全队并发数须为 1 至 16 的整数。",
+        "Team workers must be a whole number from 1 to 16.",
+      );
     if (!Number.isInteger(draft.maxSteps) || draft.maxSteps < 1 || draft.maxSteps > 24)
       return say(
         "最大步数须为 1 至 24 的整数。",
@@ -430,7 +447,29 @@ export function TeamEditor({ initial, initialScope, groups, saving, close, save 
             </section>
             <div className="grid min-w-0 gap-3 sm:grid-cols-3">
               <label className={field}>
-                {say("并行数（1–8）", "Parallelism (1–8)")}
+                {say("同时处理的任务（1–8）", "Active tasks (1–8)")}
+                <Input
+                  type="number"
+                  min={1}
+                  max={8}
+                  step={1}
+                  value={Number.isFinite(maxActiveTasks) ? maxActiveTasks : ""}
+                  onChange={(event) => patch({ maxActiveTasks: event.target.valueAsNumber })}
+                />
+              </label>
+              <label className={field}>
+                {say("全队并发数（1–16）", "Team workers (1–16)")}
+                <Input
+                  type="number"
+                  min={1}
+                  max={16}
+                  step={1}
+                  value={Number.isFinite(workerLimit) ? workerLimit : ""}
+                  onChange={(event) => patch({ workerLimit: event.target.valueAsNumber })}
+                />
+              </label>
+              <label className={field}>
+                {say("单任务并行数（1–8）", "Parallelism (1–8)")}
                 <Input
                   type="number"
                   min={1}
@@ -441,6 +480,14 @@ export function TeamEditor({ initial, initialScope, groups, saving, close, save 
                   onChange={(event) => patch({ parallelism: event.target.valueAsNumber })}
                 />
               </label>
+              <p className="text-xs text-muted-foreground wrap-anywhere sm:col-span-3">
+                {say(
+                  "任务和工作流共用全队名额，满员后排队。单任务并行数只限制该任务内同时工作的岗位数。",
+                  "Tasks and workflows share team capacity and queue when full. Parallelism limits workers within one task.",
+                )}
+              </p>
+            </div>
+            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
               <label className={field}>
                 {say(`最大步数（至少 ${minimumSteps}）`, `Max steps (minimum ${minimumSteps})`)}
                 <Input

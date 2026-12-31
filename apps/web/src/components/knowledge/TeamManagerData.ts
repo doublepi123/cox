@@ -2,6 +2,7 @@ import type { AgentDirectoryWrite, TaskRole, TeamProfile } from "@t3tools/contra
 import { randomUUID } from "~/lib/utils";
 
 export type TeamScope = AgentDirectoryWrite["scope"];
+export const teamQueueDefaults = { maxActiveTasks: 2, workerLimit: 6 };
 export type TeamGroup = {
   readonly scope: TeamScope;
   readonly label: string;
@@ -41,6 +42,7 @@ export function newTeamDraft(group: TeamGroup): TeamProfile {
     members,
     strategy: second ? "adaptive" : "sequence",
     parallelism: second ? 2 : 1,
+    ...teamQueueDefaults,
     maxSteps: second ? 16 : 1,
     nativeParallel: false,
     isDefault: group.teams.length === 0,

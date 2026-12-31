@@ -6,10 +6,15 @@ import { TaskCenter } from "../components/knowledge/TaskCenter";
 
 const environment = Schema.decodeUnknownOption(EnvironmentId);
 const project = Schema.decodeUnknownOption(ProjectId);
+const workspaceTab = Schema.decodeUnknownOption(
+  Schema.Literals(["tasks", "chat", "teams", "members", "settings"]),
+);
 
 type TaskSearch = {
   readonly env?: EnvironmentId | undefined;
   readonly project?: ProjectId | undefined;
+  readonly space?: string | undefined;
+  readonly tab?: "tasks" | "chat" | "teams" | "members" | "settings" | undefined;
   readonly task?: string | undefined;
   readonly all?: boolean | undefined;
   readonly plan?: string | undefined;
@@ -23,6 +28,8 @@ export const Route = createFileRoute("/_chat/tasks")({
   validateSearch: (raw: Record<string, unknown>): TaskSearch => ({
     env: Option.getOrUndefined(environment(raw.env)),
     project: Option.getOrUndefined(project(raw.project)),
+    space: typeof raw.space === "string" && raw.space ? raw.space : undefined,
+    tab: Option.getOrUndefined(workspaceTab(raw.tab)),
     task: typeof raw.task === "string" && raw.task ? raw.task : undefined,
     all: raw.all === true || undefined,
     plan: typeof raw.plan === "string" && raw.plan ? raw.plan : undefined,

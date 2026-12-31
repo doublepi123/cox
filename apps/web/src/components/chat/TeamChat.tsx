@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId, WorkflowRun } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { UsersRoundIcon } from "lucide-react";
 import { createContext, lazy, Suspense, use, useState, type ReactNode } from "react";
@@ -11,11 +11,24 @@ import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
 import { WorkflowChat, type WorkflowChatProps } from "../workflows/WorkflowChat";
 
 const TeamDispatchDialog = lazy(() => import("./TeamDispatchDialog"));
+const TeamTimelineCards = lazy(() => import("./TeamTimelineCards"));
+
+export type TeamTimelineState = Scope & { runs: readonly WorkflowRun[] };
+
+export function TeamTimeline({ state }: { state: TeamTimelineState }) {
+  const { allowed } = useWorkflowStudio(state.environmentId);
+  return allowed ? (
+    <Suspense fallback={null}>
+      <TeamTimelineCards {...state} />
+    </Suspense>
+  ) : null;
+}
 
 export type TeamDraft = {
   prompt: string;
   target?: string;
   context?: string;
+  messageId?: string;
   taskId?: string;
   blocked?: string;
   sent?: () => void;
@@ -35,7 +48,14 @@ export function useTeamChat() {
 
 export function TeamWorkflowChat(props: WorkflowChatProps) {
   const revision = use(Revision);
-  return <WorkflowChat key={revision} {...props} />;
+  const chat = useTeamChat();
+  return (
+    <WorkflowChat
+      {...props}
+      teamRevision={revision}
+      onOpenTeam={chat ? props.onOpenTeam : undefined}
+    />
+  );
 }
 
 export function TeamChatProvider({
@@ -100,8 +120,10 @@ export function TransferToTeam({ text, onOpen }: { text: string; onOpen?: () => 
           variant={onOpen ? "glass" : "ghost-muted"}
           size="xs"
           aria-label={label}
-          onClick={() => {
-            chat.open({ prompt: "", context: text });
+          onClick={(event) => {
+            const messageId =
+              event.currentTarget.closest<HTMLElement>("[data-message-id]")?.dataset.messageId;
+            chat.open({ prompt: "", context: text, ...(messageId ? { messageId } : {}) });
             onOpen?.();
           }}
         />

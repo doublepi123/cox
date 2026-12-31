@@ -85,6 +85,10 @@ export function TaskDispatchDialog({
   const start = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [title, setTitle] = useState<string | null>(null);
   const [body, setBody] = useState("");
+  const [requireAcceptance, setRequireAcceptance] = useState(() =>
+    entry ? entry.task?.acceptance === "user" : true,
+  );
+  const [requestId] = useState(() => randomUUID());
   const [showSettings, setShowSettings] = useState(false);
   const [saved, setSaved] = useState(entry);
   const [pending, setPending] = useState<"save" | "run" | null>(null);
@@ -232,6 +236,8 @@ export function TaskDispatchDialog({
           mutate(
             {
               type: "create",
+              requestId,
+              requireAcceptance,
               fields: {
                 kind: "todo",
                 title:
@@ -275,6 +281,33 @@ export function TaskDispatchDialog({
         return;
       }
       if (profile) {
+        const taskId = task.id;
+        if (requireAcceptance !== (task.task?.acceptance === "user")) {
+          const updated = await mutate(
+            { type: "task", id: task.id, action: "acceptance", enabled: requireAcceptance },
+            revision,
+          );
+          revision = updated.revision;
+          task = updated.entries.find((item) => item.id === taskId) ?? task;
+        }
+        const ownerTeamId = task.task?.ownerTeamId;
+        if (
+          ownerTeamId &&
+          ownerTeamId !== profile.id &&
+          !task.task?.collaboratorTeamIds?.includes(profile.id)
+        ) {
+          const updated = await mutate(
+            {
+              type: "task",
+              id: task.id,
+              action: "collaborators",
+              teamIds: [...(task.task?.collaboratorTeamIds ?? []), profile.id],
+            },
+            revision,
+          );
+          revision = updated.revision;
+          task = updated.entries.find((item) => item.id === taskId) ?? task;
+        }
         const team = buildTeamRun({
           profile,
           roles: roster.roles,
@@ -289,7 +322,7 @@ export function TaskDispatchDialog({
         });
         const signature = JSON.stringify(team);
         if (attempt.current?.signature !== signature)
-          attempt.current = { signature, key: randomUUID() };
+          attempt.current = { signature, key: requestId };
         const { runId } = await studio.call({
           action: "taskTeam",
           team,
@@ -601,6 +634,24 @@ export function TaskDispatchDialog({
                   {t("This run uses custom settings. The task owner stays assigned.")}
                 </p>
               )}
+            </div>
+          )}
+          {(!saved || usingTeam) && (
+            <div className="grid min-w-0 gap-1">
+              <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-8">
+                <input
+                  type="checkbox"
+                  checked={requireAcceptance}
+                  disabled={busy}
+                  onChange={(e) => setRequireAcceptance(e.target.checked)}
+                />
+                {t("Require my acceptance")}
+              </label>
+              <p className="text-xs text-muted-foreground">
+                {zh
+                  ? "团队内部验证不会替你验收；提交后仍需你明确接受或退回。"
+                  : "Team verification never accepts the delivery for you. Submitted results still need your explicit acceptance or return."}
+              </p>
             </div>
           )}
           {managing && (

@@ -1,19 +1,29 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   TASK_TEAM_WORKFLOW,
   ThreadId,
   type EnvironmentId,
   type KnowledgeEntry,
+  type ScopedThreadRef,
+  type TaskExecution,
+  type WorkflowQuestion,
   type WorkflowStep,
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
+import type { ThreadUsageAmount } from "@t3tools/client-runtime/state/thread-usage";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Link } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { PaperclipIcon } from "lucide-react";
 import { useThreadShell } from "~/state/entities";
+import { environmentThreadDetails } from "~/state/threads";
 import { useTranslation } from "~/i18n";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
 import { SaveTaskResult } from "./SaveTaskResult";
+import { Button } from "../ui/button";
+import { hasThreadUsageAmount, ThreadUsageAmountView } from "../chat/ThreadUsageAmount";
+import { taskDeliveryProgress, taskDeliveryStepName, taskQuestionText } from "./taskDelivery.logic";
+import type { TaskActivityStatus } from "./useTaskActivity";
 
 const statusLabels = {
   running: "Running",
@@ -24,6 +34,20 @@ const statusLabels = {
   cancelled: "Cancelled",
   skipped: "Skipped",
   failed: "Failed",
+} as const;
+
+const executionStatusLabels = {
+  preparing: "Preparing",
+  queued: "Queued",
+  starting: "Starting",
+  running: "Running",
+  waiting: "Waiting",
+  failed: "Failed",
+  completed: "Completed",
+  cancelled: "Cancelled",
+  interrupted: "Interrupted",
+  rolled_back: "Interrupted",
+  idle: "Unknown",
 } as const;
 
 const decodeResult = Schema.decodeUnknownOption(
@@ -84,39 +108,225 @@ export function taskRunText(
     .join("\n\n");
 }
 
-function MemberStep({ step, environmentId }: { step: WorkflowStep; environmentId: EnvironmentId }) {
+function StepRequests({
+  threadRef,
+  label,
+  messageId,
+  open,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly label: string;
+  readonly messageId: string | undefined;
+  readonly open: (id: ThreadId, messageId?: string) => void;
+}) {
   const { t, language } = useTranslation();
+  const zh = language === "zh";
+  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef)) ?? {
+    approvals: [],
+    userInputs: [],
+  };
+  if (!pending.approvals.length && !pending.userInputs.length) return null;
+  return (
+    <div
+      role="group"
+      aria-label={zh ? `${label} 的待处理请求` : `${label} requests`}
+      className="grid min-w-0 gap-2 rounded-lg border border-warning/32 bg-warning-surface p-3"
+    >
+      {pending.approvals.map((approval) => (
+        <div key={approval.requestId} className="grid min-w-0 gap-2">
+          <strong className="text-sm">{zh ? "需要审批" : "Approval required"}</strong>
+          <p className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere text-sm text-muted-foreground">
+            {approval.detail || approval.requestKind}
+          </p>
+          <div>
+            <Button
+              size="sm-touch"
+              variant="warning-outline"
+              onClick={() => open(threadRef.threadId, messageId)}
+            >
+              {zh ? "查看并处理审批" : "Open approval"}
+            </Button>
+          </div>
+        </div>
+      ))}
+      {pending.userInputs.map((input) => (
+        <div key={input.requestId} className="grid min-w-0 gap-2">
+          <strong className="text-sm">{zh ? "需要回答问题" : "Question needs an answer"}</strong>
+          {input.questions.map((question) => (
+            <p key={question.id} className="text-sm wrap-anywhere text-muted-foreground">
+              {question.question}
+            </p>
+          ))}
+          <div>
+            <Button
+              size="sm-touch"
+              variant="warning-outline"
+              onClick={() => open(threadRef.threadId, messageId)}
+            >
+              {zh ? "查看并回答问题" : "Open question"}
+            </Button>
+          </div>
+        </div>
+      ))}
+      <span className="sr-only">{t("Needs you")}</span>
+    </div>
+  );
+}
+
+function MemberStep({
+  step,
+  environmentId,
+  open,
+}: {
+  readonly step: WorkflowStep;
+  readonly environmentId: EnvironmentId;
+  readonly open: (id: ThreadId, messageId?: string) => void;
+}) {
+  const { t, language } = useTranslation();
+  const zh = language === "zh";
   const local =
     step.threadId && (!step.environmentId || step.environmentId === environmentId)
       ? scopeThreadRef(environmentId, ThreadId.make(step.threadId))
       : null;
   const thread = useThreadShell(local);
-  const label = thread?.title.split(" · ")[0] || step.name;
+  const resolved = taskDeliveryStepName(step, thread?.title);
+  const label = !resolved
+    ? zh
+      ? "岗位不可用"
+      : "Role unavailable"
+    : resolved === "plan"
+      ? zh
+        ? "规划"
+        : "Planning"
+      : resolved === "review"
+        ? zh
+          ? "最终复核"
+          : "Final review"
+        : resolved === "Rework"
+          ? zh
+            ? "针对性返工"
+            : "Targeted rework"
+          : resolved;
   const report =
     step.said ??
     (typeof step.result === "string"
       ? step.result
       : (step.detail ?? (step.result == null ? "" : JSON.stringify(step.result))));
   return (
-    <details>
-      <summary className="min-h-11 cursor-pointer py-3 text-sm wrap-anywhere sm:min-h-7 sm:py-1">
-        {label} · {t(statusLabels[step.status])}
-      </summary>
-      {thread && !thread.deletedAt && (
-        <Link
-          className="inline-block py-2 text-sm text-muted-foreground underline underline-offset-2"
-          to="/$environmentId/$threadId"
-          params={{ environmentId, threadId: thread.id }}
-        >
-          {language === "zh" ? "查看执行会话" : "Open execution thread"}
-        </Link>
+    <div className="grid min-w-0 gap-1 border-t py-2">
+      {local && step.status === "running" && (
+        <StepRequests threadRef={local} label={label} messageId={step.messageId} open={open} />
       )}
-      {report && (
-        <p className="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere select-text">
-          {withoutMarker(report)}
-        </p>
+      <details>
+        <summary className="min-h-11 cursor-pointer py-3 text-sm wrap-anywhere sm:min-h-7 sm:py-1">
+          {label} · {t(statusLabels[step.status])}
+        </summary>
+        {thread && !thread.deletedAt && (
+          <div>
+            <Button size="sm-touch" variant="ghost" onClick={() => open(thread.id, step.messageId)}>
+              {zh ? "查看执行会话" : "Open execution thread"}
+            </Button>
+          </div>
+        )}
+        {report && (
+          <p className="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere select-text">
+            {withoutMarker(report)}
+          </p>
+        )}
+      </details>
+    </div>
+  );
+}
+
+function WorkflowQuestionRow({
+  question,
+  environmentId,
+  detail,
+  open,
+  openRun,
+}: {
+  readonly question: WorkflowQuestion;
+  readonly environmentId: EnvironmentId;
+  readonly detail: WorkflowRunDetail;
+  readonly open: (id: ThreadId, messageId?: string) => void;
+  readonly openRun: (id: string) => void;
+}) {
+  const { language } = useTranslation();
+  const zh = language === "zh";
+  const step = detail.steps.find((item) => item.threadId === question.thread?.threadId);
+  const threadId = question.thread?.threadId;
+  const threadRef =
+    threadId && (!question.thread?.environmentId || question.thread.environmentId === environmentId)
+      ? scopeThreadRef(environmentId, ThreadId.make(threadId))
+      : null;
+  const thread = useThreadShell(threadRef);
+  return (
+    <div className="grid min-w-0 gap-2 rounded-lg border border-warning/32 bg-warning-surface p-3">
+      <strong className="text-sm">
+        {step
+          ? taskDeliveryStepName(step, thread?.title) || (zh ? "岗位问题" : "Role question")
+          : detail.run.title}
+        {" · "}
+        {zh ? "等待回答" : "Waiting for an answer"}
+      </strong>
+      <p className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere text-sm text-muted-foreground">
+        {taskQuestionText(question.request)}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {threadRef ? (
+          <Button
+            size="sm-touch"
+            variant="warning-outline"
+            onClick={() => open(threadRef.threadId, step?.messageId)}
+          >
+            {zh ? "查看问题" : "Open question"}
+          </Button>
+        ) : null}
+        <Button size="sm-touch" variant="outline" onClick={() => openRun(question.runId)}>
+          {zh ? "打开工作流" : "Open workflow"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function DirectExecution({
+  turn,
+  activity,
+  open,
+}: {
+  readonly turn: TaskExecution;
+  readonly activity: ReadonlyMap<string, TaskActivityStatus>;
+  readonly open: (id: ThreadId, messageId?: string) => void;
+}) {
+  const { t, language } = useTranslation();
+  const status = activity.get(JSON.stringify([turn.threadId, turn.messageId]));
+  const label = turn.request?.agent || (language === "zh" ? "任务请求" : "Task request");
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 border-t py-2">
+      <Button size="sm-touch" variant="ghost" onClick={() => open(turn.threadId, turn.messageId)}>
+        <span className="min-w-0 truncate">{label}</span>
+      </Button>
+      <span className="text-xs text-muted-foreground">
+        {status?.queued
+          ? t("Queued")
+          : status?.runtime
+            ? t(executionStatusLabels[status.runtime.status])
+            : turn.at
+              ? t("Open thread")
+              : t("Unknown")}
+      </span>
+      {status?.hasPendingApprovals && (
+        <span className="text-xs text-warning-foreground">
+          {language === "zh" ? "需要审批" : "Approval required"}
+        </span>
       )}
-    </details>
+      {status?.hasPendingUserInput && (
+        <span className="text-xs text-warning-foreground">
+          {language === "zh" ? "需要回答" : "Question pending"}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -125,42 +335,113 @@ export function TaskTeamRuns({
   todo,
   details,
   openRun,
+  open,
+  activity,
+  usage,
 }: {
   readonly section: KnowledgeSectionProps;
   readonly todo: KnowledgeEntry;
   readonly details: ReadonlyMap<string, WorkflowRunDetail>;
   readonly openRun: (id: string) => void;
+  readonly open: (id: ThreadId, messageId?: string) => void;
+  readonly activity: ReadonlyMap<string, TaskActivityStatus>;
+  readonly usage: ThreadUsageAmount;
 }) {
   const { t, language } = useTranslation();
+  const zh = language === "zh";
   const target = { projectId: section.projectId, taskId: todo.id };
-  return todo.task?.runs?.toReversed().map((record) => {
-    const detail = details.get(record.id);
-    const text = taskRunText(detail, target, language === "zh");
-    return (
-      <article key={record.id} className="grid min-w-0 gap-1 border-b py-2">
-        <button
-          type="button"
-          className="min-h-11 text-start font-medium wrap-anywhere hover:underline"
-          onClick={() => openRun(record.id)}
-        >
-          {record.title} · {detail ? t(statusLabels[detail.run.status]) : t("Open run")} ↗
-        </button>
-        {detail?.steps
-          .filter((s) => s.kind === "agent")
-          .map((s) => (
-            <MemberStep key={s.name} step={s} environmentId={section.environmentId} />
-          ))}
-        {text && (
-          <>
-            <p className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere select-text">
-              {text}
-            </p>
-            <div>
-              <SaveTaskResult section={section} task={todo} text={text} />
-            </div>
-          </>
+  const direct = todo.task?.executions ?? [];
+  const runs = todo.task?.runs?.toReversed() ?? [];
+  if (!direct.length && !runs.length) return null;
+  return (
+    <section aria-label={zh ? "交付进度" : "Delivery progress"} className="grid min-w-0 gap-2">
+      <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <h3 className="text-sm font-semibold">{zh ? "交付进度" : "Delivery progress"}</h3>
+        {hasThreadUsageAmount(usage) && (
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
+            <ThreadUsageAmountView amount={usage} />
+          </span>
         )}
-      </article>
-    );
-  });
+        {!!todo.task?.attachments?.length && (
+          <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+            <PaperclipIcon className="size-3" aria-hidden />
+            <span className="truncate">
+              {todo.task.attachments.map((file) => file.name).join(", ")}
+            </span>
+          </span>
+        )}
+      </header>
+      {direct.map((turn) => (
+        <DirectExecution
+          key={JSON.stringify([turn.threadId, turn.messageId])}
+          turn={turn}
+          activity={activity}
+          open={open}
+        />
+      ))}
+      {runs.map((record) => {
+        const detail = details.get(record.id);
+        const text = taskRunText(detail, target, zh);
+        const progress = taskDeliveryProgress(detail);
+        const queued =
+          progress.queued || activity.get(JSON.stringify(["workflow", record.id]))?.queued;
+        return (
+          <article key={record.id} className="grid min-w-0 gap-2 border-b py-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Button
+                size="sm-touch"
+                variant="ghost"
+                align="start"
+                onClick={() => openRun(record.id)}
+              >
+                <span className="min-w-0 wrap-anywhere">{record.title}</span>
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                {queued ? t("Queued") : detail ? t(statusLabels[detail.run.status]) : t("Open run")}
+              </span>
+              {progress.total > 0 && (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {zh
+                    ? `${progress.done}/${progress.total} 个岗位已完成`
+                    : `${progress.done}/${progress.total} jobs completed`}
+                  {progress.failed > 0 &&
+                    ` · ${zh ? `${progress.failed} 个失败` : `${progress.failed} failed`}`}
+                </span>
+              )}
+            </div>
+            {detail?.questions?.map((question) => (
+              <WorkflowQuestionRow
+                key={`${question.runId}:${question.name}`}
+                question={question}
+                environmentId={section.environmentId}
+                detail={detail}
+                open={open}
+                openRun={openRun}
+              />
+            ))}
+            {detail?.steps
+              .filter((step) => step.kind === "agent")
+              .map((step) => (
+                <MemberStep
+                  key={`${step.name}:${step.startedAt}`}
+                  step={step}
+                  environmentId={section.environmentId}
+                  open={open}
+                />
+              ))}
+            {text && (
+              <>
+                <p className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere select-text">
+                  {text}
+                </p>
+                <div>
+                  <SaveTaskResult section={section} task={todo} text={text} />
+                </div>
+              </>
+            )}
+          </article>
+        );
+      })}
+    </section>
+  );
 }

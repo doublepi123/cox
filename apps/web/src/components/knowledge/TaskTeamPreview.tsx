@@ -125,11 +125,13 @@ export function TaskTeamPreview({
   roster,
   expanded,
   required,
+  review = false,
 }: {
   readonly team: TaskTeamInput;
   readonly roster: TaskRoster;
   readonly expanded: boolean;
   readonly required: number;
+  readonly review?: boolean;
 }) {
   const { t, language } = useTranslation();
   const zh = language === "zh";
@@ -159,6 +161,13 @@ export function TaskTeamPreview({
           </span>
         )}
       </div>
+      {expanded && review && (
+        <p className={hint}>
+          {zh
+            ? "只读评审：不会修改文件，也不会代替用户验收。"
+            : "Read-only review intent: no edits and no user acceptance on your behalf."}
+        </p>
+      )}
       {expanded && (
         <p className="max-h-40 overflow-auto whitespace-pre-wrap select-text">{team.brief}</p>
       )}

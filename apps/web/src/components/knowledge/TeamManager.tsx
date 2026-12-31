@@ -58,17 +58,24 @@ export function TeamManager({
   projectId,
   openProviders,
   onDispatch,
+  onOpenTeam,
+  view,
+  selectedTeamId,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly openProviders?: () => void;
   readonly onDispatch?: (team: TeamProfile) => void;
+  readonly onOpenTeam?: (team: TeamProfile) => void;
+  readonly view?: "teams" | "members" | "settings" | undefined;
+  readonly selectedTeamId?: string | undefined;
 }) {
   const { t, language } = useTranslation();
   const directory = useAgentDirectory(environmentId, projectId);
   const workflowsEnabled = useWorkflowEnvironmentIds().includes(environmentId);
   const { local, globals, revision, loading, error, saving, canWrite, canWriteGlobal } = directory;
-  const [tab, setTab] = useState<"teams" | "members">("teams");
+  const [internalTab, setInternalTab] = useState<"teams" | "members">("teams");
+  const tab = view ?? internalTab;
   const [edit, setEdit] = useState<Edit | null>(null);
   const [memberEdit, setMemberEdit] = useState<MemberEdit | null>(null);
   const [templates, setTemplates] = useState(false);
@@ -96,6 +103,20 @@ export function TeamManager({
     teams: directory.globalTeams,
     canWrite: canWriteGlobal,
   });
+  const selectedTeam = selectedTeamId
+    ? groups.flatMap((group) => group.teams).find((team) => team.id === selectedTeamId)
+    : undefined;
+  const visibleGroups = selectedTeam
+    ? groups.map((group) => ({
+        ...group,
+        teams: group.teams.filter((team) => team.id === selectedTeam.id),
+        roles: group.roles.filter(
+          (role) =>
+            selectedTeam.leadId === role.id ||
+            selectedTeam.members.some((member) => member.roleId === role.id),
+        ),
+      }))
+    : groups;
   const roster = useAgentOptions(environmentId, projectId, [...local, ...globals]);
   const firstTeamGroup = groups.find(canAddTeam);
   const firstMemberGroup = groups.find(canAddAgent);
@@ -191,6 +212,16 @@ export function TeamManager({
                 </div>
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                {onOpenTeam && (
+                  <Button
+                    size="sm-touch"
+                    variant="outline"
+                    aria-label={say(`打开 ${team.name}`, `Open ${team.name}`)}
+                    onClick={() => onOpenTeam(team)}
+                  >
+                    <UsersRoundIcon /> {say("打开", "Open")}
+                  </Button>
+                )}
                 {onDispatch && (
                   <Button size="sm-touch" onClick={() => onDispatch(team)}>
                     <SendIcon /> {say("派发任务", "Dispatch")}
@@ -282,17 +313,19 @@ export function TeamManager({
         ) : (
           <>
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-              <ToggleGroup
-                aria-label={say("团队管理视图", "Team management view")}
-                value={[tab]}
-                onValueChange={([value]) => value && setTab(value as "teams" | "members")}
-              >
-                <Toggle value="teams">
-                  <UsersRoundIcon />
-                  {say("我的团队", "My teams")}
-                </Toggle>
-                <Toggle value="members">{say("成员", "Members")}</Toggle>
-              </ToggleGroup>
+              {view === undefined && (
+                <ToggleGroup
+                  aria-label={say("团队管理视图", "Team management view")}
+                  value={[internalTab]}
+                  onValueChange={([value]) => value && setInternalTab(value as "teams" | "members")}
+                >
+                  <Toggle value="teams">
+                    <UsersRoundIcon />
+                    {say("我的团队", "My teams")}
+                  </Toggle>
+                  <Toggle value="members">{say("成员", "Members")}</Toggle>
+                </ToggleGroup>
+              )}
               <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:ms-auto">
                 {openProviders && (
                   <Button
@@ -319,33 +352,35 @@ export function TeamManager({
                 >
                   <RefreshIcon />
                 </Button>
-                {tab === "teams" ? (
-                  <>
+                {!selectedTeamId &&
+                  tab !== "settings" &&
+                  (tab === "teams" ? (
+                    <>
+                      <Button
+                        size="touch"
+                        variant="outline"
+                        disabled={!templateGroup || saving}
+                        onClick={() => setTemplates(true)}
+                      >
+                        <LayoutTemplateIcon /> {say("模板", "Templates")}
+                      </Button>
+                      <Button
+                        size="touch"
+                        disabled={!firstTeamGroup || saving}
+                        onClick={() => firstTeamGroup && startEdit(firstTeamGroup, null)}
+                      >
+                        <PlusIcon /> {say("新建团队", "New team")}
+                      </Button>
+                    </>
+                  ) : (
                     <Button
                       size="touch"
-                      variant="outline"
-                      disabled={!templateGroup || saving}
-                      onClick={() => setTemplates(true)}
+                      disabled={!firstMemberGroup || saving}
+                      onClick={() => firstMemberGroup && startMemberEdit(firstMemberGroup, null)}
                     >
-                      <LayoutTemplateIcon /> {say("模板", "Templates")}
+                      <PlusIcon /> {say("添加成员", "Add member")}
                     </Button>
-                    <Button
-                      size="touch"
-                      disabled={!firstTeamGroup || saving}
-                      onClick={() => firstTeamGroup && startEdit(firstTeamGroup, null)}
-                    >
-                      <PlusIcon /> {say("新建团队", "New team")}
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    size="touch"
-                    disabled={!firstMemberGroup || saving}
-                    onClick={() => firstMemberGroup && startMemberEdit(firstMemberGroup, null)}
-                  >
-                    <PlusIcon /> {say("添加成员", "Add member")}
-                  </Button>
-                )}
+                  ))}
               </div>
             </div>
             {actionError && (
@@ -353,7 +388,17 @@ export function TeamManager({
                 {actionError}
               </p>
             )}
-            {tab === "teams" ? (
+            {tab === "settings" ? (
+              selectedTeam ? (
+                visibleGroups.map((group) => group.teams.length > 0 && teamSection(group))
+              ) : (
+                <Empty size="compact">
+                  <EmptyHeader>
+                    <EmptyTitle>{say("团队不可用", "Team unavailable")}</EmptyTitle>
+                  </EmptyHeader>
+                </Empty>
+              )
+            ) : tab === "teams" ? (
               <>
                 {onDispatch && !workflowsEnabled && (
                   <p className="text-sm text-muted-foreground wrap-anywhere">
@@ -391,7 +436,7 @@ export function TeamManager({
               </>
             ) : (
               <TeamManagerMembers
-                groups={groups}
+                groups={visibleGroups}
                 roster={roster}
                 saving={saving}
                 revision={revision}

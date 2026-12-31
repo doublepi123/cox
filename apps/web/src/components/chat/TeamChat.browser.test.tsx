@@ -2,6 +2,7 @@ import {
   WS_METHODS,
   TASK_TEAM_WORKFLOW,
   type KnowledgeSnapshot,
+  type KnowledgeWriteInput,
   type WorkflowRun,
   type WorkflowStudioInput,
 } from "@t3tools/contracts";
@@ -85,6 +86,175 @@ const data: KnowledgeSnapshot = {
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const route = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
+
+it.each([false, true])(
+  "retries one owned delivery with its source (already started: %s)",
+  async (started) => {
+    using _locale = english();
+    const threadId = "team-delivery";
+    const thread = threadWithHistory(threadId, 1);
+    const ownerTeamId = data.teams![0]!.id;
+    const id = "9726ad37-20cf-467c-b1e2-54043ff186e6";
+    const run: WorkflowRun = {
+      runId: "delivery",
+      workflow: TASK_TEAM_WORKFLOW,
+      title: "Review",
+      version: 1,
+      startedAt: at,
+      updatedAt: at,
+      endedAt: at,
+      status: "completed",
+      pauses: 0,
+      detail: null,
+      result: "OK",
+      retired: false,
+      resumesAt: null,
+      parentRunId: null,
+      parentStep: null,
+    };
+    const writes: KnowledgeWriteInput[] = [];
+    const launches: WorkflowStudioInput[] = [];
+    let snapshot = data;
+    using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(snapshot));
+    using _write = answerRpc(WS_METHODS.projectsKnowledgeWrite, (input: KnowledgeWriteInput) => {
+      writes.push(input);
+      const change = input.change;
+      if (change.type === "create" && change.requestId) {
+        snapshot = {
+          ...data,
+          revision: "created",
+          entries: [
+            {
+              ...data.entries[0]!,
+              id,
+              title: change.fields.title,
+              body: change.fields.body ?? "",
+              source: change.fields.source ?? null,
+              threadId: thread.id,
+              task: { requestId: change.requestId, ownerTeamId, acceptance: "user" },
+            },
+          ],
+        };
+      }
+      return Effect.succeed(snapshot);
+    });
+    await using _app = await openWorkflowApp({
+      route: route(threadId),
+      threads: [thread],
+      providers: [CODEX_PROVIDER],
+      width: 390,
+      height: 844,
+      studio: (input) => {
+        if (input.action === "thread") return { runs: snapshot.revision === "linked" ? [run] : [] };
+        if (input.action !== "taskTeam") return {};
+        launches.push(input);
+        if (!started && launches.length === 1) throw new Error("Lost response");
+        const entry = snapshot.entries[0]!;
+        snapshot = {
+          ...snapshot,
+          revision: "linked",
+          entries: [
+            {
+              ...entry,
+              task: {
+                ...entry.task,
+                submittedAt: at,
+                runs: [{ id: run.runId, title: run.title, at, dispatchKey: input.key }],
+              },
+            },
+          ],
+        };
+        if (started) throw new Error("Lost response");
+        return { runId: run.runId };
+      },
+    });
+    await expect
+      .element(page.getByRole("button", { name: "Team", exact: true }).last())
+      .toBeVisible();
+    await button("Send to a team or member").last().click();
+    await page.getByRole("textbox", { name: "Task message" }).fill("Review");
+    await page
+      .getByRole("textbox", { name: "Selected history (reference only)" })
+      .fill("Selected part");
+    await expect
+      .element(page.getByRole("checkbox", { name: "Require my acceptance" }))
+      .toBeChecked();
+    await button("Create and dispatch").click();
+    await expect.element(page.getByText(/Lost response/)).toBeVisible();
+    await button("Retry launch").click();
+    await expect.element(page.getByText("Awaiting review", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Selected part", { exact: true })).toBeVisible();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.change).toMatchObject({
+      type: "create",
+      ownerTeamId,
+      requireAcceptance: true,
+      fields: {
+        kind: "todo",
+        title: "Review",
+        body: "Review\n\nSelected history (reference only)\nSelected part",
+        threadId,
+        source: { threadId, messageId: `${threadId}-assistant-0` },
+      },
+    });
+    expect(launches).toHaveLength(started ? 1 : 2);
+    if (!started) expect(launches[0]).toEqual(launches[1]);
+    expect(launches[0]).toMatchObject({
+      action: "taskTeam",
+      threadId,
+      revision: "created",
+      team: { taskId: id },
+    });
+    const link = page.getByRole("link", { name: "Open task" }).element();
+    expect(link.closest("[data-team-timeline]")).not.toBeNull();
+    expect(link.getAttribute("href")).toContain(`task=${id}`);
+    expect(link.getAttribute("href")).toContain(`space=${ownerTeamId}`);
+    expect(document.querySelector("[data-slot=workflow-chat-runs]")).toBeNull();
+    const card = link.closest("article")!;
+    expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+    await expect
+      .poll(() => {
+        const { left, top, width, height } = link.getBoundingClientRect();
+        return link.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      })
+      .toBe(true);
+  },
+);
+
+it("offers a consultation without creating a task or sharing unselected history", async () => {
+  using _locale = english();
+  const threadId = "team-consult";
+  const launches: WorkflowStudioInput[] = [];
+  const writes: unknown[] = [];
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  using _write = answerRpc(WS_METHODS.projectsKnowledgeWrite, (input: unknown) => {
+    writes.push(input);
+    return Effect.succeed(data);
+  });
+  await using _app = await openWorkflowApp({
+    route: route(threadId),
+    threads: [threadWithHistory(threadId, 1)],
+    providers: [CODEX_PROVIDER],
+    studio: (input) => {
+      if (input.action === "chatTeam" || input.action === "taskTeam") launches.push(input);
+      return { runId: "consult" };
+    },
+  });
+  await page.getByRole("textbox", { name: `Message Thread ${threadId}` }).click();
+  await userEvent.keyboard("Advice only");
+  await page.getByRole("button", { name: "Team", exact: true }).last().click();
+  const mode = page.getByRole("combobox", { name: "Link task" });
+  await expect.element(mode).toHaveValue("new");
+  await mode.selectOptions("");
+  await button("Consult").click();
+  await expect.poll(() => launches.length).toBe(1);
+  expect(writes).toEqual([]);
+  expect(launches[0]).toMatchObject({
+    action: "chatTeam",
+    threadId,
+    team: { brief: "Advice only" },
+  });
+});
 
 it("turns a temporary team report into a task without dispatching again or copying internal markers", async () => {
   using _locale = english();

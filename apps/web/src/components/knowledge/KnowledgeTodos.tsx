@@ -52,6 +52,15 @@ import { useTaskScroll } from "./taskViewState";
 import { useTaskFiles } from "./useTaskFiles";
 import { TaskMeta, taskOwner } from "./TaskMeta";
 import { type KnowledgeActions, useKnowledgeActions } from "./useKnowledgeActions";
+import { copy } from "./TeamManagerData";
+import {
+  TaskAssignmentFilter,
+  TaskStatusFilter,
+  taskMatchesAssignment,
+  taskMatchesStatus,
+  taskMatchesTeam,
+  taskStatus,
+} from "./taskFilters";
 
 const Draft = Schema.Struct({
   version: Schema.Number,
@@ -67,8 +76,7 @@ const View = Schema.Literals(["list", "board"]);
 const StoredView = Schema.NullOr(View);
 type TodoDraft = Omit<typeof Draft.Type, "version">;
 type RunAction = (action: () => Promise<unknown>) => Promise<boolean>;
-const Filter = Schema.Literals(["all", "ready", "blocked", "done", "archived"]);
-type TodoFilter = typeof Filter.Type;
+type TodoFilter = TaskStatusFilter;
 
 function Picker<T extends string>({
   label,
@@ -406,9 +414,11 @@ function TodoRow({
   context,
   actions,
   onDetails,
+  activityStatus,
 }: {
   todo: KnowledgeEntry;
   inFlight: boolean;
+  activityStatus: ReturnType<typeof taskStatus>;
   blockers: string[];
   context: TodoContext;
   actions: KnowledgeActions;
@@ -530,11 +540,15 @@ function TodoRow({
                   <LockKeyholeIcon className="mr-1 inline size-3" />
                   {t("Blocked by {todos}", { todos: blockers.join(", ") })}
                 </span>
-              ) : todo.task?.submittedAt ? (
+              ) : activityStatus === "review" ? (
                 <span>{t("Awaiting acceptance")}</span>
-              ) : inFlight ? (
+              ) : activityStatus === "running" ? (
                 <span>{t("In progress")}</span>
-              ) : !todo.done ? (
+              ) : activityStatus === "queued" ? (
+                <span>{t("Queued")}</span>
+              ) : activityStatus === "actionRequired" ? (
+                <span>{t("Needs you")}</span>
+              ) : activityStatus === "ready" ? (
                 <span>{t("Ready")}</span>
               ) : null}
               {plan && (
@@ -678,10 +692,21 @@ export function KnowledgeTodosView({
   section: KnowledgeSectionProps;
   actions: KnowledgeActions;
 }) {
-  const { t } = useTranslation();
-  const scope = JSON.stringify([section.environmentId, section.projectId, section.planId]);
-  const [filter, setFilter] = useLocalStorage(`cox.tasks.filter.${scope}`, "all", Filter);
-  const scroll = useTaskScroll(`${scope}.${filter}`);
+  const { t, language } = useTranslation();
+  const say = (zh: string, en: string) => copy(language, zh, en);
+  const scope = JSON.stringify([
+    section.environmentId,
+    section.projectId,
+    section.planId,
+    section.teamId,
+  ]);
+  const [filter, setFilter] = useLocalStorage(`cox.tasks.filter.${scope}`, "all", TaskStatusFilter);
+  const [assignment, setAssignment] = useLocalStorage(
+    `cox.tasks.assignment.${scope}`,
+    "all",
+    TaskAssignmentFilter,
+  );
+  const scroll = useTaskScroll(`${scope}.${filter}.${assignment}`);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sensors = useSensors(
@@ -720,19 +745,30 @@ export function KnowledgeTodosView({
     () =>
       todos.filter(
         (item) =>
-          Boolean(item.task?.archivedAt) === archived && (!planId || item.planId === planId),
+          Boolean(item.task?.archivedAt) === archived &&
+          (!planId || item.planId === planId) &&
+          taskMatchesTeam(item.task, section.teamId),
       ),
-    [todos, planId, archived],
+    [todos, planId, archived, section.teamId],
   );
+  const shells = useTaskActivity(section.environmentId, section.projectId, scoped);
+  const owners = Array.from(
+    new Set(
+      scoped
+        .map((todo) => taskOwner(data, todo))
+        .filter((owner): owner is string => Boolean(owner)),
+    ),
+  ).sort((a, b) => a.localeCompare(b));
   const completed = scoped.filter((item) => item.done).length;
   const appliedFilter = view === "list" && filter !== "archived" ? filter : "all";
   const term = query.trim().toLowerCase();
   const visible = useMemo(() => {
     if (appliedFilter === "all" && !term) return scoped;
     return scoped.filter((todo) => {
-      const status = todo.done ? "done" : blockers.has(todo.id) ? "blocked" : "ready";
+      const statuses = executionKeys(todo).map((key) => shells.get(key) ?? null);
       return (
-        (appliedFilter === "all" || status === appliedFilter) &&
+        taskMatchesStatus(todo, appliedFilter, statuses, blockers.get(todo.id) ?? []) &&
+        taskMatchesAssignment(taskOwner(data, todo), assignment) &&
         (!term ||
           todo.title.toLowerCase().includes(term) ||
           taskOwner(data, todo)?.toLowerCase().includes(term) ||
@@ -741,7 +777,7 @@ export function KnowledgeTodosView({
           todo.category.toLowerCase().includes(term))
       );
     });
-  }, [scoped, blockers, appliedFilter, term, data]);
+  }, [scoped, blockers, appliedFilter, term, data, shells, assignment]);
   const busy = pending || saving;
   const run: RunAction = async (action) => {
     if (!canWrite || busy) return false;
@@ -761,7 +797,6 @@ export function KnowledgeTodosView({
   const context = { section, todos, plans, busy, run, dispatch: setDispatch };
   const visibleIds = useMemo(() => visible.map((todo) => todo.id), [visible]);
   const title = (id: string | number) => byId.get(String(id))?.title ?? "";
-  const shells = useTaskActivity(section.environmentId, section.projectId, todos);
   const [detailTarget, setDetailTarget] = useState<string | null>(null);
   const [tab, setTab] = useState<{ id: string; index: number } | null>(null);
   const [quick, setQuick] = useState(false);
@@ -823,15 +858,34 @@ export function KnowledgeTodosView({
             </select>
           )}
           <div className="w-36 max-w-full">
+            <Picker<TaskAssignmentFilter>
+              label={t("Task owner")}
+              value={assignment}
+              options={[
+                { value: "all", label: say("全部负责人", "All owners") },
+                { value: "unassigned", label: t("Unassigned") },
+                ...owners.map((owner) => ({
+                  value: `role:${owner}` as const,
+                  label: owner,
+                })),
+              ]}
+              onChange={setAssignment}
+            />
+          </div>
+          <div className="w-36 max-w-full">
             {view === "list" ? (
               <Picker<TodoFilter>
                 label={t("Filter tasks")}
                 value={filter}
                 options={[
                   { value: "all", label: t("All tasks") },
+                  { value: "queued", label: t("Queued") },
+                  { value: "running", label: t("In progress") },
+                  { value: "actionRequired", label: t("Needs you") },
+                  { value: "review", label: t("Awaiting acceptance") },
                   { value: "ready", label: t("Ready") },
                   { value: "blocked", label: t("Blocked") },
-                  { value: "done", label: t("Completed") },
+                  { value: "completed", label: t("Completed") },
                   { value: "archived", label: t("Archived") },
                 ]}
                 onChange={setFilter}
@@ -940,7 +994,7 @@ export function KnowledgeTodosView({
           onDispatch={setDispatch}
           section={section}
           actions={actions}
-          todos={term ? visible : scoped}
+          todos={term || assignment !== "all" ? visible : scoped}
           blockers={blockers}
           executionThreads={executionKeys}
           threadStatus={(id) => shells.get(id) ?? null}
@@ -952,7 +1006,9 @@ export function KnowledgeTodosView({
         <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {visible.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
-              {term || filter !== "all" ? t("No matching tasks") : t("No tasks yet")}
+              {term || filter !== "all" || assignment !== "all"
+                ? t("No matching tasks")
+                : t("No tasks yet")}
             </p>
           ) : (
             <DndContext
@@ -990,6 +1046,11 @@ export function KnowledgeTodosView({
                         const thread = shells.get(key);
                         return thread && thread.runtime?.status !== "failed";
                       })}
+                      activityStatus={taskStatus(
+                        todo,
+                        executionKeys(todo).map((key) => shells.get(key) ?? null),
+                        blockers.get(todo.id) ?? [],
+                      )}
                       onDetails={() => show(todo.id)}
                       key={todo.id}
                       todo={todo}

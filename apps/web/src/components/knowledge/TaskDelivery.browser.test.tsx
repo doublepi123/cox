@@ -1,0 +1,181 @@
+import {
+  TASK_TEAM_WORKFLOW,
+  type KnowledgeSnapshot,
+  type WorkflowRunDetail,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { CODEX_PROVIDER } from "../../../test/fakeEnvironment";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  openWorkflowApp,
+  PROJECT_ID,
+  threadWithHistory,
+} from "../../../test/workflowApp";
+import { setLanguagePreference } from "../../i18n";
+
+const at = "2026-01-01T00:00:00Z";
+const taskId = "7ae88eca-fb84-438c-9f56-50739a06fea8";
+const runId = "delivery-run";
+
+it("shows role delivery progress and workflow questions on phone and desktop", async () => {
+  setLanguagePreference("en");
+  const engineer = {
+    ...threadWithHistory("engineer", 1),
+    title: "Mobile engineer · Fix compact layout",
+  };
+  const detail: WorkflowRunDetail = {
+    run: {
+      runId,
+      workflow: TASK_TEAM_WORKFLOW,
+      version: 1,
+      title: "Delivery · Fix compact layout",
+      status: "running",
+      detail: null,
+      result: null,
+      pauses: 0,
+      retired: false,
+      resumesAt: null,
+      parentRunId: null,
+      parentStep: null,
+      startedAt: at,
+      updatedAt: at,
+      endedAt: null,
+    },
+    steps: [
+      {
+        name: "work-1",
+        kind: "agent",
+        status: "completed",
+        attempts: 1,
+        detail: null,
+        threadId: engineer.id,
+        environmentId: null,
+        messageId: "engineer-user-0",
+        result: "Checked the compact layout.",
+        said: null,
+        startedAt: at,
+        endedAt: at,
+      },
+      {
+        name: "work-2",
+        kind: "agent",
+        status: "running",
+        attempts: 1,
+        detail: null,
+        threadId: "missing-reviewer",
+        environmentId: null,
+        result: null,
+        said: null,
+        startedAt: at,
+        endedAt: null,
+      },
+      {
+        name: "capacity",
+        kind: "queue",
+        status: "running",
+        attempts: 1,
+        detail: null,
+        threadId: null,
+        environmentId: null,
+        result: null,
+        said: null,
+        ahead: 2,
+        startedAt: at,
+        endedAt: null,
+      },
+    ],
+    questions: [
+      {
+        runId,
+        name: "layout-question",
+        request: { title: "Use the compact layout for the final pass?" },
+        askedAt: at,
+        thread: { threadId: engineer.id, environmentId: null },
+      },
+    ],
+    references: [],
+  };
+  const data: KnowledgeSnapshot = {
+    revision: "a",
+    taskRoles: [
+      {
+        id: "e956b6e6-33a2-476b-9956-5de8e4418d0a",
+        name: "Mobile engineer",
+        instructions: "",
+        model: null,
+        runtimeMode: "approval-required",
+        worktree: false,
+        concurrency: 1,
+        budget: null,
+        skills: [],
+        shortcuts: [],
+      },
+    ],
+    pins: [],
+    memoryEnabled: false,
+    repositoryEnabled: false,
+    toolsEnabled: true,
+    entries: [
+      {
+        id: taskId,
+        title: "Fix compact layout",
+        body: "Check the delivery on a phone.",
+        kind: "todo",
+        done: false,
+        author: "user",
+        source: null,
+        category: "",
+        priority: "normal",
+        createdAt: at,
+        updatedAt: at,
+        planId: null,
+        threadId: null,
+        dependsOn: [],
+        comments: [],
+        personal: false,
+        shared: false,
+        task: {
+          attachments: [
+            {
+              id: "layout-reference",
+              type: "file",
+              name: "layout-reference.txt",
+              mimeType: "text/plain",
+              sizeBytes: 128,
+            },
+          ],
+          runs: [{ id: runId, title: "Delivery · Fix compact layout", at }],
+        },
+      },
+    ],
+  };
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  using _write = answerRpc(WS_METHODS.projectsKnowledgeWrite, () => Effect.succeed(data));
+  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  await using app = await openWorkflowApp({
+    route: `/tasks?env=${ENVIRONMENT_ID}&project=${PROJECT_ID}&task=${taskId}`,
+    providers: [CODEX_PROVIDER],
+    threads: [engineer],
+    detail: () => detail,
+    width: 390,
+    height: 844,
+  });
+  await expect.element(page.getByText("Delivery progress", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/Mobile engineer · Waiting for an answer/)).toBeVisible();
+  await expect.element(page.getByText(/Mobile engineer · Completed/)).toBeVisible();
+  await expect.element(page.getByText(/Role unavailable · Running/)).toBeVisible();
+  await expect.element(page.getByText("1/2 jobs completed", { exact: false })).toBeVisible();
+  await expect.element(page.getByText("Queued", { exact: true }).first()).toBeVisible();
+  await expect
+    .element(page.getByText("Use the compact layout for the final pass?", { exact: true }))
+    .toBeVisible();
+  expect(page.getByText(/work-1/).query()).toBeNull();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  await page.viewport(1100, 800);
+  await page.getByRole("button", { name: "Open question", exact: true }).click();
+  await expect.poll(() => app.router.state.location.pathname).toContain(engineer.id);
+});

@@ -302,6 +302,7 @@ export const en = {
   "Submit for acceptance": "Submit for acceptance",
   "Reason for returning": "Reason for returning",
   "Return without sending": "Return without sending",
+  "Prepare targeted rework": "Prepare targeted rework",
   "Execution evidence": "Execution evidence",
   "No recorded turns": "No recorded turns",
   "Primary conversation": "Primary conversation",

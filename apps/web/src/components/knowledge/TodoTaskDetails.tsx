@@ -10,7 +10,7 @@ import {
   type TaskExecution,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useState, useMemo, type ReactNode } from "react";
+import { useState, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { EllipsisIcon, PaperclipIcon } from "lucide-react";
 import { useQuietThreadProjection, useQuietThreadShells } from "~/state/entities";
@@ -81,6 +81,7 @@ export function TodoTaskDetails({
   );
   const [reason, setReason] = useState("");
   const [returning, setReturning] = useState(false);
+  const reworkRef = useRef<((reason: string) => void) | null>(null);
   const [limit, setLimit] = useState(String(task?.budget?.softTokenLimit ?? ""));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -127,7 +128,7 @@ export function TodoTaskDetails({
     sourceThread ? scopeThreadRef(environmentId, sourceThread.id) : null,
   );
   const save = async (change: KnowledgeChange) => {
-    if (busy) return;
+    if (busy) return false;
     setPending(true);
     setError("");
     const perform = async () => {
@@ -138,13 +139,15 @@ export function TodoTaskDetails({
       setCorrection(null);
       setCandidate("");
     };
-    await perform()
-      .catch((cause: unknown) => {
-        setError(cause instanceof Error ? cause.message : t("Could not update task."));
-      })
-      .finally(() => {
-        setPending(false);
-      });
+    try {
+      await perform();
+      return true;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("Could not update task."));
+      return false;
+    } finally {
+      setPending(false);
+    }
   };
   const setMain = (threadId: ThreadId | null) =>
     save({
@@ -267,8 +270,16 @@ export function TodoTaskDetails({
           todo={todo}
           section={section}
           open={open}
+          openRun={(id) =>
+            void navigate({
+              to: "/workflows",
+              search: { env: environmentId, run: id },
+            }).then(section.onClose)
+          }
           details={details}
           executions={executions}
+          activity={activity}
+          reworkRef={reworkRef}
         />
       </div>
       {tab === 0 && (
@@ -385,6 +396,18 @@ export function TodoTaskDetails({
                   onClick={() => void save({ ...base, action: "reject", reason: reason.trim() })}
                 >
                   {t("Return without sending")}
+                </Button>
+                <Button
+                  disabled={busy || !reason.trim()}
+                  onClick={async () => {
+                    const text = reason.trim();
+                    if (text && (await save({ ...base, action: "reject", reason: text }))) {
+                      setTab(3);
+                      reworkRef.current?.(text);
+                    }
+                  }}
+                >
+                  {t("Prepare targeted rework")}
                 </Button>
               </div>
             </>

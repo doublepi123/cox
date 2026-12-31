@@ -288,6 +288,7 @@ export const zh = {
   "Submit for acceptance": "提交验收",
   "Reason for returning": "退回原因",
   "Return without sending": "确认退回，不发送消息",
+  "Prepare targeted rework": "退回并准备返工要求",
   "Execution evidence": "执行记录",
   "No recorded turns": "暂未记录执行轮次",
   "Primary conversation": "主对话",

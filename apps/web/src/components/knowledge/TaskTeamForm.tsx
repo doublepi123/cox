@@ -130,7 +130,7 @@ type Props = TaskTeamInputs & {
   readonly details: TeamHistory;
   readonly busy: boolean;
   readonly canRun: boolean;
-  readonly start: (team: TaskTeamInput, sent: () => void) => void;
+  readonly start: (team: TaskTeamInput, sent: () => void, review: boolean) => void;
 };
 
 export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props) {
@@ -141,6 +141,13 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
     () => todo.task?.ownerTeamId ?? profiles.find((p) => p.isDefault)?.id ?? profiles[0]?.id ?? "",
   );
   const profile = profiles.find((p) => p.id === profileId);
+  const [intent, setIntent] = useState<"deliver" | "consult" | "assign">(() =>
+    todo.task?.ownerTeamId ? "deliver" : "consult",
+  );
+  const collaboration = Boolean(
+    todo.task?.ownerTeamId && profile && profile.id !== todo.task.ownerTeamId,
+  );
+  const review = collaboration && intent === "consult";
   const [choice, choose] = useState<TeamChoice>(() =>
     roster.roles.some((r) => r.specialty) ? "auto" : "manual",
   );
@@ -199,16 +206,20 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
   const teamReady = profileId
     ? !!profile && !missing?.length
     : selection.ready && (!plan || checks.valid);
-  const signature = JSON.stringify([team, section.data.revision]);
+  const signature = JSON.stringify([team, review, section.data.revision]);
   const expanded = signature === preview;
   const ready = canRun && !hasMessageFiles && teamReady && brief.length <= 128000;
   const send = () => {
     if (!ready) return;
     if (!expanded) return setPreview(signature);
-    start(team, () => {
-      setPreview("");
-      setManual({ ...emptyTeam, mode: manual.mode });
-    });
+    start(
+      team,
+      () => {
+        setPreview("");
+        setManual({ ...emptyTeam, mode: manual.mode });
+      },
+      review,
+    );
   };
   return (
     <fieldset disabled={busy} className="grid min-w-0 gap-4" onChange={() => setPreview("")}>
@@ -219,10 +230,13 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
           value={profileId ? `team:${profileId}` : choice}
           onChange={(e) => {
             if (e.target.value.startsWith("team:")) {
-              setProfileId(e.target.value.slice(5));
+              const next = e.target.value.slice(5);
+              setProfileId(next);
+              setIntent(next === todo.task?.ownerTeamId ? "deliver" : "consult");
               return;
             }
             setProfileId("");
+            setIntent("deliver");
             const next = teamChoices.find((item) => item === e.target.value);
             if (next) choose(next);
           }}
@@ -260,8 +274,41 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
       ) : (
         <ManualFields roster={roster} value={manual} update={setManual} />
       )}
+      {profile && collaboration && (
+        <div className="grid min-w-0 gap-2">
+          <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium">
+            {language === "zh" ? "协作方式" : "Collaboration"}
+            <select
+              className={`${taskSelect} flex-1 basis-48`}
+              value={intent}
+              onChange={(e) => setIntent(e.target.value === "assign" ? "assign" : "consult")}
+            >
+              <option value="consult">
+                {language === "zh" ? "只读咨询" : "Consult (read-only)"}
+              </option>
+              <option value="assign">{language === "zh" ? "派发工作" : "Assign work"}</option>
+            </select>
+          </label>
+          <p className="text-sm text-muted-foreground">
+            {language === "zh"
+              ? "主责团队和任务归属不变，运行记录仍回到这个任务。"
+              : "The primary team and delivery ownership stay unchanged; results return to this task."}
+          </p>
+        </div>
+      )}
+      {profile && !collaboration && (
+        <p className="text-sm text-muted-foreground">
+          {language === "zh" ? "主责团队交付" : "Primary team delivery"}
+        </p>
+      )}
       {teamReady && (profile || plan || expanded) && (
-        <TaskTeamPreview team={team} roster={roster} required={required} expanded={expanded} />
+        <TaskTeamPreview
+          team={team}
+          roster={roster}
+          required={required}
+          expanded={expanded}
+          review={review}
+        />
       )}
       {brief.length > 128000 && <p role="alert">{t("Shorten the request or selected history.")}</p>}
       {hasMessageFiles && (
@@ -282,9 +329,15 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
               : "Relevant verified project lessons are included. Accepting a task saves verified findings as a project decision."}
           </p>
         )}
-        <div className="w-32 max-w-full">
+        <div className="w-40 max-w-full">
           <Button size="sm-touch" fill disabled={!ready} onClick={send}>
-            {expanded ? t("Start team") : t("Preview team")}
+            {expanded
+              ? collaboration && intent === "consult"
+                ? language === "zh"
+                  ? "开始咨询"
+                  : "Start consultation"
+                : t("Start team")
+              : t("Preview team")}
           </Button>
         </div>
       </div>

@@ -27,7 +27,7 @@ import type { useAgentOptions } from "./AgentDirectory";
 import { presetProfile } from "./AgentPresets";
 import { specialistRoute } from "./AgentRouting";
 import { specialistNames, specialists } from "./AgentSpecialists";
-import { copy, type TeamGroup, type TeamScope } from "./TeamManagerData";
+import { copy, teamQueueDefaults, type TeamGroup, type TeamScope } from "./TeamManagerData";
 
 type LocalText = { readonly zh: string; readonly en: string };
 type TemplateMember = {
@@ -344,6 +344,7 @@ function buildTemplatePlan(
     })),
     strategy: definition.strategy,
     parallelism: definition.parallelism,
+    ...teamQueueDefaults,
     maxSteps:
       definition.strategy === "adaptive"
         ? 16

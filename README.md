@@ -274,19 +274,25 @@ the current session; older CLIs keep ordinary tool output, and app calls respect
 
 ## Project tasks
 
-Start in **Manage agents** to set up your team before creating a task. Global agents are
-available across projects on this server; project agents belong to one project. A provider
-connection is still configured in **Settings → Providers**. Pick a saved owner when creating
-a task, address a team member in **Activity**, or select a drafting agent in the workflow editor.
+Open **Teams** in the sidebar. **Tasks** lists work across teams, including unassigned tasks.
+Choose a project or **All projects**, then filter by owner or status. A task belongs to its
+project even after a team is removed. **My teams** opens the directory. Use a template or add
+members and create a team. In a team, switch between **Tasks**, **Chat**, **Members** and
+**Settings**. Global teams reuse their configuration across projects; choose a specific project
+before opening a conversation. Messages and task context stay in that project.
 
-Connect providers first. Use **Default team** to preview eight global specialties: Orchestrator, Explorer, Librarian,
-Oracle, Engineer, Designer, Reviewer and QA. Existing specialties stay in place. Opt in to
-upgrade original presets while retaining IDs and assignments. Upgrading a full-access Orchestrator
-switches it to supervised mode. Modified instructions or shortcuts
-are left for manual review. Installation never starts a task. Check the suggested models and
-permissions: Engineer and Designer prefer full access; the other six prefer supervision.
+In team chat, post a note, check progress, ask for advice or preview tasks. Edit the proposed
+split and priorities before confirming. Save without running to create tasks without starting
+agents. Independent tasks can run in parallel. For ordered tasks, confirmation starts only the
+first: finish each prerequisite before manually starting the next. Quote a previous message
+or report to include it as context. In an ordinary chat, use **Team** to create a delivery,
+link an existing task or consult without creating one. Only the selected text is shared.
 
-In **Add agent**, select one specialty, a general preset or **Custom**. General presets prefer an available Codex
+Connect providers in **Settings → Providers**. Under **My teams → Templates**, select
+**Project** or **Global** and preview a template such as **Development team** or **Code review**.
+Creating a team does not start a task. Check each member's model and permissions before dispatch.
+
+In **Add member**, select one specialty, a general preset or **Custom**. General presets prefer an available Codex
 instance and default to **Full access**, allowing commands and file edits without prompting.
 If unavailable, the first supported alternative is **Auto**, **Auto-accept edits**, then
 **Supervised**. Choose a lower level in **Run settings → Permissions**. Switching presets
@@ -297,8 +303,7 @@ preserves your model and permission choices. Existing agents keep their settings
 new skills. **Pick skills** pins up to 12 explicit requests per turn. Existing agents keep their
 selections. Expand **Run settings** for permissions, workspace, concurrency and the token reminder.
 
-Open **Tasks** in the sidebar or **Tools → Project tasks** on a compact phone. Choose a project
-or **All projects** on the current server. In the combined view, choose a project before creating
+In **Teams → Tasks**, choose a project before creating
 a task. **Save only** does not start an agent. Open a title in either the list or board to see
 the same task. **Execution steps** in a conversation belong to that run, not the project list.
 
@@ -321,6 +326,11 @@ With workflows enabled, open **Activity → Team and workflows**. Automatic sugg
 from the request, preferring available project roles before global ones. Preview the assignments,
 permissions, models and limits before starting. Managed recipes share the current checkout.
 Choose manual mode for separate worktrees or custom handoffs.
+
+Keep one primary team and invite another for a read-only review or a separate assignment.
+Open the delivery progress section to handle each approval or question in its original context.
+A completed run is not user acceptance. When acceptance is required, submit the task, then
+accept or return it. **Prepare targeted rework** opens the request editor without sending.
 
 - **Quick fix** calls the Engineer. **Standard** adds independent review and QA. **Interface
   design** pairs Designer and QA. **Complex task** lets the lead select additional specialists

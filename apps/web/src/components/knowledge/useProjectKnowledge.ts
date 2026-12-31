@@ -44,6 +44,9 @@ export function useTaskWritePermission(environmentId: EnvironmentId) {
 
 let linking = Promise.resolve();
 
+export const refreshTaskSnapshot = (environmentId: EnvironmentId, projectId: ProjectId) =>
+  knowledge.refresh(appAtomRegistry, environmentId, projectId);
+
 export async function linkTaskRun(
   environmentId: EnvironmentId,
   projectId: ProjectId,
@@ -52,6 +55,8 @@ export async function linkTaskRun(
   title: string,
 ) {
   const latest = await knowledge.refresh(appAtomRegistry, environmentId, projectId);
+  if (latest.entries.find((entry) => entry.id === id)?.task?.runs?.some((r) => r.id === runId))
+    return latest;
   return knowledge.mutate(
     appAtomRegistry,
     environmentId,

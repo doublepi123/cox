@@ -1,6 +1,6 @@
 # Use a saved team in a project workflow
 
-Save a team with a reviewer in the project's agent directory or the global directory. Give the reviewer a specific model. Save this definition as a **project** workflow and run it from the library:
+Open **Teams → My teams** and save a project or global team with a reviewer. Give the reviewer a specific model. Save this definition as a **project** workflow and run it from the library:
 
 ```ts
 Cox.workflow(
@@ -29,6 +29,8 @@ Use `roleId` instead of `specialty` to choose one exact member, including the le
 Missing or ambiguous roles, roles without models, individual token budgets and extra worktrees stop the run instead of substituting a different agent. Global teams can use only global roles. The server checks the directory again after queuing. If it changed, review the team and start a fresh run.
 
 The workflow determines which members run and in what order. Team steps share the role's concurrency pool and respect team parallelism and the per-run team step limit. Sequential or cost-limited teams run one step at a time. A cost limit checks recorded run usage **before** each new turn; it cannot cap the cost of a turn already started.
+
+**Active tasks** (default 2, range 1–8) limits concurrent deliveries and workflow calls. **Team workers** (default 6, range 1–16) limits concurrent Cox-managed turns across them. These are separate from parallelism inside a task. Global teams share capacity across projects without sharing their conversations. Project teams have independent queues. Provider-native helpers do not occupy additional Cox worker slots.
 
 ## Run the full saved team
 

@@ -6,6 +6,7 @@ import {
   type KnowledgeEntry,
   type ProjectId,
   type ProjectTaskSummary,
+  type WorkflowRunDetail,
 } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
@@ -15,6 +16,13 @@ import { environmentThreadDetails } from "~/state/threads";
 import { todoBoardThreadState, type TodoBoardThreadStatus } from "./todoBoard.logic";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { serverEnvironment } from "~/state/server";
+import {
+  activeLinkedRunIds,
+  workflowActivityStatus,
+  type TaskActivityStatus,
+} from "./taskDelivery.logic";
+
+export type { TaskActivityStatus } from "./taskDelivery.logic";
 
 export function useTaskActivity(
   environmentId: EnvironmentId,
@@ -30,38 +38,66 @@ export function useTaskActivity(
   const active = useMemo(
     () =>
       Atom.make((get) => {
-        const related = new Set(
+        const related = new Set<string>(
           todos.flatMap((todo) => todo.task?.executions?.map((turn) => turn.threadId) ?? []),
         );
-        const map = new Map<string, TodoBoardThreadStatus>();
+        const map = new Map<string, TaskActivityStatus>();
+        const available = new Map<string, (typeof shells)[number]>(
+          shells
+            .filter(
+              (shell) =>
+                shell.environmentId === environmentId &&
+                (projectId === null || shell.projectId === projectId) &&
+                !shell.deletedAt &&
+                !shell.archivedAt,
+            )
+            .map((shell) => [shell.id, shell]),
+        );
+        const details = new Map<string, WorkflowRunDetail>();
+        const stepThreads = new Map<string, (TodoBoardThreadStatus | null)[]>();
+        const linkedRuns = new Set(
+          todos.flatMap((todo) => todo.task?.runs?.map((run) => run.id) ?? []),
+        );
         if (watch) {
           const live = get(serverEnvironment.workflowsLive({ environmentId, input: {} }));
           const snapshot = AsyncResult.getOrElse(live, () => null);
+          const activeRuns = activeLinkedRunIds(snapshot?.runs ?? [], linkedRuns);
+          for (const todo of todos) {
+            for (const record of todo.task?.runs ?? []) {
+              if (details.has(record.id) || !activeRuns.has(record.id)) continue;
+              const result = get(
+                serverEnvironment.workflowRun({ environmentId, input: { runId: record.id } }),
+              );
+              const detail =
+                result._tag === "Success" && result.value.run.runId === record.id
+                  ? result.value
+                  : undefined;
+              if (!detail) continue;
+              details.set(record.id, detail);
+              const threads = detail.steps.map((step) => {
+                if (!step.threadId || (step.environmentId && step.environmentId !== environmentId))
+                  return null;
+                related.add(step.threadId);
+                return available.get(step.threadId) ?? null;
+              });
+              stepThreads.set(record.id, threads);
+            }
+          }
           for (const run of snapshot?.runs ?? []) {
-            if (run.endedAt) continue;
-            map.set(JSON.stringify(["workflow", run.runId]), {
-              hasPendingApprovals: false,
-              hasPendingUserInput:
-                (run.status === "paused" && !run.resumesAt) ||
-                Boolean(snapshot?.questions.some((q) => q.runId === run.runId)),
-              pendingSubagentRequest: null,
-              pendingGuestMessageCount: 0,
-              blockedOnThreadWait: false,
-              connectionPhase: undefined,
-              runtime: { status: "running", activeRunId: null, activityStartedAt: null },
-            });
+            if (run.endedAt || !linkedRuns.has(run.runId)) continue;
+            map.set(
+              JSON.stringify(["workflow", run.runId]),
+              workflowActivityStatus(
+                run,
+                details.get(run.runId),
+                stepThreads.get(run.runId) ?? [],
+                snapshot?.questions ?? [],
+              ),
+            );
           }
         }
-        for (const shell of shells) {
-          if (
-            shell.environmentId !== environmentId ||
-            (projectId !== null && shell.projectId !== projectId) ||
-            shell.deletedAt ||
-            shell.archivedAt ||
-            !related.has(shell.id) ||
-            todoBoardThreadState(shell) === "idle"
-          )
-            continue;
+        for (const shell of available.values()) {
+          if (!related.has(shell.id) || todoBoardThreadState(shell) === "idle") continue;
           const projection = get(
             environmentThreadDetails.quietThreadAtom(scopeThreadRef(environmentId, shell.id)),
           )?.projection;

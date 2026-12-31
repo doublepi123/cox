@@ -1,0 +1,126 @@
+import {
+  RunId,
+  type WorkflowRun,
+  type WorkflowRunDetail,
+  type WorkflowStep,
+} from "@t3tools/contracts";
+import { expect, it } from "vite-plus/test";
+import type { TodoBoardThreadStatus } from "./todoBoard.logic";
+import {
+  activeLinkedRunIds,
+  taskDeliveryProgress,
+  taskDeliveryReceipt,
+  taskDeliveryStepName,
+  taskQuestionText,
+  workflowActivityStatus,
+} from "./taskDelivery.logic";
+
+const at = "2026-01-01T00:00:00.000Z";
+const run: WorkflowRun = {
+  runId: "run-1",
+  workflow: "cox-task-team",
+  version: 1,
+  title: "Delivery",
+  status: "running",
+  detail: null,
+  result: null,
+  pauses: 0,
+  retired: false,
+  resumesAt: null,
+  parentRunId: null,
+  parentStep: null,
+  startedAt: at,
+  updatedAt: at,
+  endedAt: null,
+};
+const step = (changes: Partial<WorkflowStep>): WorkflowStep => ({
+  name: "work-1",
+  kind: "agent",
+  status: "running",
+  attempts: 1,
+  detail: null,
+  threadId: null,
+  environmentId: null,
+  result: null,
+  said: null,
+  startedAt: at,
+  endedAt: null,
+  ...changes,
+});
+const detail = (steps: readonly WorkflowStep[]): WorkflowRunDetail => ({
+  run,
+  steps,
+  references: [],
+});
+const thread = (changes: Partial<TodoBoardThreadStatus>): TodoBoardThreadStatus => ({
+  hasPendingApprovals: false,
+  hasPendingUserInput: false,
+  pendingSubagentRequest: null,
+  pendingGuestMessageCount: 0,
+  blockedOnThreadWait: false,
+  connectionPhase: undefined,
+  runtime: { status: "running", activeRunId: RunId.make("run-1"), activityStartedAt: at },
+  ...changes,
+});
+
+it("selects only live runs linked to visible tasks for detail loads", () => {
+  const linked = new Set(["live", "ended"]);
+  const selected = activeLinkedRunIds(
+    [
+      { runId: "live", endedAt: null },
+      { runId: "ended", endedAt: at },
+      { runId: "other", endedAt: null },
+    ],
+    linked,
+  );
+  expect([...selected]).toEqual(["live"]);
+});
+
+it("combines real step approvals and questions with workflow queue state", () => {
+  const status = workflowActivityStatus(
+    run,
+    detail([
+      step({ threadId: "reviewer" }),
+      step({ name: "capacity", kind: "queue", threadId: null }),
+    ]),
+    [thread({ hasPendingApprovals: true }), thread({ hasPendingUserInput: true })],
+    [],
+  );
+  expect(status).toMatchObject({
+    queued: true,
+    hasPendingApprovals: true,
+    hasPendingUserInput: true,
+  });
+  expect(workflowActivityStatus(run, undefined, [], [{ runId: "run-1" }]).hasPendingUserInput).toBe(
+    true,
+  );
+});
+
+it("uses role names for generic steps and counts only delivery jobs", () => {
+  const review = step({ threadId: "reviewer", status: "completed", endedAt: at });
+  expect(taskDeliveryStepName(review, "Code reviewer · Fix mobile")).toBe("Code reviewer");
+  expect(taskDeliveryStepName(review)).toBe("");
+  expect(taskDeliveryStepName(step({ name: "plan" }))).toBe("plan");
+  expect(taskDeliveryStepName(step({ name: "redo-work-1" }), "Code reviewer · Fix mobile")).toBe(
+    "Code reviewer",
+  );
+  expect(
+    taskDeliveryProgress(
+      detail([review, step({ name: "work-2" }), step({ name: "capacity", kind: "queue" })]),
+    ),
+  ).toEqual({ done: 1, failed: 0, active: true, queued: true, total: 2 });
+});
+
+it("keeps team receipts concise and separate from review intent", () => {
+  expect(taskDeliveryReceipt({ title: "Fix mobile" }, true)).toBe(
+    "Read-only consultation requested: Fix mobile",
+  );
+  expect(taskDeliveryReceipt({ title: "Fix mobile" }, false)).toBe("Work assigned: Fix mobile");
+});
+
+it("extracts concise workflow question copy", () => {
+  expect(taskQuestionText({ title: "Approve the mobile layout?" })).toBe(
+    "Approve the mobile layout?",
+  );
+  expect(taskQuestionText("Continue?")).toBe("Continue?");
+});

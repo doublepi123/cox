@@ -19,7 +19,16 @@ import {
 } from "./useProjectKnowledge";
 import { executionKeys, useTaskActivity } from "./useTaskActivity";
 import { TaskSearchTools } from "./TaskSearchTools";
+import {
+  TaskAssignmentFilter,
+  TaskStatusFilter,
+  taskMatchesAssignment,
+  taskMatchesStatus,
+  taskMatchesTeam,
+  taskStatus,
+} from "./taskFilters";
 import { TaskMeta } from "./TaskMeta";
+import { copy } from "./TeamManagerData";
 import { useTaskScroll, useTaskText } from "./taskViewState";
 
 interface Props {
@@ -27,21 +36,28 @@ interface Props {
   readonly projects: readonly { readonly id: ProjectId; readonly title: string }[];
   readonly open: (project: ProjectId, task: string) => void;
   readonly create: (project: ProjectId) => void;
+  readonly teamId?: string | undefined;
 }
 
 const Layout = Schema.Literals(["list", "board"]);
-const Status = Schema.Literals(["all", ...todoBoardOrder, "blocked", "archived"]);
-const isStatus = Schema.is(Status);
+const isAssignment = Schema.is(TaskAssignmentFilter);
+const isStatus = Schema.is(TaskStatusFilter);
 
-export function AllProjectTasks({ environmentId, projects, open, create }: Props) {
-  const { t } = useTranslation();
+export function AllProjectTasks({ environmentId, projects, open, create, teamId }: Props) {
+  const { t, language } = useTranslation();
+  const say = (zh: string, en: string) => copy(language, zh, en);
   const registry = useContext(RegistryContext);
   const readable = useKnowledgeReadPermission(environmentId);
   const writable = useTaskWritePermission(environmentId);
-  const key = `cox.tasks.all.${environmentId}`;
+  const key = `cox.tasks.all.${environmentId}.${teamId ?? "all"}`;
   const [query, setQuery] = useTaskText(key);
   const [view, setView] = useLocalStorage(`${key}.layout`, "list", Layout);
-  const [filter, setFilter] = useLocalStorage(`${key}.status`, "all", Status);
+  const [filter, setFilter] = useLocalStorage(`${key}.status`, "all", TaskStatusFilter);
+  const [assignment, setAssignment] = useLocalStorage(
+    `${key}.assignment`,
+    "all",
+    TaskAssignmentFilter,
+  );
   const requests = useMemo(
     () =>
       readable
@@ -67,20 +83,31 @@ export function AllProjectTasks({ environmentId, projects, open, create }: Props
   const tasks = useMemo(
     () =>
       results.flatMap(({ project, result }) =>
-        result._tag === "Success" ? result.value.map((item) => ({ ...item, project })) : [],
+        result._tag === "Success"
+          ? result.value
+              .filter((item) => taskMatchesTeam(item.task, teamId))
+              .map((item) => ({ ...item, project }))
+          : [],
       ),
-    [results],
+    [results, teamId],
   );
   const activity = useTaskActivity(environmentId, null, tasks);
   const labels = {
     all: t("All tasks"),
     ...boardLabels(t),
+    queued: t("Queued"),
+    actionRequired: t("Needs you"),
+    review: t("Awaiting acceptance"),
+    ready: t("Ready"),
     blocked: t("Blocked"),
+    completed: t("Completed"),
     archived: t("Archived"),
   };
+  const owners = Array.from(
+    new Set(tasks.map((task) => task.owner).filter((owner): owner is string => Boolean(owner))),
+  ).sort((a, b) => a.localeCompare(b));
   const term = query.trim().toLowerCase();
   const rows = tasks.flatMap((task) => {
-    if (Boolean(task.task.archivedAt) !== (filter === "archived")) return [];
     if (
       term &&
       ![task.title, task.project.title, task.plan, task.owner].some((s) =>
@@ -88,20 +115,13 @@ export function AllProjectTasks({ environmentId, projects, open, create }: Props
       )
     )
       return [];
-    const column = columnForTask(
-      task,
-      executionKeys(task).map((k) => activity.get(k) ?? null),
-      task.blocked ? [task.id] : [],
-    );
-    if (filter === "blocked" && !task.blocked) return [];
-    if (filter !== "all" && filter !== "archived" && filter !== "blocked" && filter !== column)
-      return [];
-    if (task.task.archivedAt) return [{ task, column, status: labels.archived }];
-    const status = task.blocked
-      ? labels.blocked
-      : task.task.submittedAt
-        ? t("Awaiting acceptance")
-        : labels[column];
+    if (!taskMatchesAssignment(task.owner, assignment, task.task.ownerTeamId)) return [];
+    const statuses = executionKeys(task).map((key) => activity.get(key) ?? null);
+    const blockers = task.blocked ? [task.id] : [];
+    if (!taskMatchesStatus(task, filter, statuses, blockers)) return [];
+    const column = columnForTask(task, statuses, blockers);
+    const current = taskStatus(task, statuses, blockers);
+    const status = task.task.archivedAt ? labels.archived : labels[current];
     return [{ task, column, status }];
   });
   if (!readable)
@@ -157,38 +177,76 @@ export function AllProjectTasks({ environmentId, projects, open, create }: Props
         />
         {writable && (
           <div className="ms-auto">
-            <Menu>
-              <MenuTrigger render={<Button size="sm-touch" />}>
+            {projects.length === 1 ? (
+              <Button size="sm-touch" onClick={() => create(projects[0]!.id)}>
                 <PlusIcon />
                 {t("New task")}
-              </MenuTrigger>
-              <MenuPopup align="end">
-                {projects.map((project) => (
-                  <MenuItem key={project.id} onClick={() => create(project.id)}>
-                    {project.title}
-                  </MenuItem>
-                ))}
-              </MenuPopup>
-            </Menu>
+              </Button>
+            ) : (
+              <Menu>
+                <MenuTrigger render={<Button size="sm-touch" />}>
+                  <PlusIcon />
+                  {t("New task")}
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  {projects.map((project) => (
+                    <MenuItem key={project.id} onClick={() => create(project.id)}>
+                      {project.title}
+                    </MenuItem>
+                  ))}
+                </MenuPopup>
+              </Menu>
+            )}
           </div>
         )}
       </div>
-      <div className="flex items-center justify-between gap-2">
-        <select
-          className="min-h-9 min-w-0 rounded-md border bg-background px-2 text-sm max-sm:min-h-11"
-          aria-label={t("Filter tasks")}
-          value={filter}
-          onChange={(e) => {
-            const v = e.target.value;
-            if (isStatus(v)) setFilter(v);
-          }}
-        >
-          {Object.entries(labels).map(([id, title]) => (
-            <option key={id} value={id}>
-              {title}
-            </option>
-          ))}
-        </select>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap gap-2">
+          <select
+            className="min-h-9 min-w-0 max-w-48 rounded-md border bg-background px-2 text-sm max-sm:min-h-11"
+            aria-label={t("Task owner")}
+            value={assignment}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (isAssignment(value)) setAssignment(value);
+            }}
+          >
+            <option value="all">{say("全部负责人", "All owners")}</option>
+            <option value="unassigned">{t("Unassigned")}</option>
+            {owners.map((owner) => (
+              <option key={owner} value={`role:${owner}`}>
+                {owner}
+              </option>
+            ))}
+          </select>
+          <select
+            className="min-h-9 min-w-0 rounded-md border bg-background px-2 text-sm max-sm:min-h-11"
+            aria-label={t("Filter tasks")}
+            value={filter}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (isStatus(value)) setFilter(value);
+            }}
+          >
+            {(
+              [
+                "all",
+                "queued",
+                "running",
+                "actionRequired",
+                "review",
+                "ready",
+                "blocked",
+                "completed",
+                "archived",
+              ] as const
+            ).map((id) => (
+              <option key={id} value={id}>
+                {labels[id]}
+              </option>
+            ))}
+          </select>
+        </div>
         <ToggleGroup
           size="touch"
           aria-label={t("Task view")}
@@ -235,7 +293,9 @@ export function AllProjectTasks({ environmentId, projects, open, create }: Props
         !loading &&
         !failures.length && (
           <p className="py-8 text-center text-sm text-muted-foreground">
-            {term || filter !== "all" ? t("No matching tasks") : t("No tasks yet")}
+            {term || filter !== "all" || assignment !== "all"
+              ? t("No matching tasks")
+              : t("No tasks yet")}
           </p>
         )
       ) : view === "list" ? (

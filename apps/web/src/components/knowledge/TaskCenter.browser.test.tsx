@@ -119,9 +119,9 @@ it("keeps notes inert and sends one previewed request without taking ownership o
   });
   using _close = { [Symbol.dispose]: () => useTaskCenter.setState({ target: null }) };
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  await button("Tasks").click();
+  await button("Teams").click();
   await expect.poll(() => app.router.state.location.pathname).toBe("/tasks");
-  await expect.element(page.getByRole("heading", { name: "Tasks", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
   await expect
     .element(page.getByRole("dialog", { name: "Tasks", exact: true }))
     .not.toBeInTheDocument();
@@ -385,7 +385,7 @@ it.each(["save", "retry", "assigned"])(
     );
     await using app = await openWorkflowApp({ route: "/" });
     const button = (name: string) => page.getByRole("button", { name, exact: true });
-    await button("Tasks").click();
+    await button("Teams").click();
     await button("New task").click();
     const description = page.getByRole("textbox", { name: "Description", exact: true });
     const body = "Repair layout\nKeep the footer visible";

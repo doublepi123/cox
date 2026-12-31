@@ -57,7 +57,14 @@ function AgentsPage() {
     setDispatch(null);
     void navigate({
       to: "/tasks",
-      search: { env: environmentId, project: projectId, compose: true, team: team.id },
+      search: {
+        env: environmentId,
+        project: projectId,
+        space: team.id,
+        tab: "tasks",
+        compose: true,
+        team: team.id,
+      },
     });
   };
   return (

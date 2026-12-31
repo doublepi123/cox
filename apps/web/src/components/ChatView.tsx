@@ -372,7 +372,12 @@ import { providerSessionSupportsNativeSubagentConsole } from "./chat/nativeProvi
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { TeamChatProvider, TeamWorkflowChat } from "./chat/TeamChat";
+import {
+  TeamChatProvider,
+  TeamTimeline,
+  TeamWorkflowChat,
+  type TeamTimelineState,
+} from "./chat/TeamChat";
 import { KnowledgeMenuItems } from "./knowledge/KnowledgeLauncher";
 import { useSideChat } from "./chat/useSideChat";
 import { useNativeSideQuestions } from "./chat/useNativeSideQuestions";
@@ -2006,6 +2011,7 @@ export default function ChatView(props: ChatViewProps) {
   const timelineMessages = timelineEntries.flatMap((entry) =>
     entry.kind === "message" ? [entry.message] : [],
   );
+  const [teamTimeline, setTeamTimeline] = useState<TeamTimelineState | null>(null);
   const workflowChatMessages = useMemo(() => {
     if (!workflowsEnabled) return EMPTY_WORKFLOW_CHAT_MESSAGES;
     const seen = new Set<string>();
@@ -4537,7 +4543,22 @@ export default function ChatView(props: ChatViewProps) {
                   isPreparingWorktree={isPreparingWorktree}
                   providerStartingLabel={providerStartingRun?.providerStartingLabel ?? null}
                   providerStarting={providerStartingRun?.providerStarting ?? null}
-                  footer={timelineFooter}
+                  footer={
+                    workflowsEnabled &&
+                    isServerThread &&
+                    teamTimeline &&
+                    teamTimeline.environmentId === activeThread.environmentId &&
+                    teamTimeline.projectId === activeThread.projectId &&
+                    teamTimeline.threadId === activeThread.id &&
+                    activeThreadKey === routeThreadKey ? (
+                      <>
+                        <TeamTimeline key={activeThreadKey} state={teamTimeline} />
+                        {timelineFooter}
+                      </>
+                    ) : (
+                      timelineFooter
+                    )
+                  }
                   footerStatus={
                     shownThreadSyncPhase === null ? null : (
                       <ThreadSyncStatus phase={shownThreadSyncPhase} />
@@ -4670,6 +4691,19 @@ export default function ChatView(props: ChatViewProps) {
                           environmentId={activeThread.environmentId}
                           threadId={isServerThread ? String(activeThread.id) : null}
                           messages={workflowChatMessages}
+                          onOpenTeam={() => composerRef.current?.openTeam?.()}
+                          onTeamRuns={(runs) =>
+                            setTeamTimeline(
+                              runs.length
+                                ? {
+                                    environmentId: activeThread.environmentId,
+                                    projectId: activeThread.projectId,
+                                    threadId: activeThread.id,
+                                    runs,
+                                  }
+                                : null,
+                            )
+                          }
                           projectId={
                             activeProject && activeProject.isScratch !== true
                               ? String(activeProject.id)
@@ -5233,6 +5267,7 @@ export default function ChatView(props: ChatViewProps) {
           workflowsEnabled &&
           isServerThread &&
           canOperateThread &&
+          canOperateTerminal &&
           !activeEnvironmentUnavailable &&
           !workspaceMissing &&
           !activeProjectIsScratch &&

@@ -31,6 +31,7 @@ import {
   PlayIcon,
   RefreshCwIcon,
   SquareIcon,
+  UsersRoundIcon,
   WorkflowIcon,
   XIcon,
 } from "lucide-react";
@@ -56,6 +57,7 @@ import { WorkflowReport } from "./WorkflowReport";
 import { WorkflowResultNote } from "./WorkflowResultNote";
 
 export interface WorkflowChatRunsProps {
+  readonly onTeamRuns?: ((runs: readonly WorkflowRun[]) => void) | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: string;
   readonly revision?: number | undefined;
@@ -100,7 +102,7 @@ const OUTCOME_VARIANT: Record<
   cancelled: "secondary",
 };
 
-function runStatusBadge(
+export function runStatusBadge(
   run: WorkflowRun,
   translate: (key: string) => string,
 ): { readonly label: string; readonly variant: RunBadgeVariant } {
@@ -348,22 +350,26 @@ function ChatQuestionCard({
   );
 }
 
-function WorkflowChatReport({
+export function WorkflowChatReport({
   run,
   environmentId,
   currentThreadId,
   canRead,
+  compactTeam = false,
 }: {
   readonly run: WorkflowRun;
   readonly environmentId: EnvironmentId;
   readonly currentThreadId: string;
   readonly canRead: boolean;
+  readonly compactTeam?: boolean;
 }) {
   const { t: gt } = useTranslation();
   const [inlineOpen, setInlineOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const detail = useEnvironmentQuery(
-    canRead ? serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }) : null,
+    canRead && (!compactTeam || dialogOpen)
+      ? serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } })
+      : null,
   );
   const raw = detail.data !== null && detail.data.run.runId === run.runId ? detail.data.run : null;
   const resolved =
@@ -372,7 +378,7 @@ function WorkflowChatReport({
       : raw;
   const error = canRead ? detail.error : null;
   const loading = canRead && resolved === null && error === null;
-  const runTitle = run.title.trim() === "" ? run.workflow : run.title;
+  const runTitle = run.title.trim() || (compactTeam ? gt("Team") : run.workflow);
   const endedDetail = run.detail === null || run.detail.trim() === "" ? null : run.detail;
   const inlineResult = canRead && error === null && resolved !== null ? resolved.result : null;
   const notedRun =
@@ -431,7 +437,11 @@ function WorkflowChatReport({
     return <WorkflowReport result={resolved.result} compact={compact} />;
   };
 
-  return (
+  const summary = compactTeam ? (
+    <Button size="xs" variant="ghost-muted" onClick={() => setDialogOpen(true)}>
+      {gt("Complete report")}
+    </Button>
+  ) : (
     <article
       aria-label={gt("Workflow report: {title}", { title: runTitle })}
       className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-xs"
@@ -514,6 +524,11 @@ function WorkflowChatReport({
           renderContents(true)
         )}
       </div>
+    </article>
+  );
+  return (
+    <>
+      {summary}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         {dialogOpen ? (
           <DialogPopup width="3xl" clipped>
@@ -571,11 +586,16 @@ function WorkflowChatReport({
           </DialogPopup>
         ) : null}
       </Dialog>
-    </article>
+    </>
   );
 }
 
-export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: WorkflowChatRunsProps) {
+export function WorkflowChatRuns({
+  environmentId,
+  threadId,
+  revision = 0,
+  onTeamRuns,
+}: WorkflowChatRunsProps) {
   const { t: gt } = useTranslation();
   const workflowsEnabled = useEnvironmentSettings(
     environmentId,
@@ -617,6 +637,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
 
   const runsRef = useRef<ReadonlyArray<WorkflowRun> | null>(null);
   const callRef = useRef(call);
+  const teamRef = useRef(onTeamRuns);
   const environmentRef = useRef(environmentId);
   const threadRef = useRef(threadId);
   const activeRef = useRef(active);
@@ -629,10 +650,11 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
 
   useEffect(() => {
     callRef.current = call;
+    teamRef.current = onTeamRuns;
     environmentRef.current = environmentId;
     threadRef.current = threadId;
     activeRef.current = active;
-  }, [active, call, environmentId, threadId]);
+  }, [active, call, environmentId, threadId, onTeamRuns]);
 
   useEffect(
     () => () => {
@@ -668,6 +690,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
         return;
       }
       const next = result.runs ?? [];
+      teamRef.current?.(next.filter((run) => run.workflow === TASK_TEAM_WORKFLOW));
       runsRef.current = next;
       setRuns(next);
       setLoadError(null);
@@ -739,8 +762,15 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
     [live.data?.questions, mappedIds],
   );
 
-  const activeRuns = mappedRuns.filter((run) => run.endedAt === null);
-  const endedRuns = mappedRuns.filter((run) => run.endedAt !== null);
+  const workflows = onTeamRuns
+    ? mappedRuns.filter((run) => run.workflow !== TASK_TEAM_WORKFLOW)
+    : mappedRuns;
+  const teamRuns = onTeamRuns
+    ? mappedRuns.filter((run) => run.workflow === TASK_TEAM_WORKFLOW && run.endedAt === null)
+    : [];
+  const firstTeam = teamRuns[0];
+  const activeRuns = workflows.filter((run) => run.endedAt === null);
+  const endedRuns = workflows.filter((run) => run.endedAt !== null);
   const featuredRun = endedRuns[0] ?? null;
   const historyRuns = endedRuns.slice(1);
 
@@ -932,7 +962,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
     void submitAnswer(question, draft.choice, draft.text);
   };
 
-  if (mappedRuns.length === 0 && loadError === null) return null;
+  if (!firstTeam && workflows.length === 0 && loadError === null) return null;
 
   return (
     <section
@@ -940,7 +970,17 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
       data-slot="workflow-chat-runs"
       className="min-w-0 space-y-2 bg-background"
     >
-      {mappedRuns.length === 0 ? null : (
+      {firstTeam && (
+        <article className="flex min-w-0 items-center gap-1.5 rounded-lg bg-card px-2 py-1 text-xs text-muted-foreground">
+          <UsersRoundIcon className="size-3.5 shrink-0" aria-hidden />
+          <span className="shrink-0">{runStatusBadge(firstTeam, gt).label}</span>
+          <span dir="auto" className="min-w-0 truncate text-foreground">
+            {firstTeam.title || gt("Team")}
+          </span>
+          {teamRuns.length > 1 && <span>+{teamRuns.length - 1}</span>}
+        </article>
+      )}
+      {workflows.length === 0 ? null : (
         <header className="flex min-w-0 items-center justify-end gap-2">
           {loading ? <Spinner size="xs" tone="muted" /> : null}
           <Link

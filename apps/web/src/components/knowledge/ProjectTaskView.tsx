@@ -12,7 +12,7 @@ import type { useProjectKnowledge } from "./useProjectKnowledge";
 type Props = ReturnType<typeof useProjectKnowledge> &
   Pick<
     KnowledgeSectionProps,
-    "environmentId" | "projectId" | "threadId" | "draftId" | "query" | "onClose"
+    "environmentId" | "projectId" | "threadId" | "draftId" | "query" | "onClose" | "teamId"
   > & {
     tools: ReactNode;
     compose?: boolean | undefined;
@@ -72,6 +72,7 @@ export function ProjectTaskView(props: Props) {
         taskTools={props.tools}
         compose={props.compose}
         composeTeam={props.composeTeam}
+        teamId={props.teamId}
         onComposed={props.onComposed}
         onClose={props.onClose}
         taskId={documentId ? undefined : props.taskId}

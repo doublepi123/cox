@@ -86,7 +86,6 @@ import {
   PlusIcon,
   SettingsIcon,
   WorkflowIcon,
-  ListTodoIcon,
   UsersIcon,
   XIcon,
 } from "lucide-react";
@@ -1216,8 +1215,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftRedirect,
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
-  const onTasksPage = useLocation({ select: (location) => location.pathname === "/tasks" });
-  const onAgentsPage = useLocation({ select: (location) => location.pathname === "/agents" });
+  const onTeamsPage = useLocation({
+    select: ({ pathname }) => pathname === "/tasks" || pathname === "/agents",
+  });
   const utilityProjectKey = useLocation({
     select: (location) =>
       location.pathname === "/tasks" || location.pathname === "/agents"
@@ -3928,40 +3928,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   <SidebarMenuItem>
                     <SidebarMenuButton
                       type="button"
-                      isActive={onTasksPage}
-                      aria-current={onTasksPage ? "page" : undefined}
+                      isActive={onTeamsPage}
+                      aria-current={onTeamsPage ? "page" : undefined}
                       onClick={() => {
                         const projectId =
                           (routeThreadRef && readThreadShell(routeThreadRef)?.projectId) ??
                           routeDraftThread?.projectId ??
                           utilityProject ??
                           null;
-                        if (!onTasksPage) openTasks({ environmentId: taskEnvironment, projectId });
-                        if (isMobile) setOpenMobile(false);
-                      }}
-                    >
-                      <ListTodoIcon aria-hidden className="size-4 shrink-0" />
-                      <span>{t("Tasks")}</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                )}
-                {taskEnvironment && canReadTasks && (
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      type="button"
-                      isActive={onAgentsPage}
-                      aria-current={onAgentsPage ? "page" : undefined}
-                      onClick={() => {
-                        const project =
-                          utilityProject ??
-                          (routeThreadRef && readThreadShell(routeThreadRef)?.projectId) ??
-                          routeDraftThread?.projectId ??
-                          undefined;
-                        if (!onAgentsPage)
-                          void router.navigate({
-                            to: "/agents",
-                            search: { env: taskEnvironment, project },
-                          });
+                        openTasks({ environmentId: taskEnvironment, projectId });
                         if (isMobile) setOpenMobile(false);
                       }}
                     >

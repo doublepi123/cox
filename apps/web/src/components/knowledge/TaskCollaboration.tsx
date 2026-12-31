@@ -13,10 +13,10 @@ import { Button } from "../ui/button";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
 import { TaskTeamForm, type TaskTeamInputs } from "./TaskTeamForm";
-import { TaskTeamRuns } from "./TaskTeamRuns";
 import { TeamInsights, useTeamHistory } from "./TeamInsights";
 import { knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import { linkTaskRun } from "./useProjectKnowledge";
+import { taskDeliveryReceipt } from "./taskDelivery.logic";
 
 const Launcher = lazy(() =>
   import("../workflows/WorkflowLauncher").then((m) => ({ default: m.WorkflowLauncher })),
@@ -30,7 +30,7 @@ type Props = TaskTeamInputs & {
 export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
   const { section, todo } = inputs;
   const { environmentId, projectId, canWrite, mutate, data } = section;
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const navigate = useNavigate();
   const enabled = useWorkflowEnvironmentIds().includes(environmentId);
   const { allowed, call } = useWorkflowStudio(environmentId);
@@ -41,7 +41,11 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
   const [error, setError] = useState("");
   const [catalog, setCatalog] = useState<readonly WorkflowStudioEntry[] | null>(null);
   const [launch, setLaunch] = useState<WorkflowStudioEntry | null>(null);
-  const [unlinked, setUnlinked] = useState<{ id: string; name: string } | null>(null);
+  const [unlinked, setUnlinked] = useState<{
+    id: string;
+    name: string;
+    message?: { id: string; teamId: string; kind: "task"; text: string };
+  } | null>(null);
   const attempt = useRef<{ signature: string; key: string } | null>(null);
   const lock = useRef(false);
   const bound = todo.task?.workflow;
@@ -56,41 +60,86 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
     !todo.done &&
     !todo.task?.submittedAt &&
     !knowledgeTodoBlocked(todo, data.entries);
-  const perform = async (work: () => Promise<unknown>) => {
+  const perform = async (
+    work: () => Promise<unknown>,
+    fallback = t("Could not start the workflow."),
+  ) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     setError("");
     await work()
       .catch((cause: unknown) => {
-        setError(cause instanceof Error ? cause.message : t("Could not start the workflow."));
+        setError(cause instanceof Error ? cause.message : fallback);
       })
       .finally(() => {
         setBusy(false);
         lock.current = false;
       });
   };
-  const record = async (id: string, name: string) => {
-    setUnlinked({ id, name });
-    await linkTaskRun(environmentId, projectId, todo.id, id, name);
+  const record = async (
+    id: string,
+    name: string,
+    message?: { id: string; teamId: string; kind: "task"; text: string },
+  ) => {
+    setUnlinked({ id, name, ...(message ? { message } : {}) });
+    const linked = await linkTaskRun(environmentId, projectId, todo.id, id, name);
+    if (message && !linked.teamMessages?.some((item) => item.id === message.id)) {
+      await mutate(
+        {
+          type: "teamMessage",
+          message: { ...message, taskId: todo.id },
+        },
+        linked.revision,
+      );
+    }
     setUnlinked(null);
   };
-  const start = (team: TaskTeamInput, sent: () => void) =>
+  const start = (team: TaskTeamInput, sent: () => void, review: boolean) =>
     void perform(async () => {
-      const signature = JSON.stringify(team);
+      const signature = JSON.stringify([team, review]);
       if (attempt.current?.signature !== signature)
         attempt.current = { signature, key: randomUUID() };
+      let revision = data.revision;
+      const teamId = team.team?.id;
+      const ownerTeamId = todo.task?.ownerTeamId;
+      const collaboration = teamId && ownerTeamId && teamId !== ownerTeamId;
+      if (collaboration && !todo.task?.collaboratorTeamIds?.includes(teamId)) {
+        const updated = await mutate(
+          {
+            type: "task",
+            id: todo.id,
+            action: "collaborators",
+            teamIds: [...(todo.task?.collaboratorTeamIds ?? []), teamId],
+          },
+          revision,
+        );
+        revision = updated.revision;
+      }
       const { runId } = await call({
         action: "taskTeam",
         key: attempt.current.key,
         team,
-        revision: data.revision,
+        revision,
+        ...(review ? { intent: "review" as const } : {}),
       });
       if (!runId) throw new Error(t("The server did not return a new run."));
+      const messageId = attempt.current.key;
       attempt.current = null;
       sent();
       onSent();
-      await record(runId, team.team ? `${team.team.name} · ${todo.title}` : todo.title);
+      await record(
+        runId,
+        team.team ? `${team.team.name} · ${todo.title}` : todo.title,
+        collaboration
+          ? {
+              id: messageId,
+              teamId,
+              kind: "task",
+              text: taskDeliveryReceipt(team, review),
+            }
+          : undefined,
+      );
     });
   const load = async () => {
     const { entries } = await call({ action: "catalog" });
@@ -139,6 +188,53 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
             </div>
           ) : (
             <div className="grid min-w-0 gap-3 py-2">
+              {todo.task?.ownerTeamId && (
+                <fieldset disabled={busy || section.saving} className="grid min-w-0 gap-2">
+                  <legend className="text-sm font-medium">
+                    {language === "zh" ? "主责与协作团队" : "Primary and collaborating teams"}
+                  </legend>
+                  <p className="text-sm text-muted-foreground">
+                    {language === "zh" ? "主责" : "Primary"}:{" "}
+                    {[...(data.teams ?? []), ...(data.globalTeams ?? [])].find(
+                      (team) => team.id === todo.task?.ownerTeamId,
+                    )?.name ?? t("Unavailable")}
+                  </p>
+                  <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
+                    {[...(data.teams ?? []), ...(data.globalTeams ?? [])]
+                      .filter((team) => team.id !== todo.task?.ownerTeamId)
+                      .map((team) => (
+                        <label
+                          key={team.id}
+                          className="flex min-h-11 items-center gap-2 text-sm sm:min-h-8"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={todo.task?.collaboratorTeamIds?.includes(team.id) ?? false}
+                            onChange={(e) => {
+                              const selected = new Set(todo.task?.collaboratorTeamIds ?? []);
+                              if (e.target.checked) selected.add(team.id);
+                              else selected.delete(team.id);
+                              void perform(
+                                () =>
+                                  mutate(
+                                    {
+                                      type: "task",
+                                      id: todo.id,
+                                      action: "collaborators",
+                                      teamIds: [...selected],
+                                    },
+                                    data.revision,
+                                  ),
+                                t("Could not update task."),
+                              );
+                            }}
+                          />
+                          {team.name}
+                        </label>
+                      ))}
+                  </div>
+                </fieldset>
+              )}
               <TaskTeamForm
                 key={`${todo.id}:${todo.task?.ownerTeamId ?? ""}`}
                 {...inputs}
@@ -225,7 +321,7 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
           <Button
             size="sm-touch"
             variant="outline"
-            onClick={() => void perform(() => record(unlinked.id, unlinked.name))}
+            onClick={() => void perform(() => record(unlinked.id, unlinked.name, unlinked.message))}
           >
             {t("Retry linking only")}
           </Button>
@@ -241,7 +337,6 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
           />
         </Suspense>
       )}
-      <TaskTeamRuns section={section} todo={todo} details={details} openRun={openRun} />
     </div>
   );
 }

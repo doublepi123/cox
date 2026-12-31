@@ -1,0 +1,87 @@
+import type {
+  TaskTeamInput,
+  WorkflowRun,
+  WorkflowRunDetail,
+  WorkflowStep,
+} from "@t3tools/contracts";
+import type { TodoBoardThreadStatus } from "./todoBoard.logic";
+
+export type TaskActivityStatus = TodoBoardThreadStatus & { readonly queued?: boolean };
+
+export function activeLinkedRunIds(
+  runs: readonly Pick<WorkflowRun, "runId" | "endedAt">[],
+  linked: ReadonlySet<string>,
+) {
+  return new Set(
+    runs.filter((run) => !run.endedAt && linked.has(run.runId)).map((run) => run.runId),
+  );
+}
+
+export function workflowActivityStatus(
+  run: WorkflowRun,
+  detail: WorkflowRunDetail | undefined,
+  stepThreads: readonly (TodoBoardThreadStatus | null)[],
+  questions: readonly { readonly runId: string }[],
+): TaskActivityStatus {
+  const pending = stepThreads.filter((thread) => thread !== null);
+  const queued = detail?.steps.some((step) => step.kind === "queue" && step.status === "running");
+  return {
+    hasPendingApprovals: pending.some((thread) => thread.hasPendingApprovals),
+    hasPendingUserInput:
+      (run.status === "paused" && !run.resumesAt) ||
+      questions.some((question) => question.runId === run.runId) ||
+      (detail?.questions?.length ?? 0) > 0 ||
+      pending.some((thread) => thread.hasPendingUserInput),
+    pendingSubagentRequest:
+      pending.find((thread) => thread.pendingSubagentRequest)?.pendingSubagentRequest ?? null,
+    pendingGuestMessageCount: pending.reduce(
+      (count, thread) => count + (thread.pendingGuestMessageCount ?? 0),
+      0,
+    ),
+    blockedOnThreadWait: pending.some((thread) => thread.blockedOnThreadWait),
+    connectionPhase: pending.find((thread) => thread.connectionPhase)?.connectionPhase,
+    runtime: {
+      status: "running",
+      activeRunId: null,
+      activityStartedAt: run.updatedAt,
+    },
+    ...(queued ? { queued: true } : {}),
+  };
+}
+
+export function taskDeliveryProgress(detail: WorkflowRunDetail | undefined) {
+  const steps = detail?.steps.filter((step) => step.kind === "agent") ?? [];
+  return {
+    done: steps.filter((step) => step.status === "completed").length,
+    failed: steps.filter((step) => step.status === "failed").length,
+    active: steps.some((step) => step.status === "running"),
+    queued:
+      detail?.steps.some((step) => step.kind === "queue" && step.status === "running") ?? false,
+    total: steps.length,
+  };
+}
+
+const genericStep = /^(?:redo-)?work-\d+(?:-alt-\d+)?$/u;
+
+export function taskDeliveryStepName(step: WorkflowStep, threadTitle?: string) {
+  const owner = threadTitle?.split(" · ")[0]?.trim();
+  if (owner) return owner;
+  if (genericStep.test(step.name)) return "";
+  if (step.name.startsWith("redo-")) return "Rework";
+  return step.name;
+}
+
+export function taskDeliveryReceipt(team: Pick<TaskTeamInput, "title">, review: boolean) {
+  return `${review ? "Read-only consultation requested" : "Work assigned"}: ${team.title}`;
+}
+
+export function taskQuestionText(request: unknown) {
+  if (typeof request === "string") return request;
+  if (request && typeof request === "object") {
+    for (const key of ["title", "question", "text", "label"]) {
+      const value = (request as Record<string, unknown>)[key];
+      if (typeof value === "string" && value.trim()) return value;
+    }
+  }
+  return JSON.stringify(request);
+}
