@@ -3013,6 +3013,7 @@ it.effect(
       );
       const task = {
         action: "taskTeam",
+        intent: "review",
         key: "7ae88eca-fb84-438c-9f56-50739a06fea5",
         revision: created.revision,
         team: { ...input.team, taskId: created.entries[0]!.id },
@@ -3020,6 +3021,17 @@ it.effect(
       const responses = yield* Effect.all([dispatch(task), dispatch(task)], { concurrency: 2 });
       assert.deepEqual(responses, [{ runId: "studio-run-1" }, { runId: "studio-run-1" }]);
       assert.lengthOf(calls, 2);
+      assert.deepInclude(calls[1], {
+        start: {
+          workflow: "cox-task-team",
+          input: { ...task.team, consultation: true, teamScope: "project" },
+          options: {
+            version: 1,
+            idempotencyKey: `task:${projectId}:${task.team.taskId}:${task.key}`,
+            studio: { fingerprint: "cox-task-team-v1" },
+          },
+        },
+      });
       const result = yield* Effect.promise(() => Knowledge.readKnowledge(scope));
       assert.deepEqual(
         result.entries[0]?.task?.runs?.map(({ dispatchKey, teamId }) => [dispatchKey, teamId]),

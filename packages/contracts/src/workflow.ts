@@ -467,6 +467,7 @@ export const WorkflowStudioInput = Schema.Union([
   }),
   Schema.Struct({
     action: Schema.Literal("taskTeam"),
+    intent: Schema.optionalKey(Schema.Literal("review")),
     threadId: Schema.optionalKey(ThreadId),
     key: Schema.String.check(Schema.isUUID()),
     team: TaskTeamInput,

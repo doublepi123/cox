@@ -3213,7 +3213,8 @@ export const layerWsRpc = (
             const profile = input.team.team;
             const room = input.action === "spaceTeam";
             const delivery = input.action === "taskTeam";
-            if (room && !profile)
+            const review = input.action === "taskTeam" && input.intent === "review";
+            if ((room || review) && !profile)
               return yield* new KnowledgeError({ message: "Select a team for this conversation." });
             const entry = delivery
               ? data.entries.find((item) => item.id === input.team.taskId)
@@ -3291,7 +3292,7 @@ export const layerWsRpc = (
               ...(profile
                 ? { teamScope: data.teams?.some((t) => t.id === profile.id) ? "project" : "global" }
                 : {}),
-              ...(!delivery ? { consultation: true } : {}),
+              ...(!delivery || review ? { consultation: true } : {}),
             };
             const started = yield* WorkflowStudio.workflowStudio({ ...input, team });
             const runId = started.runId;

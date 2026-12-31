@@ -53,7 +53,7 @@ export const taskTeamWorkflow = {
         if (team.consultation) {
           if (
             team.recipe ||
-            team.attachmentIds?.length ||
+            (team.attachmentIds?.length && !team.team) ||
             (!team.team && (team.lead || team.participants.length !== 1))
           ) {
             return yield* new WorkflowStop({ reason: "Consult one role or a saved team only." });
