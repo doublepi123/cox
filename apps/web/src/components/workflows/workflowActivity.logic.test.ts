@@ -140,12 +140,12 @@ describe("workflow activity phases", () => {
       total: 3,
       completed: 0,
       failed: 1,
-      running: 2,
+      running: 1,
       queued: 1,
       attempts: 6,
       elapsedMs: 180_000,
     });
-    expect(ship.activeStep?.step.name).toBe("deploy");
+    expect(ship.activeStep?.step.name).toBe("build");
     expect(ship.steps.map((item) => item.step.name)).toEqual(["build", "deploy", "verify"]);
     expect(ship.steps[0]?.thread).toEqual({ threadId: "thread-build", environmentId: "worker" });
     expect(ship.steps[1]).toMatchObject({ queued: true, queueAhead: 3, elapsedMs: 180_000 });
@@ -160,7 +160,7 @@ describe("workflow activity phases", () => {
       total: 5,
       completed: 2,
       failed: 1,
-      running: 2,
+      running: 1,
       queued: 1,
       attempts: 8,
       elapsedMs: 300_000,
@@ -221,6 +221,20 @@ describe("workflow activity phases", () => {
     expect(view.summary.elapsedMs).toBeNull();
     expect(view.summary.failed).toBe(0);
     expect(view.summary.queued).toBe(1);
+  });
+
+  it("does not resurrect workers or queue entries from a cancelled run's last snapshot", () => {
+    const view = deriveWorkflowActivity({
+      run: run({ status: "cancelled", endedAt: at(5) }),
+      nowMs: Date.parse(at(8)),
+      steps: [
+        step("waiting", { kind: "queue", status: "running", endedAt: null }),
+        step("working", { kind: "agent", status: "running", threadId: "old", endedAt: null }),
+      ],
+      executionStates: ["queued", "approval"],
+    });
+    expect(view.runningAgents).toEqual([]);
+    expect(view.summary).toMatchObject({ approvals: 0, queued: 0, running: 0, completed: 0 });
   });
 });
 

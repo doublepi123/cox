@@ -20,6 +20,12 @@ import { lazy, Suspense, useMemo } from "react";
 import { useTranslation } from "../../i18n";
 import { cn } from "../../lib/utils";
 import { environmentThreadShells } from "../../state/threads";
+import {
+  countWorkflowExecution,
+  selectWorkflowAgentLiveState,
+  type WorkflowStepExecutionState,
+  workflowStepExecutionState,
+} from "./workflowProgress.logic";
 
 const WorkflowActivity = lazy(() =>
   import("./WorkflowActivity").then((module) => ({ default: module.WorkflowActivity })),
@@ -117,28 +123,70 @@ export function useWorkflowRunPhase(
     step === null ? 0 : Date.parse(step.startedAt),
   );
   const working = !ended && state.tone === "working";
-  const thread = step?.thread ?? null;
+  const thread = step?.status === "running" ? step.thread : null;
   const threadRef =
-    working && thread !== null
+    working && thread != null
       ? scopeThreadRef(
           thread.environmentId == null ? environmentId : EnvironmentId.make(thread.environmentId),
           ThreadId.make(thread.threadId),
         )
       : null;
-  const threadStalled = useAtomValue(
+  const threadPhase = useAtomValue(
     threadRef === null ? NO_THREAD_SHELL : environmentThreadShells.threadShellAtom(threadRef),
-    (shell) =>
-      shell !== null &&
-      !threadHeld(shell) &&
-      nowMs - Math.max(changedMs, Date.parse(shell.updatedAt)) > QUIET_MS,
+    (shell) => {
+      if (shell === null) return null;
+      const live = selectWorkflowAgentLiveState(shell);
+      if (live === "approval" || live === "input" || live === "queued" || live === "waiting")
+        return live;
+      return !threadHeld(shell) &&
+        nowMs - Math.max(changedMs, Date.parse(shell.updatedAt)) > QUIET_MS
+        ? "stalled"
+        : null;
+    },
   );
-  const stalled = working && (threadRef === null ? nowMs - changedMs > QUIET_MS : threadStalled);
+  const stalled =
+    working && (threadRef === null ? nowMs - changedMs > QUIET_MS : threadPhase === "stalled");
+  const since = ended ? (run.endedAt ?? run.updatedAt) : onStep ? step.startedAt : run.updatedAt;
+  if (threadPhase === "approval") return { text: gt("Awaiting approval"), tone: "input", since };
+  if (threadPhase === "input") return { text: gt("Needs you"), tone: "input", since };
+  if (threadPhase === "queued" || (onStep && step.status === "running" && step.kind === "queue"))
+    return { text: gt("Queued"), tone: "quiet", since };
+  if (threadPhase === "waiting") return { text: gt("Waiting"), tone: "quiet", since };
   const text = onStep ? step.name.replaceAll(/[-_]/g, " ") : state.word;
   return {
     text: stalled ? `${text} · ${gt("may be stalled")}` : text,
     tone: stalled ? "input" : state.tone,
-    since: ended ? (run.endedAt ?? run.updatedAt) : onStep ? step.startedAt : run.updatedAt,
+    since,
   };
+}
+
+export function useWorkflowExecutionStates(
+  environmentId: EnvironmentId,
+  steps: readonly WorkflowStep[] | undefined,
+  ended: boolean,
+) {
+  return useAtomValue(
+    useMemo(
+      () =>
+        Atom.make((get) =>
+          (steps ?? []).map((step) =>
+            ended
+              ? null
+              : workflowStepExecutionState(step, () => {
+                  if (!step.threadId) return "unavailable";
+                  const ref = scopeThreadRef(
+                    step.environmentId ? EnvironmentId.make(step.environmentId) : environmentId,
+                    ThreadId.make(step.threadId),
+                  );
+                  return selectWorkflowAgentLiveState(
+                    get(environmentThreadShells.quietThreadShellAtom(ref)),
+                  );
+                }),
+          ),
+        ),
+      [environmentId, steps, ended],
+    ),
+  );
 }
 
 /**
@@ -151,10 +199,12 @@ export function WorkflowProgressView({
   steps,
   onOpenThread,
   inspection,
+  executionStates,
 }: {
   readonly environmentId: EnvironmentId;
   readonly run: WorkflowRun;
   readonly steps: ReadonlyArray<WorkflowStep>;
+  readonly executionStates: readonly WorkflowStepExecutionState[];
   readonly onOpenThread: (thread: {
     readonly threadId: string;
     readonly environmentId: string | null;
@@ -165,30 +215,23 @@ export function WorkflowProgressView({
   const total = steps.length;
   const done = steps.filter((step) => step.status === "completed").length;
   const failed = steps.filter((step) => step.status === "failed").length;
-  const approvalCount = useMemo(
-    () =>
-      Atom.make((get) => {
-        let count = 0;
-        for (const step of steps) {
-          if (step.status !== "running" || step.kind !== "agent" || !step.threadId) continue;
-          const ref = scopeThreadRef(
-            step.environmentId ? EnvironmentId.make(step.environmentId) : environmentId,
-            ThreadId.make(step.threadId),
-          );
-          if (get(environmentThreadShells.quietThreadShellAtom(ref))?.hasPendingApprovals) count++;
-        }
-        return count;
-      }),
-    [environmentId, steps],
-  );
-  const approvals = useAtomValue(approvalCount);
-  const running = steps.filter((step) => step.status === "running").length - approvals;
+  const { approvals, queued, waiting, running } = countWorkflowExecution(executionStates);
   const share = (count: number) => (total === 0 ? 0 : Math.min(100, (count / total) * 100));
   const summary = gt("{done} of {total} steps finished", { done, total });
   const detail = [
     summary,
     failed === 0 ? null : gt("{count} failed", { count: failed }),
     approvals === 0 ? null : gt("{count} awaiting approval", { count: approvals }),
+    queued === 0
+      ? null
+      : queued === 1
+        ? gt("1 step queued")
+        : gt("{count} steps queued", { count: queued }),
+    waiting === 0
+      ? null
+      : waiting === 1
+        ? gt("1 step waiting")
+        : gt("{count} steps waiting", { count: waiting }),
     running === 0 ? null : gt("{count} running", { count: running }),
   ]
     .filter((part): part is string => part !== null)
@@ -214,33 +257,25 @@ export function WorkflowProgressView({
             aria-valuetext={detail}
             className="flex h-2 w-full overflow-hidden rounded-full bg-muted"
           >
-            {done === 0 ? null : (
-              <span
-                aria-hidden
-                className="h-full bg-success transition-[width] motion-reduce:transition-none"
-                style={{ width: `${share(done)}%` }}
-              />
-            )}
-            {failed === 0 ? null : (
-              <span
-                aria-hidden
-                className="h-full bg-destructive"
-                style={{ width: `${share(failed)}%` }}
-              />
-            )}
-            {approvals > 0 && (
-              <span
-                aria-hidden
-                className="h-full bg-warning"
-                style={{ width: `${share(approvals)}%` }}
-              />
-            )}
-            {running === 0 ? null : (
-              <span
-                aria-hidden
-                className="h-full bg-info"
-                style={{ width: `${share(running)}%` }}
-              />
+            {[
+              {
+                count: done,
+                tone: "bg-success transition-[width] motion-reduce:transition-none",
+              },
+              { count: failed, tone: "bg-destructive" },
+              { count: approvals, tone: "bg-warning" },
+              { count: queued, tone: "bg-muted-foreground" },
+              { count: waiting, tone: "bg-muted-foreground/60" },
+              { count: running, tone: "bg-info" },
+            ].map(({ count, tone }) =>
+              count === 0 ? null : (
+                <span
+                  key={tone}
+                  aria-hidden
+                  className={cn("h-full", tone)}
+                  style={{ width: `${share(count)}%` }}
+                />
+              ),
             )}
           </div>
         )}
@@ -253,7 +288,7 @@ export function WorkflowProgressView({
         }
       >
         <WorkflowActivity
-          approvals={approvals}
+          executionStates={executionStates}
           environmentId={environmentId}
           run={run}
           steps={steps}

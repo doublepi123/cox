@@ -15,6 +15,12 @@ import type {
   WorkflowStep,
 } from "@t3tools/contracts";
 
+import {
+  countWorkflowExecution,
+  workflowStepExecutionState,
+  type WorkflowStepExecutionState,
+} from "./workflowProgress.logic";
+
 export interface WorkflowActivityThread {
   readonly threadId: string;
   readonly environmentId: string | null;
@@ -26,6 +32,7 @@ export interface WorkflowActivityStep {
   readonly phase: string | null;
   readonly step: WorkflowStep;
   readonly active: boolean;
+  readonly execution: WorkflowStepExecutionState;
   readonly failed: boolean;
   readonly queued: boolean;
   readonly queueAhead: number | null;
@@ -63,6 +70,8 @@ export interface WorkflowActivityPhase {
   readonly failed: number;
   readonly running: number;
   readonly queued: number;
+  readonly approvals: number;
+  readonly waiting: number;
   readonly attempts: number;
   readonly startedAt: string | null;
   readonly endedAt: string | null;
@@ -76,6 +85,8 @@ export interface WorkflowActivitySummary {
   readonly failed: number;
   readonly running: number;
   readonly queued: number;
+  readonly approvals: number;
+  readonly waiting: number;
   readonly attempts: number;
   readonly elapsedMs: number | null;
   readonly usage: WorkflowActivityUsageSummary;
@@ -210,13 +221,12 @@ const phaseSummaries = (
       total: members.length,
       completed: members.filter((item) => item.step.status === "completed").length,
       failed: members.filter((item) => item.failed).length,
-      running: members.filter((item) => item.active).length,
-      queued: members.filter((item) => item.queued).length,
+      ...countWorkflowExecution(members.map((item) => item.execution)),
       attempts: members.reduce((total, item) => total + item.attempts, 0),
       startedAt: times.startedAt,
       endedAt: times.endedAt,
       elapsedMs: times.elapsedMs,
-      activeStep: members.findLast((item) => item.active) ?? null,
+      activeStep: members.findLast((item) => item.execution === "running") ?? null,
     };
   });
 
@@ -373,6 +383,7 @@ const stepUsageOf = (
 export function deriveWorkflowActivity(input: {
   readonly run: WorkflowRun;
   readonly steps: ReadonlyArray<WorkflowStep>;
+  readonly executionStates?: ReadonlyArray<WorkflowStepExecutionState> | undefined;
   readonly inspection?: WorkflowInspection | null | undefined;
   readonly nowMs: number;
   readonly settings?: ThreadUsagePrices | null | undefined;
@@ -393,6 +404,10 @@ export function deriveWorkflowActivity(input: {
   const steps = input.steps.map((step, index): WorkflowActivityStep => {
     const mapped = mapping[step.name];
     const phase = trimmed(mapped);
+    const execution =
+      run.endedAt !== null
+        ? null
+        : (input.executionStates?.[index] ?? workflowStepExecutionState(step, () => "unavailable"));
     if (phase !== null && !seenPhases.has(phase)) {
       seenPhases.add(phase);
       declaredPhases.push(phase);
@@ -402,9 +417,10 @@ export function deriveWorkflowActivity(input: {
       index,
       phase,
       step,
-      active: step.status === "running",
+      active: execution !== null,
+      execution,
       failed: step.status === "failed",
-      queued: step.kind === "queue" && step.status === "running",
+      queued: step.kind === "queue" && execution === "queued",
       queueAhead: queueAheadOf(step),
       attempts: Number.isFinite(step.attempts) ? Math.max(0, Math.floor(step.attempts)) : 0,
       elapsedMs: stepElapsedMs(step, runEndMs, nowMs),
@@ -426,8 +442,7 @@ export function deriveWorkflowActivity(input: {
     total: steps.length,
     completed: steps.filter((item) => item.step.status === "completed").length,
     failed: steps.filter((item) => item.failed).length,
-    running: steps.filter((item) => item.active).length,
-    queued: steps.filter((item) => item.queued).length,
+    ...countWorkflowExecution(steps.map((item) => item.execution)),
     attempts: steps.reduce((total, item) => total + item.attempts, 0),
     elapsedMs: workflowRunElapsedMs(run, nowMs),
     usage: summarizeAgentUsage(run, agentSteps, agentUsage),

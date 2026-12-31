@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   atomCommandFailureMessage,
   isAtomCommandInterrupted,
@@ -65,6 +64,15 @@ import { deliveryCopy } from "../knowledge/taskFilters";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WorkflowArchiveButton } from "./WorkflowArchiveButton";
+import { useWorkflowExecutionStates } from "./WorkflowRunProgress";
+import {
+  countWorkflowExecution,
+  selectWorkflowAgentLiveState,
+  workflowStepExecutionState,
+  workflowWaitLabel,
+  type WorkflowAgentLiveState,
+  type WorkflowStepExecutionState,
+} from "./workflowProgress.logic";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
@@ -237,9 +245,22 @@ const WORKFLOW_TONE_CLASS: Record<WorkflowRunTone, string> = {
   done: "text-success-foreground",
 };
 
-export function WorkflowStateWord({ node }: { readonly node: WorkflowRunNode }) {
+export function WorkflowStateWord({
+  node,
+  waiting,
+}: {
+  readonly node: WorkflowRunNode;
+  readonly waiting?: ReturnType<typeof workflowWaitLabel>;
+}) {
   const { t: m } = useTranslation();
-  const state = workflowRunState(node, m);
+  const status = workflowRunState(node, m);
+  const state =
+    waiting && status.tone !== "input"
+      ? {
+          word: m(waiting),
+          tone: waiting === "Awaiting approval" ? ("input" as const) : ("quiet" as const),
+        }
+      : status;
   return (
     <span
       className={cn(
@@ -439,6 +460,11 @@ export function WorkflowRunFeed({
     ? Date.parse(run.endedAt) - Date.parse(run.startedAt)
     : wholeSeconds(nowMs - Date.parse(run.startedAt));
   const steps = detailData?.steps;
+  const executionStates = useWorkflowExecutionStates(environmentId, steps, ended);
+  const waiting =
+    !ended && run.status !== "paused"
+      ? workflowWaitLabel(countWorkflowExecution(executionStates))
+      : null;
   const references = detailData?.references ?? [];
   // An open transcript is one thread in one environment; `env` is absent for the run's own.
   const openThread = shownTab !== null && "thread" in shownTab ? shownTab : null;
@@ -496,10 +522,13 @@ export function WorkflowRunFeed({
     />
   );
   const stepCard = (beat: WorkflowBeat) => {
+    if (ended && beat.status === "running" && beat.kind !== "agent")
+      return <Note label={beat.name}>{gt("Stopped")}</Note>;
     const card = (
       <WorkflowBeatCard
         environmentId={environmentId}
         beat={beat}
+        ended={ended}
         child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
         nowMs={nowMs}
         open={
@@ -726,7 +755,7 @@ export function WorkflowRunFeed({
               <bdi dir={textDirection(run.title)}>{run.title}</bdi>
             </h2>
             <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
-              <WorkflowStateWord node={node} />
+              <WorkflowStateWord node={node} waiting={waiting} />
               {!node.questions.length &&
                 !detailData?.questions?.length &&
                 !node.children.some((child) => !child.run.endedAt) && (
@@ -929,6 +958,7 @@ export function WorkflowRunFeed({
                 environmentId={environmentId}
                 run={run}
                 steps={steps ?? []}
+                executionStates={executionStates}
                 onOpenThread={onOpenThread}
                 resultLoading={run.result === null && (detail.data === null || detail.isPending)}
               />
@@ -952,6 +982,9 @@ export function WorkflowRunFeed({
               <WorkflowTimeline
                 environmentId={environmentId}
                 rows={feed}
+                executionByName={
+                  new Map(steps?.map((step, index) => [step.name, executionStates[index] ?? null]))
+                }
                 node={node}
                 nowMs={nowMs}
                 // Only a step someone picked is marked; what the panel follows on its own is not.
@@ -1328,6 +1361,7 @@ function BranchBack() {
 export function WorkflowTimeline({
   environmentId,
   rows,
+  executionByName,
   node,
   nowMs,
   focus,
@@ -1343,6 +1377,7 @@ export function WorkflowTimeline({
 }: {
   readonly environmentId: EnvironmentId;
   readonly rows: ReadonlyArray<WorkflowFeedRow>;
+  readonly executionByName?: ReadonlyMap<string, WorkflowStepExecutionState>;
   readonly node: WorkflowRunNode;
   readonly nowMs: number;
   readonly focus: string | null;
@@ -1373,6 +1408,7 @@ export function WorkflowTimeline({
     <WorkflowBeatRow
       environmentId={environmentId}
       beat={beat}
+      ended={node.run.endedAt !== null}
       child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
       asks={node.questions.some((asked) => asked.name === beat.name)}
       nowMs={nowMs}
@@ -1422,8 +1458,21 @@ export function WorkflowTimeline({
       continue;
     }
     if (row.kind === "together") {
-      const working = row.running > 0;
-      const active = working || row.waiting > 0;
+      const { running, queued, approvals, waiting } = countWorkflowExecution(
+        row.beats.map((beat) => {
+          if (node.run.endedAt !== null || beat.status !== "running") return null;
+          if (beat.kind === "run") return "running";
+          return (
+            executionByName?.get(beat.name) ??
+            workflowStepExecutionState(
+              { kind: beat.kind, status: beat.status },
+              () => "unavailable",
+            )
+          );
+        }),
+      );
+      const working = running > 0;
+      const active = working || waiting + approvals + queued > 0;
       const failed = row.beats.some((beat) => beat.status === "failed");
       const asks = row.beats.some(
         (beat) => beat.status === "running" && node.questions.some((q) => q.name === beat.name),
@@ -1443,11 +1492,11 @@ export function WorkflowTimeline({
               />
               <StepMark
                 tone={
-                  asks
+                  asks || approvals > 0
                     ? "input"
                     : working
                       ? "working"
-                      : row.waiting > 0
+                      : active
                         ? "quiet"
                         : failed
                           ? "failed"
@@ -1471,14 +1520,26 @@ export function WorkflowTimeline({
                     {gt("Peak concurrency: {count}", { count: row.peak })}
                   </span>
                 ) : null}
-                {row.running > 0 ? (
+                {running > 0 ? (
                   <span className="shrink-0 text-xs text-info-foreground tabular-nums">
-                    {gt("{count} running", { count: row.running })}
+                    {gt("{count} running", { count: running })}
                   </span>
                 ) : null}
-                {row.waiting > 0 ? (
+                {approvals > 0 ? (
+                  <span className="shrink-0 text-xs text-warning-foreground tabular-nums">
+                    {gt("{count} awaiting approval", { count: approvals })}
+                  </span>
+                ) : null}
+                {queued > 0 ? (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                    {gt("{count} waiting", { count: row.waiting })}
+                    {queued === 1
+                      ? gt("1 step queued")
+                      : gt("{count} steps queued", { count: queued })}
+                  </span>
+                ) : null}
+                {waiting > 0 ? (
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {gt("{count} waiting", { count: waiting })}
                   </span>
                 ) : null}
                 <span className="ms-auto min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
@@ -1600,18 +1661,35 @@ export function WorkflowTimeline({
   );
 }
 
-const selectWorkflowAgentLiveStatus = (shell: EnvironmentThreadShell | null) => {
-  if (shell?.hasPendingUserInput === true) return "input";
-  if (shell?.hasPendingApprovals === true) return "approval";
-  if (shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting") {
-    return "starting";
+function agentVerb(status: WorkflowAgentLiveState, gt: WorkflowMessageResolver) {
+  switch (status) {
+    case "input":
+      return gt("Asks you");
+    case "approval":
+      return gt("waits for your approval");
+    case "starting":
+      return gt("starting");
+    case "queued":
+      return gt("queued");
+    case "waiting":
+      return gt("waiting");
+    case "failed":
+      return gt("failed");
+    case "idle":
+      return gt("Idle");
+    case "background":
+      return gt("Running in background");
+    case "unavailable":
+      return gt("Status unavailable");
+    case "working":
+      return gt("working");
   }
-  return "working";
-};
+}
 
 function WorkflowBeatRow({
   environmentId,
   beat,
+  ended,
   child,
   asks,
   nowMs,
@@ -1624,6 +1702,7 @@ function WorkflowBeatRow({
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
+  readonly ended: boolean;
   readonly child: WorkflowRunNode | null;
   /** A person's answer is what it waits for. */
   readonly asks: boolean;
@@ -1642,7 +1721,8 @@ function WorkflowBeatRow({
     beat.thread?.environmentId == null
       ? environmentId
       : EnvironmentId.make(beat.thread.environmentId);
-  const under = beat.status === "running";
+  const stopped = ended && beat.status === "running";
+  const under = !ended && beat.status === "running";
   const failed = beat.status === "failed";
   const said = workflowAgentSummary(beat).said;
   const threadRef =
@@ -1654,7 +1734,7 @@ function WorkflowBeatRow({
   const modelSlug = under || said === null ? (modelSelection?.model ?? null) : null;
   const liveStatus = useQuietThreadShellSelector(
     under ? threadRef : null,
-    selectWorkflowAgentLiveStatus,
+    selectWorkflowAgentLiveState,
   );
   const provider = useAtomValue(providersIgnoringCheckedAtAtom(threadEnvironmentId), (providers) =>
     modelInstanceId === null
@@ -1676,13 +1756,20 @@ function WorkflowBeatRow({
   // A question waits on a person until its step ends, answered or not; the list of open
   // questions drops it a moment before the step reports done.
   const needsYou = (under && (asks || beat.kind === "ask")) || agentAsks !== null;
+  const quiet =
+    stopped ||
+    beat.kind === "sleep" ||
+    beat.kind === "wait" ||
+    beat.kind === "queue" ||
+    (beat.kind === "agent" && (liveStatus === "queued" || liveStatus === "waiting"));
   const model = workflowModelName(modelSlug);
   const verb = (() => {
+    if (stopped) return gt("Stopped");
     if (!under) return null;
     if (agentAsks !== null) return agentAsks;
     switch (beat.kind) {
       case "agent":
-        return liveStatus === "starting" ? gt("starting") : gt("working");
+        return agentVerb(liveStatus, gt);
       case "ask":
         // Without its question it was just answered, and the step is about to say so.
         return asks ? gt("Asks you") : null;
@@ -1741,11 +1828,11 @@ function WorkflowBeatRow({
           ? "failed"
           : needsYou
             ? "input"
-            : under
-              ? beat.kind === "sleep" || beat.kind === "wait" || beat.kind === "queue"
-                ? "quiet"
-                : "working"
-              : "done"
+            : stopped || (under && quiet)
+              ? "quiet"
+              : under
+                ? "working"
+                : "done"
       }
       enters={beat.startMs > openedAtMs}
       draw={!under && beat.endMs > openedAtMs}
@@ -1764,14 +1851,8 @@ function WorkflowBeatRow({
       name={beat.childRun?.title ?? beat.name}
       note={beat.kind === "agent" && (under || said === null) ? model : null}
       verb={verb}
-      verbTone={
-        needsYou
-          ? "input"
-          : beat.kind === "sleep" || beat.kind === "wait" || beat.kind === "queue"
-            ? "quiet"
-            : "working"
-      }
-      aside={aside}
+      verbTone={needsYou ? "input" : quiet ? "quiet" : "working"}
+      aside={stopped ? null : aside}
       {...(failed ? { asideTone: "failed" as const } : {})}
       duration={workflowStepTime(elapsedOf(beat), m)}
       selected={selected}
@@ -1918,6 +1999,7 @@ function WorkflowQuickStepsCard({ row }: { readonly row: WorkflowQuickSteps }) {
 function WorkflowBeatCard({
   environmentId,
   beat,
+  ended,
   child,
   nowMs,
   open,
@@ -1926,6 +2008,7 @@ function WorkflowBeatCard({
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
+  readonly ended: boolean;
   readonly child: WorkflowRunNode | null;
   readonly nowMs: number;
   readonly open: boolean;
@@ -1945,6 +2028,7 @@ function WorkflowBeatCard({
         <WorkflowAgentCard
           environmentId={environmentId}
           beat={beat}
+          ended={ended}
           open={open}
           onOpenThread={onOpenThread}
         />
@@ -2107,11 +2191,13 @@ function WorkflowBeatCard({
 function WorkflowAgentCard({
   environmentId,
   beat,
+  ended,
   open,
   onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
+  readonly ended: boolean;
   readonly open: boolean;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
@@ -2125,7 +2211,7 @@ function WorkflowAgentCard({
       : EnvironmentId.make(beat.thread.environmentId);
   // This client can only show a thread on an environment it is itself connected to.
   const threadEnvironment = useEnvironment(threadEnvironmentId);
-  const under = beat.status === "running";
+  const under = !ended && beat.status === "running";
   const threadRef =
     beat.thread === null
       ? null
@@ -2135,7 +2221,7 @@ function WorkflowAgentCard({
   const modelSlug = modelSelection?.model ?? null;
   const liveStatus = useQuietThreadShellSelector(
     under ? threadRef : null,
-    selectWorkflowAgentLiveStatus,
+    selectWorkflowAgentLiveState,
   );
   const provider = useAtomValue(providersIgnoringCheckedAtAtom(threadEnvironmentId), (providers) =>
     modelInstanceId === null
@@ -2145,15 +2231,11 @@ function WorkflowAgentCard({
   const length = formatWorkflowDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
-  const liveWord = !under
-    ? null
-    : liveStatus === "input"
-      ? gt("Asks you")
-      : liveStatus === "approval"
-        ? gt("waits for your approval")
-        : liveStatus === "starting"
-          ? gt("starting")
-          : gt("working");
+  const liveWord = under
+    ? agentVerb(liveStatus, gt)
+    : beat.status === "running"
+      ? gt("Stopped")
+      : null;
   const sub = [
     workflowModelName(modelSlug),
     liveWord,

@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { workflowRunState } from "@t3tools/client-runtime/workflows";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   summarizeThreadUsage,
   type ThreadUsageAmount,
@@ -47,39 +46,22 @@ import {
   type WorkflowThreadOperation,
 } from "./workflowActivity.logic";
 import { workflowModelName } from "./workflowModelName";
+import {
+  countWorkflowExecution,
+  selectWorkflowAgentLiveState,
+  workflowWaitLabel,
+  type WorkflowAgentLiveState,
+  type WorkflowStepExecutionState,
+} from "./workflowProgress.logic";
 
 type Translate = (key: string, values?: Readonly<Record<string, string | number>>) => string;
 
 type BadgeTone = "error" | "info" | "outline" | "success" | "warning";
 
-type AgentLiveState =
-  | "input"
-  | "approval"
-  | "starting"
-  | "queued"
-  | "waiting"
-  | "working"
-  | "failed"
-  | "background"
-  | "idle"
-  | "unavailable";
+type AgentLiveState = WorkflowAgentLiveState;
 
 const EMPTY_EXPANDED: ReadonlySet<string> = new Set<string>();
 const MAX_VISIBLE_FILES = 6;
-
-const selectWorkflowAgentLiveState = (shell: EnvironmentThreadShell | null): AgentLiveState => {
-  if (shell === null) return "unavailable";
-  if (shell.hasPendingUserInput === true) return "input";
-  if (shell.hasPendingApprovals === true) return "approval";
-  const status = shell.runtime?.status;
-  if (status === "preparing" || status === "starting") return "starting";
-  if (status === "queued") return "queued";
-  if (status === "waiting") return "waiting";
-  if (status === "running") return "working";
-  if (status === "failed") return "failed";
-  if ((shell.pendingBackgroundTasks?.length ?? 0) > 0) return "background";
-  return "idle";
-};
 
 const useWorkflowAgentThreadState = (
   environmentId: EnvironmentId,
@@ -159,20 +141,50 @@ const formatDurationText = (ms: number | null, active: boolean, gt: Translate): 
 
 const stepStatusLabel = (item: WorkflowActivityStep, gt: Translate): string => {
   if (item.failed) return gt("Failed");
-  if (item.active) return gt("Running");
-  return gt("Done");
+  if (!item.active && item.step.status === "running") return gt("Stopped");
+  switch (item.execution) {
+    case "approval":
+      return gt("Awaiting approval");
+    case "waiting":
+      return gt("Waiting");
+    case "queued":
+      return gt("Queued");
+    case "running":
+      return gt("Running");
+    case null:
+      return gt("Done");
+  }
 };
 
 const stepStatusTone = (item: WorkflowActivityStep): BadgeTone => {
   if (item.failed) return "error";
-  if (item.active) return "info";
-  return "success";
+  if (!item.active && item.step.status === "running") return "outline";
+  switch (item.execution) {
+    case "approval":
+    case "queued":
+    case "waiting":
+      return "warning";
+    case "running":
+      return "info";
+    case null:
+      return "success";
+  }
 };
 
 const stepStatusDot = (item: WorkflowActivityStep): string => {
   if (item.failed) return "bg-destructive";
-  if (item.active) return "bg-info";
-  return "bg-success";
+  if (!item.active && item.step.status === "running") return "bg-muted-foreground";
+  switch (item.execution) {
+    case "approval":
+    case "queued":
+      return "bg-warning";
+    case "waiting":
+      return "bg-muted-foreground";
+    case "running":
+      return "bg-info";
+    case null:
+      return "bg-success";
+  }
 };
 
 const kindLabel = (kind: WorkflowStep["kind"], gt: Translate): string => {
@@ -244,6 +256,9 @@ const phaseStatusMeta = (
   if (phase.total > 0 && phase.completed === phase.total) {
     return { label: gt("Done"), tone: "success" };
   }
+  if (phase.approvals > 0) return { label: gt("Awaiting approval"), tone: "warning" };
+  if (phase.waiting > 0) return { label: gt("Waiting"), tone: "warning" };
+  if (phase.queued > 0) return { label: gt("Queued"), tone: "warning" };
   return { label: gt("Pending"), tone: "outline" };
 };
 
@@ -499,11 +514,12 @@ function PhaseCard({
     phase.total === 0
       ? 0
       : Math.max(0, Math.min(100, Math.round((phase.completed / phase.total) * 100)));
-  const active = phase.running > 0;
+  const working = phase.running > 0;
+  const active = phase.steps.some((item) => item.active);
   const toneClass =
     phase.failed > 0
       ? "border-destructive/35 bg-destructive/4"
-      : active
+      : working
         ? "border-info/35 bg-info/4"
         : phase.total > 0 && phase.completed === phase.total
           ? "border-success/30 bg-success/4"
@@ -511,7 +527,7 @@ function PhaseCard({
   const barClass =
     phase.failed > 0
       ? "bg-destructive"
-      : active
+      : working
         ? "bg-info"
         : phase.total > 0 && phase.completed === phase.total
           ? "bg-success"
@@ -557,9 +573,23 @@ function PhaseCard({
             {gt("{count} failed", { count: phase.failed })}
           </span>
         ) : null}
+        {phase.approvals > 0 ? (
+          <span className="text-warning-foreground">
+            {gt("{count} awaiting approval", { count: phase.approvals })}
+          </span>
+        ) : null}
         {phase.queued > 0 ? (
           <span className="text-warning-foreground">
-            {gt("{count} queued", { count: phase.queued })}
+            {phase.queued === 1
+              ? gt("1 step queued")
+              : gt("{count} steps queued", { count: phase.queued })}
+          </span>
+        ) : null}
+        {phase.waiting > 0 ? (
+          <span className="text-muted-foreground">
+            {phase.waiting === 1
+              ? gt("1 step waiting")
+              : gt("{count} steps waiting", { count: phase.waiting })}
           </span>
         ) : null}
         <span className="tabular-nums">{gt("Attempts: {count}", { count: phase.attempts })}</span>
@@ -680,12 +710,10 @@ function ParallelAgentPill({
 function LiveParallelOverview({
   environmentId,
   agents,
-  approvals,
   onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly agents: ReadonlyArray<WorkflowActivityStep>;
-  readonly approvals: number;
   readonly onOpenThread: (thread: {
     readonly threadId: string;
     readonly environmentId: string | null;
@@ -693,7 +721,9 @@ function LiveParallelOverview({
 }) {
   const { t: gt } = useTranslation();
   if (agents.length === 0) return null;
-  const running = agents.length - approvals;
+  const { approvals, queued, waiting, running } = countWorkflowExecution(
+    agents.map((item) => item.execution),
+  );
   return (
     <section
       aria-label={gt("Live agent overview")}
@@ -710,6 +740,20 @@ function LiveParallelOverview({
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-warning-foreground">
             <span aria-hidden className="size-2 rounded-full bg-warning" />
             {gt("{count} awaiting approval", { count: approvals })}
+          </span>
+        )}
+        {queued > 0 && (
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-warning-foreground">
+            <span aria-hidden className="size-2 rounded-full bg-muted-foreground" />
+            {queued === 1 ? gt("1 agent queued") : gt("{count} agents queued", { count: queued })}
+          </span>
+        )}
+        {waiting > 0 && (
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+            <span aria-hidden className="size-2 rounded-full bg-muted-foreground" />
+            {waiting === 1
+              ? gt("1 agent waiting")
+              : gt("{count} agents waiting", { count: waiting })}
           </span>
         )}
         {running > 0 && (
@@ -1011,7 +1055,7 @@ function AgentActivityRow({
 }
 
 export interface WorkflowActivityProps {
-  readonly approvals: number;
+  readonly executionStates: ReadonlyArray<WorkflowStepExecutionState>;
   readonly environmentId: EnvironmentId;
   readonly run: WorkflowRun;
   readonly steps: ReadonlyArray<WorkflowStep>;
@@ -1023,7 +1067,7 @@ export interface WorkflowActivityProps {
 }
 
 export function WorkflowActivity({
-  approvals,
+  executionStates,
   environmentId,
   run,
   steps,
@@ -1039,10 +1083,12 @@ export function WorkflowActivity({
   }>(() => ({ runId: run.runId, keys: EMPTY_EXPANDED }));
   const expandedKeys = expanded.runId === run.runId ? expanded.keys : EMPTY_EXPANDED;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const view = deriveWorkflowActivity({ run, steps, inspection, nowMs, settings });
+  const view = deriveWorkflowActivity({ run, steps, executionStates, inspection, nowMs, settings });
   const state = workflowRunState({ run, children: [], questions: [] }, gt);
-  const runMeta: { label: string; tone: BadgeTone } =
-    run.workflow === TASK_TEAM_WORKFLOW || run.resumesAt
+  const waiting = !run.endedAt && run.status !== "paused" && workflowWaitLabel(view.summary);
+  const runMeta: { label: string; tone: BadgeTone } = waiting
+    ? { label: gt(waiting), tone: "warning" }
+    : run.workflow === TASK_TEAM_WORKFLOW || run.resumesAt
       ? {
           label: state.word,
           tone:
@@ -1097,7 +1143,6 @@ export function WorkflowActivity({
       </div>
 
       <LiveParallelOverview
-        approvals={approvals}
         environmentId={environmentId}
         agents={view.runningAgents}
         onOpenThread={onOpenThread}
@@ -1112,7 +1157,7 @@ export function WorkflowActivity({
               total: view.summary.total,
             })}
           />
-          <Metric label={gt("Running")} value={view.summary.running - approvals} tone="info" />
+          <Metric label={gt("Running")} value={view.summary.running} tone="info" />
           <Metric label={gt("Queued")} value={view.summary.queued} tone="warning" />
           <Metric label={gt("Attempts")} value={view.summary.attempts} />
           <Metric

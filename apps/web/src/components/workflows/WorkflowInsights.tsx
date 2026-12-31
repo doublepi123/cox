@@ -37,6 +37,10 @@ import { HighlightedTokens } from "../chat/HighlightedTokens";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { WorkflowProgressView } from "./WorkflowRunProgress";
+import {
+  workflowStepExecutionState,
+  type WorkflowStepExecutionState,
+} from "./workflowProgress.logic";
 import { WorkflowReport } from "./WorkflowReport";
 import { WorkflowResultNote } from "./WorkflowResultNote";
 import { useWorkflowStudio } from "./useWorkflowStudio";
@@ -265,12 +269,14 @@ export function WorkflowInsights({
   environmentId,
   run,
   steps,
+  executionStates,
   onOpenThread,
   resultLoading = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly run: WorkflowRun;
   readonly steps: readonly WorkflowStep[];
+  readonly executionStates: readonly WorkflowStepExecutionState[];
   readonly onOpenThread: (thread: {
     readonly threadId: string;
     readonly environmentId: string | null;
@@ -291,6 +297,7 @@ export function WorkflowInsights({
       environmentId={environmentId}
       run={run}
       steps={steps}
+      executionStates={executionStates}
       onOpenThread={onOpenThread}
       allowed={allowed}
       inspectRun={inspect}
@@ -304,6 +311,7 @@ export function WorkflowInsightsView({
   environmentId,
   run,
   steps,
+  executionStates,
   onOpenThread,
   allowed,
   inspectRun,
@@ -313,6 +321,7 @@ export function WorkflowInsightsView({
   readonly environmentId: EnvironmentId;
   readonly run: WorkflowRun;
   readonly steps: readonly WorkflowStep[];
+  readonly executionStates?: readonly WorkflowStepExecutionState[];
   readonly onOpenThread: (thread: {
     readonly threadId: string;
     readonly environmentId: string | null;
@@ -573,6 +582,12 @@ export function WorkflowInsightsView({
             environmentId={environmentId}
             run={run}
             steps={steps}
+            executionStates={
+              executionStates ??
+              steps.map((step) =>
+                ended ? null : workflowStepExecutionState(step, () => "unavailable"),
+              )
+            }
             onOpenThread={onOpenThread}
             {...(snapshot === null ? {} : { inspection: snapshot })}
           />
