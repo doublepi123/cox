@@ -143,6 +143,97 @@ const delivery: WorkflowRun = {
   parentStep: null,
 };
 
+it("keeps real reports without pinning cancelled, archived or empty team runs", async () => {
+  using _locale = english();
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  const id = "team-reports";
+  const runs: WorkflowRun[] = [
+    { ...delivery, runId: "archive", title: "Archived report", archived: true },
+    { ...delivery, runId: "cancel-1", title: "Same name", status: "cancelled", result: null },
+    { ...delivery, runId: "cancel-2", title: "Same name", status: "cancelled", result: null },
+    { ...delivery, runId: "empty", title: "No result", result: "   " },
+    { ...delivery, runId: "stale", title: "Old active snapshot", status: "running", endedAt: null },
+    { ...delivery, runId: "review", title: "Verified mobile", result: "Mobile proof" },
+  ];
+  const requests: string[] = [];
+  await using app = await openWorkflowApp({
+    route: route(id),
+    threads: [threadWithHistory("other-chat", 1), threadWithHistory(id, 2)],
+    width: 390,
+    height: 844,
+    snapshot: {
+      workflows: [],
+      runs: [{ ...delivery, runId: "stale", status: "cancelled", result: null }],
+      questions: [],
+    },
+    studio: (input) => (input.action === "thread" && input.threadId === id ? { runs } : {}),
+    detail: (runId) => {
+      requests.push(runId);
+      return {
+        run: { ...delivery, runId, title: "Verified mobile", result: "Mobile proof" },
+        steps: [],
+        references: [],
+      };
+    },
+  });
+  const report = page.getByText("Verified mobile", { exact: true });
+  await expect.element(report).toBeVisible();
+  expect(document.querySelectorAll("[data-team-timeline] article")).toHaveLength(1);
+  expect(document.querySelector("[data-team-timeline] article")?.textContent).toContain("Finished");
+  expect(document.body.innerText).not.toContain("Same name");
+  expect(document.body.innerText).not.toContain("Old active snapshot");
+  expect(requests).toEqual([]);
+  await button("Complete report").click();
+  await expect.element(page.getByRole("dialog")).toMatchTextContent(/Mobile proof/);
+  expect(requests).toEqual(["review"]);
+  await button("Close").click();
+  await app.router.navigate({ to: route("other-chat") });
+  await expect.element(page.getByText(/Answer 0 for other-chat/)).toBeVisible();
+  await expect.element(report).not.toBeInTheDocument();
+});
+
+it("keeps concurrent runs reachable on mobile without resurfacing archived tasks", async () => {
+  using _locale = english();
+  const id = "concurrent-teams";
+  const archived = { ...delivery, runId: "hidden", title: "Older task" };
+  const snapshot: KnowledgeSnapshot = {
+    ...data,
+    entries: [
+      {
+        ...data.entries[0]!,
+        task: { archivedAt: at, runs: [{ id: archived.runId, title: archived.title, at }] },
+      },
+    ],
+  };
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(snapshot));
+  const runs = Array.from({ length: 8 }, (_, i): WorkflowRun => ({
+    ...delivery,
+    runId: `active-${i}`,
+    title: `Active team ${i}`,
+    status: "running",
+    result: null,
+    endedAt: null,
+  }));
+  await using _app = await openWorkflowApp({
+    route: route(id),
+    threads: [threadWithHistory(id, 2)],
+    width: 390,
+    height: 844,
+    snapshot: { workflows: [], runs, questions: [] },
+    studio: (input) => (input.action === "thread" ? { runs: [...runs, archived, delivery] } : {}),
+  });
+  await expect.element(button("Complete report")).toBeVisible();
+  const area = page.getByRole("region", { name: "Workflow runs in this chat" });
+  const last = area.getByRole("link", { name: /Active team 7/ });
+  expect(area.getByRole("link").elements()).toHaveLength(8);
+  expect(area.element().getBoundingClientRect().height).toBeLessThan(window.innerHeight / 4);
+  last.element().scrollIntoView({ block: "nearest" });
+  await expect.element(last).toBeVisible();
+  expect(last.element().getAttribute("href")).toContain("run=active-7");
+  expect(document.querySelectorAll("[data-team-timeline] article")).toHaveLength(1);
+  expect(page.getByRole("link", { name: "Open task" }).query()).toBeNull();
+});
+
 it("offers saved teams and members on a bare @ and preserves prose around the selection", async () => {
   using _locale = english();
   using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
@@ -446,6 +537,12 @@ it.each([false, true])(
     });
     const link = page.getByRole("link", { name: "Open task" }).element();
     expect(link.closest("[data-team-timeline]")).not.toBeNull();
+    expect(
+      link
+        .closest("[data-timeline-root]")
+        ?.querySelector("[data-message-id]")
+        ?.getAttribute("data-message-id"),
+    ).toBe(`${threadId}-assistant-0`);
     expect(link.getAttribute("href")).toContain(`task=${id}`);
     expect(link.getAttribute("href")).toContain(`space=${ownerTeamId}`);
     expect(document.querySelector("[data-slot=workflow-chat-runs]")).toBeNull();

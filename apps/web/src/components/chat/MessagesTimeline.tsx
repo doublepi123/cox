@@ -61,6 +61,7 @@ import {
   useEffectEvent,
   useId,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type ComponentRef,
@@ -169,6 +170,7 @@ import {
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+import { TeamTimeline, type TeamHistory } from "./TeamChat";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
@@ -289,6 +291,7 @@ interface MessagesTimelineProps {
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
   footer?: ReactNode;
+  teamHistory?: TeamHistory | null;
   footerStatus?: ReactNode;
 
   listRef: React.RefObject<LegendListRef | null>;
@@ -376,6 +379,31 @@ export interface TimelineTurnNavigation {
   step(direction: "previous" | "next"): boolean;
 }
 
+function placeTeamHistory(history: TeamHistory | null, rows: readonly MessagesTimelineRow[]) {
+  if (!history) return null;
+  const messages = rows.filter((row) => row.kind === "message");
+  const anchors = new Map(messages.map((row) => [String(row.message.id), row.id]));
+  const groups = new Map<string | null, TeamHistory["cards"][number][]>();
+  for (const card of history.cards) {
+    const source = card.task?.source;
+    const started = Date.parse(card.run.startedAt);
+    const anchor =
+      source?.threadId === history.threadId
+        ? anchors.get(source.messageId)
+        : messages.findLast((row) => Date.parse(row.createdAt) <= started)?.id;
+    const key = anchor ?? null;
+    const group = groups.get(key);
+    if (group) group.push(card);
+    else groups.set(key, [card]);
+  }
+  return new Map(
+    [...groups].map(([id, cards]) => [
+      id,
+      <TeamTimeline key={history.threadId} state={{ ...history, cards }} />,
+    ]),
+  );
+}
+
 export function MessagesTimeline(props: MessagesTimelineProps) {
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
@@ -416,6 +444,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   providerStarting = null,
   worktreeSetup = null,
   footer = null,
+  teamHistory = null,
   footerStatus = null,
   onCancelWorktreeSetup,
   retryableWorkspacePreparationRunIds = EMPTY_RUN_IDS,
@@ -762,6 +791,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
+  const teamCards = useMemo(() => placeTeamHistory(teamHistory, rows), [teamHistory, rows]);
   const anchorLastUserMessage =
     openAtLastUserMessage &&
     rememberedPosition?.atEnd !== false &&
@@ -808,7 +838,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !isWorking &&
     parentThreadLink === null &&
     historyControls === undefined &&
-    footer === null;
+    footer === null &&
+    !teamCards?.size;
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
     nextListOpening({ mounted: false }, !empty, listIdentityKey),
   );
@@ -1520,6 +1551,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       {parentThreadLink === null ? listHeaderLeadingContent : null}
       {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}
+      {teamCards?.has(null) && <div className="chat-content-lane">{teamCards.get(null)}</div>}
     </>
   );
 
@@ -1709,12 +1741,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
             <TimelineRowContent row={item} />
+            {teamCards?.get(item.id)}
           </AudioPreviewUnmountContext>
         </div>
       </div>
     </TimelineRowCtx>
   );
   const listExtraData = {
+    teamCards,
     identity: listIdentityKey,
     rowCount: rows.length,
     sharedState,

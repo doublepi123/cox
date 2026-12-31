@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { requestConfirmDialog } from "../../confirmDialog";
 import {
   readWorkflowQuestion,
+  workflowDisplayRun,
   workflowOutcomeLabel,
   workflowReferenceLabel,
   workflowReferenceThreadId,
@@ -110,6 +111,15 @@ export function runStatusBadge(
 ): { readonly label: string; readonly variant: RunBadgeVariant } {
   const outcome = workflowRunOutcome(run);
   if (run.workflow === TASK_TEAM_WORKFLOW || run.resumesAt || run.detail?.startsWith("queue ")) {
+    if (
+      run.workflow === TASK_TEAM_WORKFLOW &&
+      run.status === "completed" &&
+      outcome === null &&
+      typeof run.result === "string" &&
+      !run.result.includes("COX_TEAM_RESULT:")
+    ) {
+      return { label: translate("Finished"), variant: "secondary" };
+    }
     const { word, tone } = workflowRunState({ run, children: [], questions: [] }, translate);
     return {
       label: word,
@@ -398,11 +408,14 @@ export function WorkflowChatReport({
   const loading = canRead && resolved === null && error === null;
   const runTitle = run.title.trim() || (compactTeam ? gt("Team") : run.workflow);
   const endedDetail = run.detail === null || run.detail.trim() === "" ? null : run.detail;
-  const inlineResult = canRead && error === null && resolved !== null ? resolved.result : null;
+  const availableResult = resolved === null ? run.result : resolved.result;
+  const hasReport =
+    availableResult != null &&
+    (typeof availableResult !== "string" || availableResult.trim() !== "");
+  const inlineResult =
+    canRead && error === null && resolved !== null && hasReport ? resolved.result : null;
   const notedRun =
-    resolved !== null && resolved.status === "completed" && resolved.result !== null
-      ? resolved
-      : null;
+    resolved !== null && resolved.status === "completed" && hasReport ? resolved : null;
   const badge = runStatusBadge(run, gt);
   const outcomeReason = workflowRunOutcome(run)?.reason?.trim() ?? "";
 
@@ -445,7 +458,7 @@ export function WorkflowChatReport({
         </p>
       );
     }
-    if (resolved.result === null) {
+    if (resolved.result === null || !hasReport) {
       return (
         <p className="text-xs break-words whitespace-pre-wrap text-muted-foreground">
           {endedDetail ?? gt("This run ended without a result.")}
@@ -456,7 +469,7 @@ export function WorkflowChatReport({
   };
 
   const summary = compactTeam ? (
-    <Button size="xs" variant="ghost-muted" onClick={() => setDialogOpen(true)}>
+    <Button size="sm-touch" variant="ghost-muted" onClick={() => setDialogOpen(true)}>
       {gt("Complete report")}
     </Button>
   ) : (
@@ -492,10 +505,12 @@ export function WorkflowChatReport({
           </p>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end">
-          <Button size="sm" variant="default" onClick={() => setDialogOpen(true)}>
-            <FileTextIcon />
-            {gt("Complete report")}
-          </Button>
+          {hasReport && (
+            <Button size="sm" variant="default" onClick={() => setDialogOpen(true)}>
+              <FileTextIcon />
+              {gt("Complete report")}
+            </Button>
+          )}
           <Button
             size="xs"
             variant="outline"
@@ -708,7 +723,6 @@ export function WorkflowChatRuns({
         return;
       }
       const next = result.runs ?? [];
-      teamRef.current?.(next.filter((run) => run.workflow === TASK_TEAM_WORKFLOW));
       runsRef.current = next;
       setRuns(next);
       setLoadError(null);
@@ -765,13 +779,19 @@ export function WorkflowChatRuns({
   }, [active, environmentId, threadId, revision, reloadToken, fetchRuns]);
 
   const mappedRuns = useMemo(() => {
-    const list = runs ?? [];
+    if (!active || !runs) return [];
     const liveById = new Map((live.data?.runs ?? []).map((run) => [run.runId, run]));
-    return list.map((run) => {
-      const liveRun = liveById.get(run.runId);
-      return liveRun ?? run;
+    return runs.flatMap((run) => {
+      const current = workflowDisplayRun(run, liveById.get(run.runId));
+      return current.archived || current.status === "cancelled" || current.status === "skipped"
+        ? []
+        : [current];
     });
-  }, [runs, live.data]);
+  }, [active, runs, live.data]);
+
+  useEffect(() => {
+    teamRef.current?.(mappedRuns.filter((run) => run.workflow === TASK_TEAM_WORKFLOW));
+  }, [mappedRuns]);
 
   const mappedIds = useMemo(() => new Set(mappedRuns.map((run) => run.runId)), [mappedRuns]);
 
@@ -989,13 +1009,22 @@ export function WorkflowChatRuns({
       className="min-w-0 space-y-2 bg-background"
     >
       {firstTeam && (
-        <article className="flex min-w-0 items-center gap-1.5 rounded-lg bg-card px-2 py-1 text-xs text-muted-foreground">
-          <UsersRoundIcon className="size-3.5 shrink-0" aria-hidden />
-          <span className="shrink-0">{runStatusBadge(firstTeam, gt).label}</span>
-          <span dir="auto" className="min-w-0 truncate text-foreground">
-            {firstTeam.title || gt("Team")}
-          </span>
-          {teamRuns.length > 1 && <span>+{teamRuns.length - 1}</span>}
+        <article className="max-h-28 min-w-0 overflow-y-auto overscroll-contain rounded-lg bg-card text-xs text-muted-foreground">
+          {teamRuns.map((run) => (
+            <Link
+              key={run.runId}
+              to="/workflows"
+              search={{ env: environmentId, run: run.runId }}
+              className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-3 py-1 hover:bg-accent focus-visible:outline-ring sm:min-h-8"
+            >
+              <UsersRoundIcon className="size-3.5 shrink-0" aria-hidden />
+              <span className="shrink-0">{runStatusBadge(run, gt).label}</span>
+              <span dir="auto" className="min-w-0 flex-1 truncate text-foreground">
+                {run.title || gt("Team")}
+              </span>
+              <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden />
+            </Link>
+          ))}
         </article>
       )}
       {workflows.length === 0 ? null : (

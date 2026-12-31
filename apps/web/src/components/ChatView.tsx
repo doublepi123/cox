@@ -372,12 +372,7 @@ import { providerSessionSupportsNativeSubagentConsole } from "./chat/nativeProvi
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import {
-  TeamChatProvider,
-  TeamTimeline,
-  TeamWorkflowChat,
-  type TeamTimelineState,
-} from "./chat/TeamChat";
+import { TeamChatProvider, TeamWorkflowChat, type TeamTimelineState } from "./chat/TeamChat";
 import { KnowledgeMenuItems } from "./knowledge/KnowledgeLauncher";
 import { useSideChat } from "./chat/useSideChat";
 import { useNativeSideQuestions } from "./chat/useNativeSideQuestions";
@@ -4543,22 +4538,17 @@ export default function ChatView(props: ChatViewProps) {
                   isPreparingWorktree={isPreparingWorktree}
                   providerStartingLabel={providerStartingRun?.providerStartingLabel ?? null}
                   providerStarting={providerStartingRun?.providerStarting ?? null}
-                  footer={
-                    workflowsEnabled &&
-                    isServerThread &&
-                    teamTimeline &&
-                    teamTimeline.environmentId === activeThread.environmentId &&
-                    teamTimeline.projectId === activeThread.projectId &&
-                    teamTimeline.threadId === activeThread.id &&
-                    activeThreadKey === routeThreadKey ? (
-                      <>
-                        <TeamTimeline key={activeThreadKey} state={teamTimeline} />
-                        {timelineFooter}
-                      </>
-                    ) : (
-                      timelineFooter
-                    )
+                  teamScope={{
+                    environmentId: activeThread.environmentId,
+                    projectId: activeThread.projectId,
+                    threadId: activeThread.id,
+                  }}
+                  teamTimeline={
+                    workflowsEnabled && isServerThread && activeThreadKey === routeThreadKey
+                      ? teamTimeline
+                      : null
                   }
+                  footer={timelineFooter}
                   footerStatus={
                     shownThreadSyncPhase === null ? null : (
                       <ThreadSyncStatus phase={shownThreadSyncPhase} />

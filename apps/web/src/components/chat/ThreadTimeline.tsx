@@ -10,6 +10,7 @@ import {
   timelineHasEphemeralPreviewUrls,
 } from "../ChatView.logic";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { useTeamHistory, type TeamTimelineState } from "./TeamChat";
 
 /**
  * The timeline with the streamed text. ChatView reads the thread through its quiet
@@ -24,6 +25,8 @@ export function ThreadTimeline({
   activeThreadKey,
   syncing,
   detailLoading,
+  teamScope,
+  teamTimeline,
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
@@ -34,7 +37,10 @@ export function ThreadTimeline({
   activeThreadKey: string | null;
   syncing: boolean;
   detailLoading: boolean;
+  teamScope: Omit<TeamTimelineState, "runs">;
+  teamTimeline: TeamTimelineState | null;
 }) {
+  const teamHistory = useTeamHistory(teamScope, teamTimeline);
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
   const nodes = useThreadNodes(threadDetailRef);
   const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
@@ -58,6 +64,11 @@ export function ThreadTimeline({
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
   return (
-    <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
+    <MessagesTimeline
+      {...timelineProps}
+      teamHistory={teamHistory}
+      syncing={syncing}
+      timelineEntries={displayedEntries}
+    />
   );
 }

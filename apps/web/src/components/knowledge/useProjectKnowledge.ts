@@ -150,10 +150,11 @@ export function useProjectKnowledge(
   environmentId: EnvironmentId,
   projectId: ProjectId,
   live = false,
+  enabled = true,
 ) {
   const { t } = useTranslation();
   const registry = useContext(RegistryContext);
-  const canRead = useKnowledgeReadPermission(environmentId);
+  const canRead = useKnowledgeReadPermission(environmentId) && enabled;
   const canWrite = useAtomValue(knowledge.writePermission(environmentId));
   const query = knowledge.query(environmentId, projectId);
   const view = useEnvironmentQuery(canRead ? query : null);

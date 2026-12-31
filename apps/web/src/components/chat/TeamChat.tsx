@@ -1,4 +1,11 @@
-import type { EnvironmentId, ProjectId, ThreadId, WorkflowRun } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  KnowledgeEntry,
+  KnowledgeSnapshot,
+  ProjectId,
+  ThreadId,
+  WorkflowRun,
+} from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import * as Schema from "effect/Schema";
 import { UsersRoundIcon } from "lucide-react";
@@ -7,7 +14,7 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
-import { useTaskWritePermission } from "../knowledge/useProjectKnowledge";
+import { useProjectKnowledge, useTaskWritePermission } from "../knowledge/useProjectKnowledge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
@@ -19,13 +26,61 @@ const TeamTimelineCards = lazy(() => import("./TeamTimelineCards"));
 
 export type TeamTimelineState = Scope & { runs: readonly WorkflowRun[] };
 
-export function TeamTimeline({ state }: { state: TeamTimelineState }) {
-  const { allowed } = useWorkflowStudio(state.environmentId);
-  return allowed ? (
+type TeamCard = { run: WorkflowRun; task: KnowledgeEntry | undefined };
+export type TeamHistory = Scope & {
+  readonly data: KnowledgeSnapshot | null;
+  readonly cards: readonly TeamCard[];
+};
+
+export function useTeamHistory(
+  scope: Scope,
+  timeline: TeamTimelineState | null,
+): TeamHistory | null {
+  const { allowed } = useWorkflowStudio(scope.environmentId);
+  const visible =
+    allowed &&
+    timeline !== null &&
+    timeline.environmentId === scope.environmentId &&
+    timeline.projectId === scope.projectId &&
+    timeline.threadId === scope.threadId;
+  const { data, loading } = useProjectKnowledge(
+    scope.environmentId,
+    scope.projectId,
+    true,
+    visible,
+  );
+  if (!visible || loading) return null;
+  const linked = new Map<string, KnowledgeEntry>();
+  for (const entry of data?.entries ?? []) {
+    if (entry.kind !== "todo") continue;
+    for (const ref of entry.task?.runs ?? []) linked.set(ref.id, entry);
+  }
+  const seen = new Set<string>();
+  const cards: TeamCard[] = [];
+  for (const run of timeline.runs) {
+    const task = linked.get(run.runId);
+    const key = task ? `task:${task.id}` : `run:${run.runId}`;
+    if (seen.has(key) || task?.task?.archivedAt) continue;
+    seen.add(key);
+    if (
+      !task &&
+      (!run.endedAt ||
+        run.result === null ||
+        (typeof run.result === "string" &&
+          !run.result.replaceAll(/COX_TEAM_RESULT:[^\n]*/gu, "").trim()))
+    )
+      continue;
+    cards.push({ run, task });
+  }
+  return cards.length ? { ...scope, data, cards: cards.reverse() } : null;
+}
+
+export function TeamTimeline({ state }: { state: TeamHistory }) {
+  return (
     <Suspense fallback={null}>
       <TeamTimelineCards {...state} />
     </Suspense>
-  ) : null;
+  );
 }
 
 export type TeamDraft = {

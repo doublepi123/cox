@@ -625,18 +625,16 @@ describe("WorkflowChatRuns", () => {
         .element(runs.getByText("This run ended without a result.", { exact: true }))
         .toBeVisible();
       const completeReport = runs.getByRole("button", { name: "Complete report" });
-      await expect.element(completeReport).toBeVisible();
+      await expect.element(completeReport).not.toBeInTheDocument();
+      const openRun = runs.getByRole("link", { name: "Open run", exact: true });
+      await expect.element(openRun).toBeVisible();
+      expect(openRun.element().getAttribute("href")).toContain(`run=${completed.runId}`);
       await expect
         .element(runs.getByRole("button", { name: "Save as project note" }))
         .not.toBeInTheDocument();
-      await userEvent.click(completeReport);
-      const dialog = page.getByRole("dialog", { name: "Workflow report: Empty report" });
-      await expect
-        .element(dialog.getByText("This run ended without a result.", { exact: true }))
-        .toBeVisible();
-      await expect
-        .element(dialog.getByRole("button", { name: "Save as project note" }))
-        .not.toBeInTheDocument();
+      expect(
+        page.getByRole("dialog", { name: "Workflow report: Empty report" }).query(),
+      ).toBeNull();
     }
   });
 
