@@ -235,7 +235,7 @@ function TeamWorkspace({
             )}
           </div>
         )}
-        <div className="min-w-0 overflow-x-auto overscroll-contain">
+        <div className="-my-1 min-w-0 overflow-x-auto overflow-y-hidden overscroll-contain py-1">
           <ToggleGroup
             size="default"
             aria-label={say("工作区视图", "Workspace views")}

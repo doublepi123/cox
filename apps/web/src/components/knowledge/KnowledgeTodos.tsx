@@ -813,7 +813,7 @@ export function KnowledgeTodosView({
   };
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
-      <div className="max-h-[60%] shrink-0 space-y-2 overflow-y-auto">
+      <div className="-mx-3 max-h-[60%] shrink-0 space-y-2 overflow-x-hidden overflow-y-auto px-3">
         {section.taskTools && (
           <div className="flex flex-wrap items-center gap-2">
             {section.taskTools}

@@ -96,7 +96,7 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
             profile: team,
             projectId,
             roles,
-            resolve: roster.resolve,
+            resolve: roster.resolveForDispatch,
             taskId: proposal.taskId ?? item.id,
             title: proposal.kind === "consult" ? text.slice(0, 240).trim() : item.title.trim(),
             brief,
@@ -219,7 +219,7 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
         />
       )}
       {proposal ? (
-        <div className="grid min-h-0 min-w-0 flex-1 content-start gap-3 overflow-y-auto px-1 py-2">
+        <div className="-mx-2 grid min-h-0 min-w-0 flex-1 content-start gap-3 overflow-x-hidden overflow-y-auto px-3 py-2">
           <TeamConversationProposal
             proposal={proposal}
             update={setProposal}

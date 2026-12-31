@@ -99,6 +99,11 @@ export function useAgentOptions(
       : null;
   };
   const resolve = (role: TaskRole) => (issueFor(role) ? null : (role.model ?? preferred));
+  const resolveForDispatch = (role: TaskRole) => {
+    const issue = issueFor(role);
+    if (issue) throw new Error(`${role.name} · ${issue}`);
+    return role.model ?? preferred;
+  };
   const defaultLabel = projectId === null ? t("Default") : t("Project default");
   const providerLabel = (id: ModelSelection["instanceId"]) =>
     entries.find((entry) => entry.instanceId === id)?.displayName ??
@@ -127,6 +132,7 @@ export function useAgentOptions(
     project,
     roles,
     resolve,
+    resolveForDispatch,
     skillsFor,
     modelsFor,
     defaultFor,

@@ -129,7 +129,7 @@ export default function TeamDispatchDialog({
   let issue = "";
   if (profile) {
     try {
-      team = buildTeamRun({ ...base, profile, roles, resolve: roster.resolve });
+      team = buildTeamRun({ ...base, profile, roles, resolve: roster.resolveForDispatch });
     } catch (cause) {
       issue = cause instanceof Error ? cause.message : t("Unavailable");
     }
