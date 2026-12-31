@@ -402,6 +402,7 @@ it.effect(
       version: 1, payload: Schema.Struct({ brief: Schema.String })
     }, (input, run) => Effect.gen(function*(){
       yield* Cox.teamAgent("inspect", {teamId:"${teamId}",roleId:"${workerId}",brief:input.brief});
+      if (input.brief === "unconfirmed") return { report: "Success" };
       return { outcome: input.brief === "blocked" ? "blocked" : "success", reason: input.brief, origin: run.origin };
     }));`,
         },
@@ -460,12 +461,18 @@ it.effect(
             assert.equal((yield* studio(request)).runId, runId);
             const detail = yield* workflows.get(runId);
             assert.lengthOf(detail.children ?? [], 1);
-            assert.deepInclude(detail.children?.[0], { parentRunId: runId, workflow: "projected" });
-            assert.deepEqual(detail.children?.[0]?.result, {
+            const launched = detail.children?.[0];
+            assert.isDefined(launched);
+            assert.deepInclude(launched, { parentRunId: runId, workflow: "projected" });
+            assert.deepEqual(launched.result, {
               outcome: "success",
               reason: "checked",
               origin: "studio",
             });
+            assert.deepEqual(
+              detail.steps.find((step) => step.name === "ordered-workflow/start")?.result,
+              { outcome: "done", value: launched.runId },
+            );
             assert.deepEqual(calls, ["plan", "inspect", "review"]);
             const rejected = yield* studio({
               ...request,
@@ -497,6 +504,20 @@ it.effect(
               (yield* workflows.list()).filter((r) => r.workflow === "projected"),
               2,
             );
+            const unknown = {
+              ...request,
+              key: "55555555-5555-4555-8555-555555555555",
+              workflowStart: { ...request.workflowStart, input: { brief: "unconfirmed" } },
+            };
+            const receipt = yield* studio(unknown);
+            assert.isDefined(receipt.runId);
+            const uncertain = yield* settle(receipt.runId);
+            assert.equal(uncertain.status, "stopped");
+            const child = (yield* workflows.get(receipt.runId)).children?.[0];
+            assert.isDefined(child);
+            assert.include(uncertain.detail ?? "", `${child.runId} · unconfirmed`);
+            assert.equal((yield* studio(unknown)).runId, receipt.runId);
+            assert.lengthOf((yield* workflows.get(receipt.runId)).children ?? [], 1);
             const missing = yield* studio({
               ...bad,
               workflowStart: { ...request.workflowStart, input: {} },

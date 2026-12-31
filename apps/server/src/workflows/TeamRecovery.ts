@@ -76,3 +76,23 @@ export function affectedJobs(workers: readonly TeamItem[], roots: ReadonlySet<st
   }
   return ordered;
 }
+
+export function blockerDetail(
+  items: readonly TeamItem[],
+  item: TeamItem,
+  failure: string,
+  retained: ReadonlySet<string>,
+) {
+  const affected = affectedJobs(items, new Set([item.id])) ?? [];
+  const downstream = new Set(affected.slice(1).map((job) => job.id));
+  if (item.kind !== "verify") {
+    for (const check of items) if (check.kind === "verify") downstream.add(check.id);
+  }
+  return [
+    `${item.id}: ${failure.slice(0, 600)}`,
+    retained.size ? `Retained: ${[...retained].join(", ").slice(0, 300)}` : "",
+    downstream.size ? `Blocked downstream: ${[...downstream].join(", ").slice(0, 300)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}

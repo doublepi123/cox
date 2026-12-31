@@ -111,6 +111,92 @@ export function savedTeamCases(
   const blocked = { status: "blocked", report: "No verified base", split: [], safeToRetry: true };
   const plan = { items: [job(scan), job(fix), job(qa)] };
   const managed = { ...input(), delivery };
+  it.effect("delivery retains the first blocker and parallel receipts when recovery fails", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({
+        plan: { items: [job(scan), { ...job(scan), id: "other" }, job(fix), job(qa)] },
+        "work-1": blocked,
+        "work-2": { ...complete, report: "Narrow layout measured" },
+        "resolve-work-1": { resolution: "retry", reason: "Read the local baseline" },
+        "retry-work-1": { ...blocked, report: "Local copy missing" },
+      });
+      const ended = yield* run(managed, provider);
+      assert.equal(ended.status, "stopped");
+      assert.match(
+        ended.detail ?? "",
+        /scan: blocked.*No verified base.*Retained: other.*Blocked downstream: fix, qa.*Read the local baseline.*Local copy missing/s,
+      );
+      assert.lengthOf(
+        calls.filter((c) => c.origin.step === "work-2"),
+        1,
+      );
+      assert.equal(calls.at(-1)?.origin.step, "retry-work-1");
+    }),
+  );
+  it.effect("delivery never replays a one-time approval during dependency rework", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({
+        plan,
+        "work-1": complete,
+        "work-2": {
+          ...complete,
+          status: "approval",
+          request: { action: "Import local fixture", reason: "Verify the new route" },
+        },
+        "decide-work-2": { decision: "approve", reason: "Within scope" },
+        "approved-work-2": complete,
+        "work-3": { ...pass, verdict: "changes", repairId: "scan", evidence: "Old fixture" },
+      });
+      const ended = yield* run(managed, provider);
+      assert.equal(ended.status, "stopped");
+      assert.include(ended.detail ?? "", "fix: cannot replay");
+      assert.include(ended.detail ?? "", "Old fixture");
+      assert.deepEqual(
+        calls.map((c) => c.origin.step),
+        ["plan", "work-1", "work-2", "decide-work-2", "approved-work-2", "work-3"],
+      );
+    }),
+  );
+  it.effect("delivery fixes the candidate using only targeted feedback and fresh evidence", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({
+        plan: { items: [job(scan), { ...job(scan), id: "other" }, job(fix), job(qa)] },
+        "work-1": { ...complete, report: "Root layout" },
+        "work-2": { ...complete, report: "Unrelated research" },
+      });
+      let width = 0;
+      const ended = yield* run(managed, {
+        ...provider,
+        result: Effect.fnUntraced(function* (turn) {
+          const result = yield* provider.result(turn);
+          const step = turn.turnId;
+          if (step === "work-3" || step === "redo-work-3") {
+            const prompt = calls.find((call) => call.origin.step === step)!.prompt;
+            width = prompt.includes("Overflow at 320px") ? 320 : 390;
+            return { ...result, output: { ...complete, report: `layout.css: ${width}px` } };
+          }
+          if (step === "work-4" || step === "redo-work-4") {
+            return {
+              ...result,
+              output:
+                width <= 320
+                  ? { ...pass, evidence: "320px fits" }
+                  : { ...pass, verdict: "changes", repairId: "fix", evidence: "Overflow at 320px" },
+            };
+          }
+          return result;
+        }),
+      });
+      assert.deepInclude(resultOf(ended), { accepted: true, rework: 1, evidence: "320px fits" });
+      const repair = calls.find((call) => call.origin.step === "redo-work-3")!.prompt;
+      assert.include(repair, "Root layout");
+      assert.include(repair, "layout.css: 390px");
+      assert.notInclude(repair, "Unrelated research");
+      assert.include(calls.at(-1)!.prompt, "320px fits");
+      assert.notInclude(calls.at(-1)!.prompt, "layout.css: 390px");
+      assert.lengthOf(calls, 8);
+    }),
+  );
   it.effect("delivery rejects an impossible isolated plan before assigning work", () =>
     Effect.gen(function* () {
       const { provider, calls } = script({
