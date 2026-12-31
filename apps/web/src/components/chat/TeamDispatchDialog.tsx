@@ -15,6 +15,7 @@ import { taskSelect } from "../knowledge/AgentOptions";
 import { openDelivery } from "../knowledge/teamConversation";
 import { manualTeam } from "../knowledge/taskTeamRecipes.logic";
 import { buildTeamRun } from "../knowledge/teamDispatch";
+import { useTeamWorkflowChoice } from "../knowledge/TeamWorkflowChoice";
 import {
   linkTaskRun,
   refreshTaskSnapshot,
@@ -146,6 +147,23 @@ export default function TeamDispatchDialog({
     else issue = roster.issueFor(member) ?? t("Unavailable");
   }
   const participants = team ? [...(team.lead ? [team.lead] : []), ...team.participants] : [];
+  const workflowChoice = useTeamWorkflowChoice(
+    (create || taskId) &&
+      profile &&
+      team?.lead?.runtimeMode === "full-access" &&
+      team.maxCostUsd === undefined &&
+      !planning
+      ? {
+          environmentId,
+          projectId,
+          teamId: profile.id,
+          title: team.title,
+          brief: team.brief,
+          target: team.taskId,
+        }
+      : null,
+    busy,
+  );
   const problem =
     draft.blocked ||
     (planning && (zh ? "请先退出计划模式。" : "Leave plan mode before dispatching.")) ||
@@ -177,7 +195,15 @@ export default function TeamDispatchDialog({
     issue ||
     (brief.length > 128000 && t("Shorten the content to 128,000 characters or fewer."));
   const disabled =
-    busy || saving || !canWrite || !data || !team || !prompt.trim() || !brief || !!problem;
+    busy ||
+    saving ||
+    workflowChoice.incomplete ||
+    !canWrite ||
+    !data ||
+    !team ||
+    !prompt.trim() ||
+    !brief ||
+    !!problem;
   const submit = async () => {
     if (lock.current || !data || !canWrite || (!unlinked && disabled)) return;
     lock.current = true;
@@ -235,11 +261,20 @@ export default function TeamDispatchDialog({
             throw new Error(t("Task changed. Reopen it before running."));
         }
         const input = delivery ? { ...team, taskId: delivery.id, title: delivery.title } : team;
-        const signature = JSON.stringify(input);
+        const signature = JSON.stringify([input, workflowChoice.order]);
         if (attempt.current?.signature !== signature)
           attempt.current = { signature, key: create ? requestId : randomUUID() };
+        const request = teamRequest(
+          input,
+          snapshot.revision,
+          attempt.current.key,
+          threadId,
+          !!delivery,
+        );
         const { runId } = await call(
-          teamRequest(input, snapshot.revision, attempt.current.key, threadId, !!delivery),
+          request.action === "taskTeam" && workflowChoice.order
+            ? { ...request, workflowStart: workflowChoice.order }
+            : request,
         );
         if (!runId) throw new Error(t("The server did not return a new run."));
         if (active.current) onStarted(keep ? target : "");
@@ -435,6 +470,7 @@ export default function TeamDispatchDialog({
                 )}
               </label>
             )}
+            {workflowChoice.control}
             <label className="flex min-h-11 items-center gap-2 sm:min-h-7">
               <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
               {zh

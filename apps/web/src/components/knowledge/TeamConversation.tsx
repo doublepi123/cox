@@ -22,6 +22,7 @@ import { TeamConversationProposal } from "./TeamConversationProposal";
 import { proposeDeliveries, statusQuestion, teamEntries } from "./teamConversation";
 import { submitConversation, type Confirmed, type Proposal } from "./teamConversationDispatch";
 import { buildTeamRun } from "./teamDispatch";
+import { useTeamWorkflowChoice } from "./TeamWorkflowChoice";
 import { refreshTaskSnapshot, useProjectKnowledge } from "./useProjectKnowledge";
 
 type Props = {
@@ -108,6 +109,23 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
     }
   }
   const preview = confirmed?.runs[0] ?? runs[0];
+  const workflowChoice = useTeamWorkflowChoice(
+    proposal &&
+      proposal.kind !== "consult" &&
+      proposal.items.length === 1 &&
+      preview?.lead?.runtimeMode === "full-access" &&
+      preview.maxCostUsd === undefined
+      ? {
+          environmentId,
+          projectId,
+          teamId: team.id,
+          title: preview.title,
+          brief: preview.brief,
+          target: preview.taskId,
+        }
+      : null,
+    busy || !!confirmed,
+  );
   const participants = preview
     ? [...(preview.lead ? [preview.lead] : []), ...preview.participants]
     : [];
@@ -159,7 +177,7 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
       disabled ||
       !data ||
       invalid ||
-      (start && problem) ||
+      (start && (problem || workflowChoice.incomplete)) ||
       (!proposal && !prompt.trim())
     )
       return;
@@ -174,7 +192,12 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
           message: { id: noteId.current, teamId: team.id, kind: "note", text: prompt.trim() },
         });
       } else {
-        const attempt = confirmed ?? { proposal, teamId: team.id, runs: start ? runs : [] };
+        const attempt = confirmed ?? {
+          proposal,
+          teamId: team.id,
+          runs: start ? runs : [],
+          ...(start && workflowChoice.order ? { workflowStart: workflowChoice.order } : {}),
+        };
         setConfirmed(attempt);
         await submitConversation(
           attempt,
@@ -235,6 +258,7 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
             update={setProposal}
             disabled={busy || !!confirmed}
           />
+          {workflowChoice.control}
           <div className="grid min-w-0 gap-1 border-t pt-2 text-xs text-muted-foreground wrap-anywhere">
             <strong>
               {team.name} · {zh ? "每次运行调用上限" : "Max calls per run"} {team.maxSteps}
@@ -404,7 +428,12 @@ function Conversation({ environmentId, projectId, team, onTask }: Props) {
           )}
           <Button
             size="sm-touch"
-            disabled={disabled || invalid || (!!problem && (!confirmed || !!confirmed.runs.length))}
+            disabled={
+              disabled ||
+              invalid ||
+              workflowChoice.incomplete ||
+              (!!problem && (!confirmed || !!confirmed.runs.length))
+            }
             onClick={() => void send(confirmed ? confirmed.runs.length > 0 : true)}
           >
             {busy

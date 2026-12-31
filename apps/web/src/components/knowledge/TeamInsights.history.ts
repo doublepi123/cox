@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { hasTeamHandoff } from "@t3tools/client-runtime/workflows";
 import {
   AuthOrchestrationReadScope,
   TASK_TEAM_WORKFLOW,
@@ -25,6 +26,7 @@ type Section = Pick<KnowledgeSectionProps, "environmentId" | "projectId"> & {
 function completedTeam({ run }: WorkflowRunDetail) {
   return (
     run.workflow === TASK_TEAM_WORKFLOW &&
+    !hasTeamHandoff(run) &&
     (run.status === "completed" || run.status === "stopped" || run.status === "cancelled")
   );
 }

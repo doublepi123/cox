@@ -156,6 +156,19 @@ it("keeps team receipts concise and separate from review intent", () => {
   expect(taskDeliveryReceipt({ title: "Fix mobile" }, false)).toBe("Work assigned: Fix mobile");
 });
 
+it("surfaces a paused child workflow on the original team task", () => {
+  const child = { ...run, runId: "child", parentRunId: run.runId, status: "paused" as const };
+  const paused = workflowActivityStatus(run, { ...detail([]), children: [child] }, [], []);
+  expect(taskStatus({ done: false, task: {} }, [paused], [])).toBe("actionRequired");
+  const finished = workflowActivityStatus(
+    run,
+    { ...detail([]), children: [{ ...child, status: "completed", endedAt: at }] },
+    [],
+    [],
+  );
+  expect(taskStatus({ done: false, task: {} }, [finished], [])).toBe("running");
+});
+
 it("extracts concise workflow question copy", () => {
   expect(taskQuestionText({ title: "Approve the mobile layout?" })).toBe(
     "Approve the mobile layout?",

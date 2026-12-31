@@ -69,6 +69,7 @@ export function groupWorkflowLibraryEntries(
 /** A run that failed, was blocked, failed a step, or is paused because a step failed. */
 export function workflowRunFailed(run: WorkflowRun): boolean {
   const outcome = workflowRunOutcome(run);
+  if (outcome?.kind === "handoff") return false;
   return (
     outcome?.kind === "failed" ||
     outcome?.kind === "blocked" ||

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { hasTeamHandoff } from "@t3tools/client-runtime/workflows";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -1038,7 +1039,9 @@ export function WorkflowActivity({
   const expandedKeys = expanded.runId === run.runId ? expanded.keys : EMPTY_EXPANDED;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const view = deriveWorkflowActivity({ run, steps, inspection, nowMs, settings });
-  const runMeta = runStatusMeta(run.status, gt);
+  const runMeta = hasTeamHandoff(run)
+    ? { label: gt("Awaiting review"), tone: "warning" as const }
+    : runStatusMeta(run.status, gt);
   const toggle = (key: string) => {
     setExpanded((current) => {
       const next = new Set(current.runId === run.runId ? current.keys : EMPTY_EXPANDED);

@@ -28,17 +28,37 @@ const team: TeamProfile = {
 };
 const at = "2026-02-01T03:04:05.000Z";
 
-function setup() {
+function setup(withLeader = false) {
   setLanguagePreference("en");
+  const leadId = "44444444-4444-4444-8444-444444444444";
+  const profile = withLeader
+    ? { ...team, leadId, maxSteps: 8, strategy: "adaptive" as const }
+    : team;
   let data: KnowledgeSnapshot = {
     revision: "0",
     entries: [],
-    teams: [team],
+    teams: [profile],
     pins: [],
     memoryEnabled: false,
     repositoryEnabled: false,
     toolsEnabled: true,
     taskRoles: [
+      ...(withLeader
+        ? [
+            {
+              id: leadId,
+              name: "Lead",
+              model: null,
+              instructions: "Plan",
+              skills: [],
+              shortcuts: [],
+              worktree: false,
+              runtimeMode: "full-access" as const,
+              concurrency: 1,
+              budget: null,
+            },
+          ]
+        : []),
       {
         id: roleId,
         name: "Reviewer",
@@ -74,7 +94,12 @@ function setup() {
   const calls: Extract<WorkflowStudioInput, { action: "spaceTeam" | "taskTeam" }>[] = [];
   const read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
   const directory = answerRpc(WS_METHODS.projectsAgentDirectory, () =>
-    Effect.succeed({ revision: data.revision, local: data.taskRoles, globals: [], teams: [team] }),
+    Effect.succeed({
+      revision: data.revision,
+      local: data.taskRoles,
+      globals: [],
+      teams: [profile],
+    }),
   );
   const write = answerRpc(
     WS_METHODS.projectsKnowledgeWrite,
@@ -130,7 +155,8 @@ function setup() {
             startedAt: at,
             updatedAt: at,
             endedAt: at,
-            status: "completed",
+            status: withLeader ? "stopped" : "completed",
+            ...(withLeader ? { tags: ["team-handoff"] } : {}),
             pauses: 0,
             detail: null,
             retired: false,
@@ -141,6 +167,28 @@ function setup() {
           },
         }),
         studio: (input) => {
+          if (input.action === "catalog")
+            return {
+              entries: ["upstream-port", "inspect"].map((name) => ({
+                name,
+                projectId: PROJECT_ID,
+                version: 14,
+                file: `${name}.mjs`,
+                fingerprint: "trusted",
+                description: "Check the project.",
+                phases: [],
+                triggers: [],
+                enabled: false,
+                schema:
+                  name === "inspect"
+                    ? {
+                        type: "object",
+                        properties: { brief: { type: "string" }, target: { type: "string" } },
+                        required: ["brief", "target"],
+                      }
+                    : { type: "object", properties: { validateOnly: { type: "boolean" } } },
+              })),
+            };
           if (input.action !== "spaceTeam" && input.action !== "taskTeam") return {};
           calls.push(input);
           if (input.action === "taskTeam" && calls.length === 2)
@@ -177,6 +225,70 @@ function setup() {
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const input = page.getByRole("textbox", { name: "Message team" });
+
+it.each(["validate", "publish", "run"] as const)(
+  "binds a single %s workflow to the reviewed task without launching it during preview",
+  async (mode) => {
+    using state = setup(true);
+    await using _app = await state.open();
+    await expect.element(page.getByText(/Run · Awaiting review/)).toBeVisible();
+    await input.fill("Check the upstream changes");
+    await button("Preview tasks").click();
+    await button("Choose project workflow").click();
+    const choice = page.getByRole("combobox", { name: "Project workflow" });
+    await choice.selectOptions(mode === "run" ? "1" : "0");
+    await expect.element(button("Confirm and start")).toBeDisabled();
+    if (mode === "run") {
+      await expect
+        .element(page.getByRole("textbox", { name: /brief/i }))
+        .toHaveValue("Check the upstream changes");
+      await expect.element(button("Confirm inputs")).toBeDisabled();
+      await page.getByRole("textbox", { name: /target/i }).fill("mobile");
+      await button("Confirm inputs").click();
+    } else if (mode === "publish") {
+      await page.getByRole("checkbox", { name: /Authorize merge/ }).click();
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+      await button("Confirm release authorization").click();
+    } else await button("Validate only").click();
+    expect(state.calls).toHaveLength(0);
+    await button("Confirm and start").click();
+    await expect.element(input).toBeVisible();
+    expect(state.calls).toMatchObject([
+      {
+        action: "taskTeam",
+        workflowStart: {
+          name: mode === "run" ? "inspect" : "upstream-port",
+          version: 14,
+          fingerprint: "trusted",
+          mode,
+          input:
+            mode === "run"
+              ? { brief: "Check the upstream changes", target: "mobile" }
+              : { validateOnly: mode === "validate" },
+        },
+      },
+    ]);
+  },
+);
+
+it("discards a release authorization when the task changes even if its title is restored", async () => {
+  using state = setup(true);
+  await using _app = await state.open();
+  await input.fill("Port changes");
+  await button("Preview tasks").click();
+  await button("Choose project workflow").click();
+  await page.getByRole("combobox", { name: "Project workflow" }).selectOptions("0");
+  await page.getByRole("checkbox", { name: /Authorize merge/ }).click();
+  await button("Confirm release authorization").click();
+  const title = page.getByRole("textbox", { name: "Task title 1" });
+  await title.fill("Inspect changes");
+  await title.fill("Port changes");
+  await expect.element(button("Choose project workflow")).toBeVisible();
+  await button("Confirm and start").click();
+  await expect.element(input).toBeVisible();
+  expect(state.calls).toHaveLength(1);
+  expect(state.calls[0]).not.toHaveProperty("workflowStart");
+});
 
 it("previews without writing, then retries only unfinished runs with stable dispatch keys", async () => {
   using state = setup();

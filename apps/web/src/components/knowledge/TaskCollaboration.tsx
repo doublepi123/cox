@@ -5,6 +5,7 @@ import {
   TEAM_HANDOFF_TAG,
   TeamWorkflowHandoff,
   type TaskTeamInput,
+  type TeamWorkflowStart,
   type WorkflowStudioEntry,
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
@@ -21,6 +22,7 @@ import { TeamInsights, useTeamHistory } from "./TeamInsights";
 import { knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import { linkTaskRun } from "./useProjectKnowledge";
 import { taskDeliveryReceipt } from "./taskDelivery.logic";
+import { workflowDefaults } from "./TeamWorkflowInputs";
 
 const Launcher = lazy(() =>
   import("../workflows/WorkflowLauncher").then((m) => ({ default: m.WorkflowLauncher })),
@@ -116,9 +118,14 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
     }
     setUnlinked(null);
   };
-  const start = (team: TaskTeamInput, sent: () => void, review: boolean) =>
+  const start = (
+    team: TaskTeamInput,
+    sent: () => void,
+    review: boolean,
+    workflowStart?: TeamWorkflowStart,
+  ) =>
     void perform(async () => {
-      const signature = JSON.stringify([team, review]);
+      const signature = JSON.stringify([team, review, workflowStart]);
       if (attempt.current?.signature !== signature)
         attempt.current = { signature, key: randomUUID() };
       let revision = data.revision;
@@ -142,6 +149,7 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
         key: attempt.current.key,
         team,
         revision,
+        ...(workflowStart ? { workflowStart } : {}),
         ...(review ? { intent: "review" as const } : {}),
       });
       if (!runId) throw new Error(t("The server did not return a new run."));
@@ -402,6 +410,11 @@ export function TaskCollaboration({ details, onSent, ...inputs }: Props) {
           <Launcher
             environmentId={environmentId}
             entry={launch}
+            initialInput={workflowDefaults(launch, {
+              title: todo.title,
+              brief: todo.body || todo.title,
+              teamId: todo.task?.ownerTeamId ?? "",
+            })}
             onClose={() => setLaunch(null)}
             onStarted={(id) => void perform(() => record(id, launch.name))}
           />

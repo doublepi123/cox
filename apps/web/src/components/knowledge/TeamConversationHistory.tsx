@@ -1,5 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import {
+  hasTeamHandoff,
+  workflowRunOutcome,
+  workflowOutcomeLabel,
+} from "@t3tools/client-runtime/workflows";
+import {
   AuthOrchestrationReadScope,
   type EnvironmentId,
   type KnowledgeEntry,
@@ -87,8 +92,27 @@ function Run({
         search={{ env: environmentId, run: runId }}
       >
         {zh ? "运行" : "Run"} ·{" "}
-        {data ? t(runStatus[data.run.status]) : error ? t("Unavailable") : t("Loading...")} ↗
+        {data
+          ? t(hasTeamHandoff(data.run) ? "Awaiting review" : runStatus[data.run.status])
+          : error
+            ? t("Unavailable")
+            : t("Loading...")}{" "}
+        ↗
       </Link>
+      {data?.children?.map((child) => {
+        const outcome = workflowRunOutcome(child);
+        return (
+          <Link
+            key={child.runId}
+            className="ms-2 inline-flex min-h-9 items-center text-primary hover:underline"
+            to="/workflows"
+            search={{ env: environmentId, run: child.runId }}
+          >
+            {child.workflow} ·{" "}
+            {t(outcome ? workflowOutcomeLabel(outcome.kind) : runStatus[child.status])} ↗
+          </Link>
+        );
+      })}
       {!compact && report && (
         <div className="border-s-2 ps-3">
           <p className="max-h-36 overflow-auto text-sm whitespace-pre-wrap wrap-anywhere select-text">

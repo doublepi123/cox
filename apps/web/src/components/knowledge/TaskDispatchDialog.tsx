@@ -50,6 +50,7 @@ import { linkKnowledgeExecution, linkTaskRun } from "./useProjectKnowledge";
 import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { buildTeamRun } from "./teamDispatch";
+import { useTeamWorkflowChoice } from "./TeamWorkflowChoice";
 import { useTaskFiles, useTaskFileLoader } from "./useTaskFiles";
 import { TaskAttachmentList } from "./TaskAttachmentControls";
 import { releaseTaskUploads, taskExecutionFiles } from "./taskFileTransfer";
@@ -129,6 +130,27 @@ export function TaskDispatchDialog({
     ? [profile.leadId, ...profile.members.map((m) => m.roleId)].filter(Boolean)
     : [];
   const teamRoles = roleIds.map((id) => roster.roles.find((candidate) => candidate.id === id));
+  const workflowChoice = useTeamWorkflowChoice(
+    profile &&
+      profile.maxCostUsd === undefined &&
+      teamRoles.some(
+        (role) => role?.id === profile.leadId && role?.runtimeMode === "full-access",
+      ) &&
+      workflowEnabled &&
+      canWorktree
+      ? {
+          environmentId,
+          projectId,
+          teamId: profile.id,
+          target: saved?.id ?? requestId,
+          title: saved?.title ?? (title?.trim() || body.trim().split("\n")[0] || ""),
+          brief: saved
+            ? [saved.body, saved.task?.rejectReason].filter(Boolean).join("\n\n") || saved.title
+            : body.trim() || title?.trim() || "",
+        }
+      : null,
+    busy,
+  );
   const teamIssue = teamRoles.map((r) => (r ? roster.issueFor(r) : t("Unavailable"))).find(Boolean);
   const role = mode === "owner" ? owner : null;
   const worktree = mode === "worktree" || Boolean(role?.worktree);
@@ -207,6 +229,7 @@ export function TaskDispatchDialog({
     (!saved && !title?.trim() && !body.trim() && !files.items.length);
   const cannotRun = usingTeam
     ? disabled ||
+      workflowChoice.incomplete ||
       !profile ||
       !canOperate ||
       !workflowEnabled ||
@@ -321,12 +344,13 @@ export function TaskDispatchDialog({
             ? { attachmentIds: task.task.attachments.map((a) => a.id) }
             : {}),
         });
-        const signature = JSON.stringify(team);
+        const signature = JSON.stringify([team, workflowChoice.order]);
         if (attempt.current?.signature !== signature)
           attempt.current = { signature, key: requestId };
         const { runId } = await studio.call({
           action: "taskTeam",
           team,
+          ...(workflowChoice.order ? { workflowStart: workflowChoice.order } : {}),
           key: attempt.current.key,
           revision,
         });
@@ -762,6 +786,7 @@ export function TaskDispatchDialog({
             (profile ? (
               <div className="grid gap-1 text-sm text-muted-foreground wrap-anywhere">
                 <p>{teamRoles.map((r) => r?.name ?? t("Unavailable")).join(" · ")}</p>
+                {workflowChoice.control}
                 <p>
                   {profile.strategy === "adaptive"
                     ? zh

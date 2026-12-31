@@ -98,6 +98,25 @@ it("shows role delivery progress and workflow questions on phone and desktop", a
       },
     ],
     references: [],
+    children: [
+      {
+        runId: "linked-workflow",
+        workflow: "project-check",
+        version: 1,
+        title: "Project check",
+        status: "paused",
+        detail: "Check the baseline",
+        result: null,
+        pauses: 1,
+        retired: false,
+        resumesAt: null,
+        parentRunId: runId,
+        parentStep: "ordered-workflow",
+        startedAt: at,
+        updatedAt: at,
+        endedAt: null,
+      },
+    ],
   };
   const data: KnowledgeSnapshot = {
     revision: "a",
@@ -170,6 +189,8 @@ it("shows role delivery progress and workflow questions on phone and desktop", a
   await expect.element(page.getByText(/Role unavailable · Running/)).toBeVisible();
   await expect.element(page.getByText("1/2 jobs completed", { exact: false })).toBeVisible();
   await expect.element(page.getByText("Queued", { exact: true }).first()).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /project-check/ })).toBeVisible();
+  await expect.element(page.getByText("Check the baseline")).toBeVisible();
   await expect
     .element(page.getByText("Use the compact layout for the final pass?", { exact: true }))
     .toBeVisible();

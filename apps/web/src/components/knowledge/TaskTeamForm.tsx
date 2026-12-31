@@ -1,4 +1,5 @@
-import type { KnowledgeEntry, TaskTeamInput } from "@t3tools/contracts";
+import type { KnowledgeEntry, TaskTeamInput, TeamWorkflowStart } from "@t3tools/contracts";
+import { useTeamWorkflowChoice } from "./TeamWorkflowChoice";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
@@ -130,7 +131,12 @@ type Props = TaskTeamInputs & {
   readonly details: TeamHistory;
   readonly busy: boolean;
   readonly canRun: boolean;
-  readonly start: (team: TaskTeamInput, sent: () => void, review: boolean) => void;
+  readonly start: (
+    team: TaskTeamInput,
+    sent: () => void,
+    review: boolean,
+    order?: TeamWorkflowStart,
+  ) => void;
 };
 
 export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props) {
@@ -206,9 +212,27 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
   const teamReady = profileId
     ? !!profile && !missing?.length
     : selection.ready && (!plan || checks.valid);
-  const signature = JSON.stringify([team, review, section.data.revision]);
+  const workflowChoice = useTeamWorkflowChoice(
+    !review &&
+      profile &&
+      team.lead?.runtimeMode === "full-access" &&
+      teamReady &&
+      profile.maxCostUsd === undefined
+      ? {
+          environmentId: section.environmentId,
+          projectId: section.projectId,
+          teamId: profile.id,
+          title: team.title,
+          brief: team.brief,
+          target: todo.id + section.data.revision,
+        }
+      : null,
+    busy,
+  );
+  const signature = JSON.stringify([team, review, section.data.revision, workflowChoice.order]);
   const expanded = signature === preview;
-  const ready = canRun && !hasMessageFiles && teamReady && brief.length <= 128000;
+  const ready =
+    canRun && !workflowChoice.incomplete && !hasMessageFiles && teamReady && brief.length <= 128000;
   const send = () => {
     if (!ready) return;
     if (!expanded) return setPreview(signature);
@@ -219,6 +243,7 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
         setManual({ ...emptyTeam, mode: manual.mode });
       },
       review,
+      workflowChoice.order,
     );
   };
   return (
@@ -301,6 +326,7 @@ export function TaskTeamForm({ details, busy, canRun, start, ...inputs }: Props)
           {language === "zh" ? "主责团队交付" : "Primary team delivery"}
         </p>
       )}
+      {workflowChoice.control}
       {teamReady && (profile || plan || expanded) && (
         <TaskTeamPreview
           team={team}

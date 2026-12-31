@@ -1,4 +1,5 @@
-import { TASK_TEAM_WORKFLOW, TEAM_HANDOFF_TAG } from "@t3tools/contracts";
+import { TASK_TEAM_WORKFLOW } from "@t3tools/contracts";
+import { hasTeamHandoff } from "@t3tools/client-runtime/workflows";
 import type {
   TaskTeamInput,
   WorkflowRun,
@@ -8,14 +9,6 @@ import type {
 import type { TodoBoardThreadStatus } from "./todoBoard.logic";
 
 export type TaskActivityStatus = TodoBoardThreadStatus & { readonly queued?: boolean };
-
-export function hasTeamHandoff(run: WorkflowRun) {
-  return (
-    run.workflow === TASK_TEAM_WORKFLOW &&
-    run.status === "stopped" &&
-    run.tags?.includes(TEAM_HANDOFF_TAG)
-  );
-}
 
 export function activeLinkedRunIds(
   runs: readonly Pick<WorkflowRun, "runId" | "endedAt">[],
@@ -50,6 +43,12 @@ export function workflowActivityStatus(
 ): TaskActivityStatus {
   const pending = stepThreads.filter((thread) => thread !== null);
   const queued = detail?.steps.some((step) => step.kind === "queue" && step.status === "running");
+  const childNeedsInput = detail?.children?.some(
+    (child) =>
+      !child.endedAt &&
+      ((child.status === "paused" && !child.resumesAt) ||
+        questions.some((q) => q.runId === child.runId)),
+  );
   return {
     ...(hasTeamHandoff(run)
       ? { deliveryState: "handoff" as const }
@@ -61,6 +60,7 @@ export function workflowActivityStatus(
     hasPendingApprovals: pending.some((thread) => thread.hasPendingApprovals),
     hasPendingUserInput:
       (run.status === "paused" && !run.resumesAt) ||
+      !!childNeedsInput ||
       questions.some((question) => question.runId === run.runId) ||
       (detail?.questions?.length ?? 0) > 0 ||
       pending.some((thread) => thread.hasPendingUserInput),

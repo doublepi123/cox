@@ -1067,6 +1067,26 @@ describe("workflow outcomes", () => {
     run("r", { status: "completed", endedAt: at(1), result, ...fields });
   const nodeOf = (value: WorkflowRun) => ({ run: value, children: [], questions: [] });
 
+  it("shows a team handoff as review rather than a failed run without masking other stops", () => {
+    const handed = withResult(
+      {
+        workflow: "cox-task-team",
+        status: "stopped",
+        tags: ["team-handoff"],
+        detail: "Review the workflow",
+      },
+      null,
+    );
+    expect(workflowRunState(nodeOf(handed))).toEqual({ word: "Awaiting review", tone: "input" });
+    expect(workflowRunNow(nodeOf(handed))).toBe("Review the workflow");
+    for (const stopped of [
+      { ...handed, workflow: "other" },
+      { ...handed, tags: [] },
+    ]) {
+      expect(workflowRunOutcome(stopped)?.kind).toBe("failed");
+    }
+  });
+
   it("gives structured outcomes their labels, tones and concrete reasons", () => {
     const cases = [
       ["success", "Done", "Done", "done"],

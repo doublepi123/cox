@@ -92,9 +92,10 @@ const STATUS_VARIANT: Record<WorkflowRun["status"], RunBadgeVariant> = {
 };
 
 const OUTCOME_VARIANT: Record<
-  "success" | "partial" | "blocked" | "failed" | "cancelled",
+  "success" | "partial" | "blocked" | "failed" | "cancelled" | "handoff",
   RunBadgeVariant
 > = {
+  handoff: "warning",
   success: "success",
   partial: "warning",
   blocked: "warning",

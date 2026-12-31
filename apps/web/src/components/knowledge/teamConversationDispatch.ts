@@ -2,6 +2,7 @@ import type {
   KnowledgeChange,
   KnowledgeSnapshot,
   TaskTeamInput,
+  TeamWorkflowStart,
   WorkflowStudioInput,
   WorkflowStudioResult,
 } from "@t3tools/contracts";
@@ -17,6 +18,7 @@ export type Proposal = {
 };
 
 export type Confirmed = {
+  workflowStart?: TeamWorkflowStart;
   proposal: Proposal;
   teamId: string;
   runs: readonly TaskTeamInput[];
@@ -29,7 +31,7 @@ type Services = {
 };
 
 export async function submitConversation(
-  { proposal, teamId, runs }: Confirmed,
+  { proposal, teamId, runs, workflowStart }: Confirmed,
   { refresh, mutate, call }: Services,
   zh: boolean,
 ) {
@@ -40,6 +42,13 @@ export async function submitConversation(
     : "Task unavailable. Refresh and check the task.";
   const failed = zh ? "未收到运行编号。" : "The server did not return a run ID.";
   if (!first) throw new Error(missing);
+  if (
+    workflowStart &&
+    (proposal.kind === "consult" || proposal.items.length !== 1 || runs.length !== 1)
+  )
+    throw new Error(
+      zh ? "一次授权只能用于一项交付。" : "One workflow start requires a single delivery.",
+    );
   if (proposal.kind === "consult") {
     const team = runs[0];
     if (!team) throw new Error(failed);
@@ -122,6 +131,7 @@ export async function submitConversation(
       }
       const result = await call({
         action: "taskTeam",
+        ...(workflowStart ? { workflowStart } : {}),
         key,
         team: { ...team, taskId },
         revision: snapshot.revision,

@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  hasTeamHandoff,
+  workflowOutcomeLabel,
+  workflowRunOutcome,
+} from "@t3tools/client-runtime/workflows";
+import {
   TASK_TEAM_WORKFLOW,
   ThreadId,
   type EnvironmentId,
@@ -20,6 +25,7 @@ import { PaperclipIcon } from "lucide-react";
 import { useThreadShell } from "~/state/entities";
 import { environmentThreadDetails } from "~/state/threads";
 import { serverEnvironment } from "~/state/server";
+import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTranslation } from "~/i18n";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
@@ -28,7 +34,6 @@ import { Button } from "../ui/button";
 import { hasThreadUsageAmount, ThreadUsageAmountView } from "../chat/ThreadUsageAmount";
 import {
   deliveryStepStatus,
-  hasTeamHandoff,
   taskDeliveryProgress,
   taskDeliveryStepName,
   taskQuestionText,
@@ -409,6 +414,51 @@ function ResumeDelivery({
   );
 }
 
+function LinkedWorkflow({
+  environmentId,
+  child,
+  openRun,
+}: {
+  environmentId: EnvironmentId;
+  child: WorkflowRunDetail["run"];
+  openRun: (id: string) => void;
+}) {
+  const { t, language } = useTranslation();
+  const { data } = useEnvironmentQuery(
+    !child.endedAt ? serverEnvironment.workflowsLive({ environmentId, input: {} }) : null,
+  );
+  const run = data?.runs.find((r) => r.runId === child.runId) ?? child;
+  const outcome = workflowRunOutcome(run);
+  const current = run.progress?.step;
+  const needsInput = data?.questions.some((q) => q.runId === run.runId);
+  const reason = outcome?.reason ?? (run.status === "paused" ? run.detail : null);
+  return (
+    <div className="grid gap-1 border-s-2 ps-3 text-xs wrap-anywhere">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm-touch" variant="outline" onClick={() => openRun(run.runId)}>
+          {run.workflow} ↗
+        </Button>
+        <span>
+          {needsInput
+            ? t("Needs you")
+            : outcome
+              ? t(workflowOutcomeLabel(outcome.kind))
+              : t(statusLabels[run.status])}
+        </span>
+      </div>
+      {run.progress && (
+        <p className="text-muted-foreground">
+          {language === "zh"
+            ? `已完成 ${run.progress.done} 步`
+            : `${run.progress.done} steps completed`}
+          {current?.status === "running" && ` · ${current.name}`}
+        </p>
+      )}
+      {reason && <p className="line-clamp-3">{reason}</p>}
+    </div>
+  );
+}
+
 export function TaskTeamRuns({
   section,
   todo,
@@ -502,6 +552,14 @@ export function TaskTeamRuns({
                   {detail.run.detail}
                 </p>
               )}
+            {detail?.children?.map((child) => (
+              <LinkedWorkflow
+                key={child.runId}
+                child={child}
+                environmentId={section.environmentId}
+                openRun={openRun}
+              />
+            ))}
             {detail?.run.workflow === TASK_TEAM_WORKFLOW &&
               detail.run.status === "paused" &&
               !todo.done &&

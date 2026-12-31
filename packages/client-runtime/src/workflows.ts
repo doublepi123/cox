@@ -1,4 +1,6 @@
 import {
+  TASK_TEAM_WORKFLOW,
+  TEAM_HANDOFF_TAG,
   type PullRequestRef,
   WorkflowPullRequestAddress,
   WorkflowReferenceKind,
@@ -489,14 +491,20 @@ export function workflowChip(name: string): { readonly letters: string; readonly
 }
 
 export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
-export type WorkflowRunOutcomeKind = "success" | "partial" | "blocked" | "failed" | "cancelled";
+export type WorkflowRunOutcomeKind =
+  | "success"
+  | "partial"
+  | "blocked"
+  | "failed"
+  | "cancelled"
+  | "handoff";
 
 export interface WorkflowRunOutcome {
   readonly kind: WorkflowRunOutcomeKind;
   readonly reason: string | null;
 }
 
-const RUN_OUTCOME_KINDS: Readonly<Record<WorkflowRunOutcomeKind, true>> = {
+const RUN_OUTCOME_KINDS: Readonly<Record<Exclude<WorkflowRunOutcomeKind, "handoff">, true>> = {
   success: true,
   partial: true,
   blocked: true,
@@ -505,6 +513,7 @@ const RUN_OUTCOME_KINDS: Readonly<Record<WorkflowRunOutcomeKind, true>> = {
 };
 
 const OUTCOME_TONES: Readonly<Record<WorkflowRunOutcomeKind, WorkflowRunTone>> = {
+  handoff: "input",
   success: "done",
   partial: "input",
   blocked: "failed",
@@ -599,6 +608,14 @@ const isUpstreamPortResult = (run: WorkflowRun, result: unknown): boolean => {
   return owner === "upstream-port" || (owner === null && run.workflow === "upstream-port");
 };
 
+export function hasTeamHandoff(run: WorkflowRun) {
+  return (
+    run.workflow === TASK_TEAM_WORKFLOW &&
+    run.status === "stopped" &&
+    run.tags?.includes(TEAM_HANDOFF_TAG) === true
+  );
+}
+
 /** What a completed or engine-ended run came to, as the workflow marked it or as its legacy status says. */
 export function workflowRunOutcome(run: WorkflowRun): WorkflowRunOutcome | null {
   const result =
@@ -609,7 +626,7 @@ export function workflowRunOutcome(run: WorkflowRun): WorkflowRunOutcome | null 
     return { kind: "cancelled", reason: resultReason(run, result) };
   }
   if (run.status === "stopped") {
-    return { kind: "failed", reason: resultReason(run, result) };
+    return { kind: hasTeamHandoff(run) ? "handoff" : "failed", reason: resultReason(run, result) };
   }
   if (run.status !== "completed" || result === null) return null;
   const upstream = isUpstreamPortResult(run, result);
@@ -642,8 +659,10 @@ export function workflowRunOutcome(run: WorkflowRun): WorkflowRunOutcome | null 
 
 export function workflowOutcomeLabel(
   kind: WorkflowRunOutcomeKind,
-): "Done" | "Partially completed" | "Blocked" | "Failed" | "Cancelled" {
+): "Done" | "Partially completed" | "Blocked" | "Failed" | "Cancelled" | "Awaiting review" {
   switch (kind) {
+    case "handoff":
+      return "Awaiting review";
     case "success":
       return "Done";
     case "partial":
