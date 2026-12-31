@@ -352,14 +352,7 @@ it.effect.each([
             (event) => Queue.offer(child.events, event),
             { discard: true },
           );
-          let cancelled: string | null = null;
-          if (cancel === "as its limit lands") {
-            limitInFlight = hitLimit;
-            cancelled = yield* cancelTask;
-          } else {
-            yield* hitLimit;
-          }
-          yield* orchestrator
+          const childFailed = orchestrator
             .streamStoredEventsFrom({
               threadId: childThreadId,
               afterSequence,
@@ -375,7 +368,17 @@ it.effect.each([
               Stream.take(1),
               Stream.runDrain,
             );
+          let cancelled: string | null = null;
+          if (cancel === "as its limit lands") {
+            limitInFlight = hitLimit.pipe(Effect.andThen(childFailed), Effect.orDie);
+            cancelled = yield* cancelTask;
+          } else {
+            yield* hitLimit;
+            yield* childFailed;
+          }
           yield* worker.drain();
+          const settled = yield* orchestrator.getThreadProjection(childThreadId);
+          assert.equal(settled.runs.find((run) => run.id === child.turn.runId)?.status, "failed");
 
           // The sweep runs every few seconds, so it arms the child before a parent reacts.
           yield* sweep;
