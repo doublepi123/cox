@@ -640,7 +640,10 @@ function WorkflowChatContent({
   return (
     <>
       <div
-        className={cn("mb-1.5 flex min-w-0 flex-col gap-1.5", embedded && "mb-1")}
+        className={cn(
+          "flex min-w-0 flex-col gap-1.5 pb-1.5 has-[[data-slot=workflow-chat-runs]]:bg-background",
+          embedded && "pb-1",
+        )}
         data-workflow-chat=""
       >
         {promptDraft === null ? null : (

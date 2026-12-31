@@ -62,6 +62,73 @@ const question = (overrides: Partial<WorkflowQuestion> = {}): WorkflowQuestion =
 });
 
 describe("WorkflowChatRuns", () => {
+  it("keeps controls and reports opaque over a scrolled conversation", async () => {
+    const threadId = "overlay";
+    const active = run({
+      workflow: "cox-task-team",
+      status: "waiting",
+      title: "Review the project workflow",
+      progress: {
+        done: 1,
+        failed: 0,
+        step: { name: "work-2", kind: "agent", status: "running", startedAt: at(1) },
+      },
+    });
+    const completed = run({
+      runId: "done",
+      status: "completed",
+      title: "Previous run",
+      endedAt: at(2),
+      result: "Verified",
+    });
+    const runs = [active, completed];
+    await using _app = await openWorkflowApp({
+      width: 390,
+      height: 844,
+      threads: [threadWithHistory(threadId, 34)],
+      route: threadRoute(threadId),
+      snapshot: snapshot(runs),
+      studio: (input) => (input.action === "thread" ? { runs } : {}),
+    });
+    const region = page.getByRole("region", { name: "Workflow runs in this chat" });
+    await expect.element(region.getByText(active.title, { exact: true })).toBeVisible();
+    await expect.element(region.getByText(completed.title, { exact: true })).toBeVisible();
+    const canvas = document.createElement("canvas").getContext("2d")!;
+    const alpha = (node: Element) => {
+      canvas.clearRect(0, 0, 1, 1);
+      canvas.fillStyle = getComputedStyle(node).backgroundColor;
+      canvas.fillRect(0, 0, 1, 1);
+      return canvas.getImageData(0, 0, 1, 1).data[3];
+    };
+    const panel = region.element();
+    const root = document.documentElement;
+    const dark = root.classList.contains("dark");
+    try {
+      for (const theme of ["light", "dark"]) {
+        root.classList.toggle("dark", theme === "dark");
+        for (const width of [390, 1366]) {
+          await page.viewport(width, 844);
+          let scroller = document.querySelector<HTMLElement>("[data-timeline-root]");
+          while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY))
+            scroller = scroller.parentElement;
+          if (!scroller) throw new Error("Missing scrollable conversation");
+          scroller.scrollTop = Math.floor(scroller.scrollHeight / 2);
+          await expect
+            .element(page.getByRole("button", { name: "Scroll to end", exact: true }))
+            .toBeVisible();
+          const cards = panel.querySelectorAll("article");
+          expect(cards).toHaveLength(2);
+          for (const element of [panel.closest("[data-workflow-chat]")!, panel, ...cards]) {
+            expect(alpha(element)).toBe(255);
+          }
+          expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
+        }
+      }
+    } finally {
+      root.classList.toggle("dark", dark);
+    }
+  });
+
   it.each([false, true])("dismisses without retrying (existing run: %s)", async (existing) => {
     const threadId = "thread-runs-dismiss";
     let loads = 0;

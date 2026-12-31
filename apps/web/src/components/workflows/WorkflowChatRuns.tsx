@@ -434,7 +434,7 @@ function WorkflowChatReport({
   return (
     <article
       aria-label={gt("Workflow report: {title}", { title: runTitle })}
-      className="min-w-0 overflow-hidden rounded-xl border bg-card/60 shadow-xs dark:bg-card/40"
+      className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-xs"
     >
       <header className="flex min-w-0 flex-col gap-2 p-2.5 sm:flex-row sm:items-start sm:gap-3 sm:p-3">
         <div className="min-w-0 flex-1">
@@ -938,7 +938,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
     <section
       aria-label={gt("Workflow runs in this chat")}
       data-slot="workflow-chat-runs"
-      className="min-w-0 space-y-2"
+      className="min-w-0 space-y-2 bg-background"
     >
       {mappedRuns.length === 0 ? null : (
         <header className="flex min-w-0 items-center justify-end gap-2">
@@ -1009,7 +1009,7 @@ export function WorkflowChatRuns({ environmentId, threadId, revision = 0 }: Work
             aria-label={gt("Workflow run: {title}", {
               title: run.title.trim() === "" ? run.workflow : run.title,
             })}
-            className="rounded-xl border bg-card/60 p-3 shadow-xs dark:bg-card/40"
+            className="rounded-xl border bg-card p-3 shadow-xs"
           >
             <header className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
               <div className="min-w-0 flex-1">
