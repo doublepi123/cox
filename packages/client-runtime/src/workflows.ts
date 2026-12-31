@@ -200,8 +200,11 @@ export interface WorkflowRunGroups {
   readonly workflows: ReadonlyArray<WorkflowSection>;
 }
 
+const waitsForPerson = (node: WorkflowRunNode): boolean =>
+  node.questions.length > 0 || (node.run.status === "paused" && !node.run.resumesAt);
+
 const needsPerson = (node: WorkflowRunNode): boolean =>
-  node.questions.length > 0 || node.run.status === "paused" || node.children.some(needsPerson);
+  waitsForPerson(node) || node.children.some(needsPerson);
 
 /**
  * The list a person reads: what waits on them first, then each workflow with its runs. A run
@@ -305,9 +308,7 @@ export function allWorkflowRunNodes(groups: WorkflowRunGroups): ReadonlyArray<Wo
 
 /** The run to show when none was picked: the first that waits on a person, else one under way. */
 export function defaultWorkflowRunId(groups: WorkflowRunGroups): string | null {
-  const waiting = flattenWorkflowRunNodes(groups.needsYou).find(
-    (node) => node.questions.length > 0 || node.run.status === "paused",
-  );
+  const waiting = flattenWorkflowRunNodes(groups.needsYou).find(waitsForPerson);
   const rest = groups.workflows;
   return (
     waiting?.run.runId ??
@@ -616,6 +617,146 @@ export function hasTeamHandoff(run: WorkflowRun) {
   );
 }
 
+const decodeTeamReceipt = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      projectId: Schema.String,
+      taskId: Schema.String,
+      recipe: Schema.Literals(["quick", "ui", "standard", "complex", "council", "team"]),
+      accepted: Schema.NullOr(Schema.Boolean),
+      evidence: Schema.String,
+      lesson: Schema.String,
+    }),
+  ),
+);
+
+export function teamVerification(
+  run: WorkflowRun,
+  target?: { readonly projectId: string; readonly taskId: string },
+) {
+  if (
+    run.workflow !== TASK_TEAM_WORKFLOW ||
+    run.status !== "completed" ||
+    typeof run.result !== "string"
+  )
+    return "unknown";
+  const marker = "\nCOX_TEAM_RESULT:";
+  const offset = run.result.lastIndexOf(marker);
+  if (offset < 0) return "unknown";
+  const receipt = Option.getOrNull(decodeTeamReceipt(run.result.slice(offset + marker.length)));
+  if (
+    !receipt ||
+    (target && (target.projectId !== receipt.projectId || target.taskId !== receipt.taskId))
+  )
+    return "unknown";
+  return receipt.accepted === null ? "unverified" : receipt.accepted ? "passed" : "notPassed";
+}
+
+export type WorkflowDeliveryPhase =
+  | WorkflowRunOutcomeKind
+  | ReturnType<typeof teamVerification>
+  | "finished"
+  | "skipped"
+  | "decision"
+  | "retry"
+  | "paused"
+  | "queued"
+  | "pending"
+  | "waiting"
+  | "running";
+
+export function workflowDeliveryPhase(
+  run: WorkflowRun,
+  options: {
+    readonly target?: { readonly projectId: string; readonly taskId: string };
+    readonly needsInput?: boolean;
+    readonly queued?: boolean;
+    readonly children?: readonly WorkflowRun[];
+  } = {},
+): WorkflowDeliveryPhase {
+  const outcome = workflowRunOutcome(run);
+  if (outcome) return outcome.kind;
+  const child = options.children?.find(
+    (item) => item.parentRunId === run.runId && item.parentStep === "ordered-workflow",
+  );
+  if (run.status === "completed") {
+    if (run.workflow === TASK_TEAM_WORKFLOW) {
+      const verification = teamVerification(run, options.target);
+      if (
+        verification === "unknown" &&
+        child?.endedAt &&
+        !(typeof run.result === "string" && run.result.includes("\nCOX_TEAM_RESULT:"))
+      )
+        return workflowRunOutcome(child)?.kind ?? "unknown";
+      return verification;
+    }
+    if (run.parentStep === "ordered-workflow") return "unknown";
+    return "finished";
+  }
+  if (run.status === "skipped") return "skipped";
+  if (options.needsInput) return "decision";
+  if (run.status === "paused") {
+    if (run.resumesAt) return "retry";
+    return run.workflow === TASK_TEAM_WORKFLOW && run.detail?.startsWith("blocked-")
+      ? "blocked"
+      : "paused";
+  }
+  if (child && !child.endedAt) return workflowDeliveryPhase(child);
+  const step = run.progress?.step;
+  if (
+    options.queued ||
+    run.detail?.startsWith("queue ") ||
+    (step?.kind === "queue" && step.status === "running")
+  )
+    return "queued";
+  if (
+    !child &&
+    run.workflow === TASK_TEAM_WORKFLOW &&
+    (run.detail === "ordered-workflow" ||
+      (step?.name === "ordered-workflow/start" && step.status === "running"))
+  )
+    return "pending";
+  return run.status === "waiting" && !run.detail?.startsWith("agent ") ? "waiting" : "running";
+}
+
+export function taskDeliveryPhase(
+  todo: {
+    readonly done: boolean;
+    readonly task?: {
+      readonly archivedAt?: string;
+      readonly submittedAt?: string;
+      readonly rejectReason?: string;
+      readonly history?: readonly { readonly action: string; readonly at: string }[];
+      readonly runs?: readonly { readonly id: string; readonly at?: string }[];
+    };
+  },
+  facts: {
+    readonly activity?: WorkflowDeliveryPhase | undefined;
+    readonly receipt?: WorkflowDeliveryPhase | undefined;
+    readonly blocked: boolean;
+    readonly issue?: string | null | undefined;
+  },
+) {
+  const task = todo.task;
+  if (task?.archivedAt) return "archived";
+  if (todo.done)
+    return task?.history?.findLast((event) =>
+      ["approve", "reopen", "reject"].includes(event.action),
+    )?.action === "approve"
+      ? "accepted"
+      : "completed";
+  if (task?.submittedAt) return "review";
+  if (facts.activity) return facts.activity;
+  if (facts.blocked) return "dependency";
+  const last = task?.runs?.at(-1);
+  const rejected = task?.history?.findLast((event) => event.action === "reject");
+  if (task?.rejectReason && (!last?.at || !rejected || compareUpdatedAt(last.at, rejected.at) <= 0))
+    return "returned";
+  if (facts.receipt) return facts.receipt;
+  if (last) return "unknown";
+  return facts.issue ? "unavailable" : "saved";
+}
+
 /** What a completed or engine-ended run came to, as the workflow marked it or as its legacy status says. */
 export function workflowRunOutcome(run: WorkflowRun): WorkflowRunOutcome | null {
   const result =
@@ -636,6 +777,12 @@ export function workflowRunOutcome(run: WorkflowRun): WorkflowRunOutcome | null 
       ? (markedValue as WorkflowRunOutcomeKind)
       : null;
   const status = field(result, "status");
+  if (run.parentStep === "ordered-workflow" && markedValue === undefined) {
+    if (status === "stopped") return { kind: "blocked", reason: resultReason(run, result) };
+    if (typeof status === "string" && Object.hasOwn(RUN_OUTCOME_KINDS, status)) {
+      return { kind: status as WorkflowRunOutcomeKind, reason: resultReason(run, result) };
+    }
+  }
   const legacy =
     marked === null &&
     upstream &&
@@ -694,6 +841,24 @@ export function workflowRunState(
     tone: "working",
   } as const;
   if (node.questions.length > 0) return input;
+  const phase = workflowDeliveryPhase(run, { children: node.children.map((child) => child.run) });
+  if (phase === "unknown") return { word: resolve("Unknown"), tone: "quiet" };
+  if (phase === "retry") return { word: resolve("Retrying…"), tone: "quiet" };
+  if (phase === "blocked" && run.status === "paused")
+    return { word: resolve("Blocked"), tone: "input" };
+  if (run.workflow === TASK_TEAM_WORKFLOW && run.status === "completed") {
+    if (phase === "passed") return { word: resolve("Passed"), tone: "done" };
+    if (phase === "notPassed") return { word: resolve("Changes requested"), tone: "input" };
+    if (phase === "unverified") return { word: resolve("Finished"), tone: "quiet" };
+    if (
+      phase === "partial" ||
+      phase === "blocked" ||
+      phase === "failed" ||
+      phase === "cancelled" ||
+      phase === "handoff"
+    )
+      return { word: resolve(workflowOutcomeLabel(phase)), tone: OUTCOME_TONES[phase] };
+  }
   switch (run.status) {
     case "paused":
       return {
@@ -704,6 +869,9 @@ export function workflowRunState(
     case "waiting": {
       // Something below it holds it up; say that over what it does meanwhile.
       if (node.children.some(needsPerson)) return input;
+      if (phase === "queued") return { word: resolve("Queued"), tone: "quiet" };
+      if (phase === "pending") return { word: resolve("Waiting"), tone: "quiet" };
+      if (phase === "running" && run.detail === "ordered-workflow") return working;
       if (run.status === "running") return working;
       const detail = run.detail ?? "";
       if (detail.startsWith("agent ")) return working;
@@ -713,14 +881,6 @@ export function workflowRunState(
           tone: "quiet",
         };
       }
-      if (detail.startsWith("queue ")) {
-        return {
-          word: resolve("Queued"),
-          tone: "quiet",
-        };
-      }
-      // Something below it holds it up; say that, not that it idles.
-      if (node.children.some(needsPerson)) return input;
       return { word: resolve("Waiting"), tone: "quiet" };
     }
     case "completed":
@@ -760,9 +920,7 @@ export function workflowRunNow(
       : resolve("Asks: {question}", { question });
   }
   const below = flattenWorkflowRunNodes(node.children);
-  const holding = below.find(
-    (child) => child.questions.length > 0 || child.run.status === "paused",
-  );
+  const holding = below.find(waitsForPerson);
   const outcome = workflowRunOutcome(run);
   if (outcome !== null && outcome.reason !== null) return firstLine(outcome.reason);
   switch (run.status) {

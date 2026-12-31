@@ -36,6 +36,8 @@ import {
   workflowReferenceThreadId,
   workflowRunChildren,
   workflowRunState,
+  workflowDeliveryPhase,
+  taskDeliveryPhase,
   workflowSaidStart,
   workflowStepReferences,
   workflowStepTime,
@@ -1066,6 +1068,89 @@ describe("workflow outcomes", () => {
   const withResult = (fields: Partial<WorkflowRun>, result: WorkflowRun["result"]): WorkflowRun =>
     run("r", { status: "completed", endedAt: at(1), result, ...fields });
   const nodeOf = (value: WorkflowRun) => ({ run: value, children: [], questions: [] });
+
+  it("keeps a scheduled retry out of decisions and distinguishes queue from manual intervention", () => {
+    const retry = run("r", { status: "paused", resumesAt: at(4), detail: "blocked-work-1" });
+    expect(groupWorkflowRuns([], [retry], []).needsYou).toEqual([]);
+    expect(workflowRunState(nodeOf(retry)).word).toBe("Retrying…");
+    expect(workflowDeliveryPhase(retry)).toBe("retry");
+    expect(workflowDeliveryPhase({ ...retry, resumesAt: null, workflow: "cox-task-team" })).toBe(
+      "blocked",
+    );
+    expect(workflowDeliveryPhase(run("q", { status: "waiting", detail: "queue role" }))).toBe(
+      "queued",
+    );
+    expect(groupWorkflowRuns([], [retry], [question("r")]).needsYou).toHaveLength(1);
+  });
+
+  it("requires a matching child receipt for an ordered workflow", () => {
+    const parent = run("p", {
+      workflow: "cox-task-team",
+      status: "waiting",
+      detail: "ordered-workflow",
+    });
+    const child = run("c", { parentRunId: "p", parentStep: "ordered-workflow" });
+    expect(workflowDeliveryPhase(parent)).toBe("pending");
+    expect(workflowDeliveryPhase(parent, { children: [{ ...child, parentRunId: "other" }] })).toBe(
+      "pending",
+    );
+    expect(workflowDeliveryPhase(parent, { children: [child] })).toBe("running");
+    const ended = { ...child, status: "completed" as const, endedAt: at(5) };
+    expect(workflowDeliveryPhase(ended)).toBe("unknown");
+    expect(workflowRunState(nodeOf(ended)).tone).toBe("quiet");
+    expect(workflowDeliveryPhase({ ...ended, result: { status: "blocked" } })).toBe("blocked");
+    const completed = { ...parent, status: "completed" as const, endedAt: at(6) };
+    const success = { ...ended, result: { outcome: "success" } };
+    expect(workflowDeliveryPhase(completed, { children: [success] })).toBe("success");
+    expect(workflowDeliveryPhase(completed, { children: [ended] })).toBe("unknown");
+    const stopped = { ...ended, result: { status: "blocked" } };
+    expect(workflowRunState({ ...nodeOf(completed), children: [nodeOf(stopped)] }).word).toBe(
+      "Blocked",
+    );
+    expect(
+      workflowDeliveryPhase(completed, { children: [{ ...success, parentRunId: "other" }] }),
+    ).toBe("unknown");
+  });
+
+  it("binds verification to both project and task without inventing user acceptance", () => {
+    const target = { projectId: "p", taskId: "t" };
+    const team = (accepted: boolean | null) =>
+      withResult(
+        { workflow: "cox-task-team" },
+        `Accepted\nCOX_TEAM_RESULT:${JSON.stringify({ ...target, accepted, recipe: "team", evidence: "", lesson: "" })}`,
+      );
+    expect(workflowDeliveryPhase(team(true), { target })).toBe("passed");
+    expect(workflowDeliveryPhase(team(false), { target })).toBe("notPassed");
+    expect(workflowDeliveryPhase(team(null), { target })).toBe("unverified");
+    for (const mismatch of [
+      { ...target, taskId: "other" },
+      { ...target, projectId: "other" },
+    ])
+      expect(workflowDeliveryPhase(team(true), { target: mismatch })).toBe("unknown");
+    const legacy = { ...team(true), result: "Accepted" };
+    const child = withResult(
+      { parentRunId: "r", parentStep: "ordered-workflow" },
+      { outcome: "success" },
+    );
+    expect(
+      workflowDeliveryPhase(team(true), {
+        target: { ...target, projectId: "different" },
+        children: [child],
+      }),
+    ).toBe("unknown");
+    expect(workflowDeliveryPhase(legacy)).toBe("unknown");
+    expect(workflowRunState(nodeOf(legacy)).tone).toBe("quiet");
+    const facts = { blocked: false, receipt: workflowDeliveryPhase(team(true)) } as const;
+    expect(taskDeliveryPhase({ done: false }, facts)).toBe("passed");
+    expect(taskDeliveryPhase({ done: false, task: { submittedAt: at(1) } }, facts)).toBe("review");
+    expect(taskDeliveryPhase({ done: true }, facts)).toBe("completed");
+    expect(
+      taskDeliveryPhase(
+        { done: true, task: { history: [{ at: at(2), action: "approve" }] } },
+        facts,
+      ),
+    ).toBe("accepted");
+  });
 
   it("shows a team handoff as review rather than a failed run without masking other stops", () => {
     const handed = withResult(
