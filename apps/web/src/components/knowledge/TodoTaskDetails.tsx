@@ -12,12 +12,13 @@ import {
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useState, useMemo, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
-import { PaperclipIcon } from "lucide-react";
+import { EllipsisIcon, PaperclipIcon } from "lucide-react";
 import { useQuietThreadProjection, useQuietThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { knowledgeTodoBlocked } from "./knowledgeActions.logic";
@@ -131,6 +132,7 @@ export function TodoTaskDetails({
     setError("");
     const perform = async () => {
       await mutate(change, data.revision);
+      if (change.type === "task" && change.action === "archive") onBack();
       setReturning(false);
       setReason("");
       setCorrection(null);
@@ -180,6 +182,7 @@ export function TodoTaskDetails({
           {t("Back")}
         </Button>
         <h2 className="min-w-0 flex-1 text-base font-semibold wrap-anywhere">{todo.title}</h2>
+        {task?.archivedAt && <span className="text-xs text-muted-foreground">{t("Archived")}</span>}
         {canWrite && !editor && (
           <Button
             size="sm-touch"
@@ -194,6 +197,37 @@ export function TodoTaskDetails({
           <Button size="sm" onClick={() => open(main.id)}>
             {t("Continue")}
           </Button>
+        )}
+        {canWrite && !editor && (
+          <Menu>
+            <MenuTrigger
+              render={<Button size="sm-touch" variant="ghost-muted" />}
+              aria-label={t("Task actions: {title}", { title: todo.title })}
+              disabled={busy}
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem
+                density="touch"
+                onClick={() =>
+                  void save({ ...base, action: "archive", archived: !task?.archivedAt })
+                }
+              >
+                {task?.archivedAt ? t("Unarchive") : t("Archive")}
+              </MenuItem>
+              <MenuItem
+                density="touch"
+                variant="destructive"
+                onClick={() => {
+                  section.remove(todo);
+                  onBack();
+                }}
+              >
+                {t("Delete")}
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
         )}
       </div>
       {editor && <div className="mt-3">{editor}</div>}
@@ -309,7 +343,7 @@ export function TodoTaskDetails({
             ) : (
               <>
                 <Button
-                  disabled={busy || blocked}
+                  disabled={busy || blocked || Boolean(task?.archivedAt)}
                   onClick={() =>
                     void actions.launch(
                       todo,

@@ -9,7 +9,6 @@ import {
   ThreadId,
   OrchestratorMcpFailure,
   ProjectId,
-  type TaskFolderError,
   type Project as ProjectRecord,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -503,7 +502,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         if (input.planId !== undefined && input.planId !== entry.planId) continue;
         if (
           completed &&
-          (entry.kind !== "todo" || entry.done || !entry.dependsOn.every((id) => completed.has(id)))
+          (entry.kind !== "todo" ||
+            entry.done ||
+            entry.task?.archivedAt ||
+            !entry.dependsOn.every((id) => completed.has(id)))
         ) {
           continue;
         }

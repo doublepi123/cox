@@ -29,6 +29,7 @@ import {
   type MemoryAgent,
   type ProjectId,
   type ProjectTaskSummary,
+  type TaskRole,
   type MemoryMaintenanceState,
   type WorkflowRun,
   ThreadId,
@@ -372,17 +373,13 @@ export function readAgentDirectory(stateDir: string, scope?: KnowledgeScope) {
   return serialize(() => directory(stateDir, scope));
 }
 
-function checkAgentUsage(stored: Local, id: string) {
-  const cutoff = DateTime.toEpochMillis(DateTime.nowUnsafe()) - 120000;
-  for (const { task } of [...stored.snapshot.entries, ...stored.links]) {
-    if (
-      task?.ownerId === id ||
-      task?.reservations?.some((r) => r.roleId === id && Date.parse(r.at) > cutoff)
-    )
-      throw new KnowledgeFailure(
-        "Unassign this agent and wait for pending requests before removing it.",
-      );
-  }
+function resolveOwners(entries: readonly KnowledgeEntry[], agents: readonly TaskRole[]) {
+  const ids = new Set(agents.map((role) => role.id));
+  return entries.map((entry) => {
+    if (!entry.task?.ownerId || ids.has(entry.task.ownerId)) return entry;
+    const { ownerId: _owner, ...task } = entry.task;
+    return { ...entry, task };
+  });
 }
 
 export function writeAgentDirectory(
@@ -418,14 +415,13 @@ export function writeAgentDirectory(
     } else if (!exists) throw new KnowledgeFailure("Agent not found.");
     if (global) {
       const file = globalFile(stateDir);
-      if (!exists || change.type === "remove") {
+      if (!exists) {
         await Fs.mkdir(Path.dirname(file), { recursive: true, mode: 0o700 });
         for (const dir of await Fs.readdir(Path.dirname(file), { withFileTypes: true })) {
           if (!dir.isDirectory() || !/^[a-f0-9]{64}$/.test(dir.name)) continue;
           const stored = await loadLocal(Path.join(Path.dirname(file), dir.name, "knowledge.json"));
           if (stored.snapshot.taskRoles?.some((r) => r.id === id))
             throw new KnowledgeFailure("Conflicting agent ID.");
-          if (change.type === "remove") checkAgentUsage(stored, id);
         }
       }
       if (localBytes(next) > 1024 * 1024)
@@ -436,7 +432,6 @@ export function writeAgentDirectory(
         throw new KnowledgeFailure("Conflicting agent ID.");
       const path = locations(scope).local;
       const stored = await loadLocal(path);
-      if (change.type === "remove") checkAgentUsage(stored, id);
       const snapshot = { ...stored.snapshot, taskRoles: next, revision: NodeCrypto.randomUUID() };
       checkSnapshotSize(snapshot);
       await saveFile(path, fitStoredLocal({ ...stored, snapshot }, false));
@@ -599,7 +594,10 @@ async function load(scope: KnowledgeScope) {
   const snapshot: KnowledgeSnapshot = {
     ...settings,
     ...(globals.length ? { globalTaskRoles: globals } : {}),
-    entries: detachMissingPlans(entries),
+    entries: resolveOwners(detachMissingPlans(entries), [
+      ...(settings.taskRoles ?? []),
+      ...globals,
+    ]),
     pins: settings.pins.filter((pin) => ids.has(pin.entryId)),
   };
   validate(snapshot);
@@ -640,6 +638,11 @@ function updateTask(
     history: [...(state.history ?? []), event].slice(-200),
   });
   switch (change.action) {
+    case "archive": {
+      if (Boolean(task.archivedAt) === change.archived) return snapshot;
+      const { archivedAt: _archivedAt, ...active } = task;
+      return replace(change.archived ? { ...task, archivedAt: time } : active);
+    }
     case "bind": {
       const { workflow: _old, ...base } = task;
       return replace(change.workflow ? { ...base, workflow: change.workflow } : base);
@@ -670,10 +673,14 @@ function updateTask(
           : [...roles, role],
       };
     }
-    case "removeRole":
-      if (entries.some((e) => e.task?.ownerId === change.roleId))
-        throw new KnowledgeFailure("Unassign this role before removing it.");
-      return { ...snapshot, taskRoles: roles.filter((r) => r.id !== change.roleId) };
+    case "removeRole": {
+      const taskRoles = roles.filter((r) => r.id !== change.roleId);
+      return {
+        ...snapshot,
+        taskRoles,
+        entries: resolveOwners(entries, [...taskRoles, ...(snapshot.globalTaskRoles ?? [])]),
+      };
+    }
     case "owner": {
       const { ownerId: _owner, ...others } = task;
       if (change.roleId === null) return replace(others);
@@ -690,6 +697,7 @@ function updateTask(
       if (
         !role ||
         target.done ||
+        task.archivedAt ||
         task.submittedAt ||
         target.dependsOn.some((id) => !entries.some((e) => e.id === id && e.done))
       )
@@ -1097,7 +1105,7 @@ export async function readTaskList(scope: KnowledgeScope): Promise<readonly Proj
   const byId = indexEntries(entries);
   return entries.flatMap((entry) => {
     if (entry.kind !== "todo") return [];
-    const { submittedAt, executions, runs, ownerId, attachments } = entry.task ?? {};
+    const { archivedAt, submittedAt, executions, runs, ownerId, attachments } = entry.task ?? {};
     const owner = ownerId && roles.get(ownerId);
     return [
       {
@@ -1110,6 +1118,7 @@ export async function readTaskList(scope: KnowledgeScope): Promise<readonly Proj
         blocked: !entry.done && entry.dependsOn.some((id) => !byId.get(id)?.done),
         plan: entry.planId ? (byId.get(entry.planId)?.title ?? null) : null,
         task: {
+          ...(archivedAt ? { archivedAt } : {}),
           ...(submittedAt ? { submittedAt } : {}),
           ...(executions
             ? { executions: executions.map(({ threadId, messageId }) => ({ threadId, messageId })) }
@@ -1127,7 +1136,7 @@ export async function readPendingReviews(scope: KnowledgeScope) {
   if (!selected.some((entry) => entry.task?.submittedAt)) return [];
   const snapshot = await readKnowledge(scope);
   return snapshot.entries.flatMap((entry) =>
-    entry.kind === "todo" && !entry.done && entry.task?.submittedAt
+    entry.kind === "todo" && !entry.done && entry.task?.submittedAt && !entry.task.archivedAt
       ? [{ id: entry.id, title: entry.title, submittedAt: entry.task.submittedAt }]
       : [],
   );

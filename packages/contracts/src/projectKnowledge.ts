@@ -214,6 +214,7 @@ export const TaskExecution = knowledgeStruct({
 });
 export type TaskExecution = typeof TaskExecution.Type;
 export const KnowledgeTodoTask = knowledgeStruct({
+  archivedAt: Schema.optionalKey(Timestamp),
   teamLesson: Schema.optionalKey(
     knowledgeStruct({
       documentId: EntryId,
@@ -295,6 +296,7 @@ export const ProjectTaskSummary = knowledgeStruct({
   blocked: Schema.Boolean,
   plan: Schema.NullOr(KnowledgeEntry.fields.title),
   task: knowledgeStruct({
+    archivedAt: Schema.optionalKey(Timestamp),
     submittedAt: Schema.optionalKey(Timestamp),
     executions: Schema.optionalKey(Schema.Array(knowledgeStruct(TurnRef))),
     runs: Schema.optionalKey(Schema.Array(knowledgeStruct({ id: TaskMessage }))),
@@ -353,6 +355,7 @@ export const KnowledgeChange = Schema.Union([
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("role"), role: TaskRole }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("removeRole"), roleId: EntryId }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("owner"), roleId: Schema.NullOr(EntryId) }),
+  knowledgeStruct({ ...TaskKey, action: Schema.Literal("archive"), archived: Schema.Boolean }),
   knowledgeStruct({
     ...TaskKey,
     action: Schema.Literal("reserve"),

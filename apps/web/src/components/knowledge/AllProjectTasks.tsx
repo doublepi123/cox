@@ -30,7 +30,7 @@ interface Props {
 }
 
 const Layout = Schema.Literals(["list", "board"]);
-const Status = Schema.Literals(["all", ...todoBoardOrder, "blocked"]);
+const Status = Schema.Literals(["all", ...todoBoardOrder, "blocked", "archived"]);
 const isStatus = Schema.is(Status);
 
 export function AllProjectTasks({ environmentId, projects, open, create }: Props) {
@@ -72,9 +72,15 @@ export function AllProjectTasks({ environmentId, projects, open, create }: Props
     [results],
   );
   const activity = useTaskActivity(environmentId, null, tasks);
-  const labels = { all: t("All tasks"), ...boardLabels(t), blocked: t("Blocked") };
+  const labels = {
+    all: t("All tasks"),
+    ...boardLabels(t),
+    blocked: t("Blocked"),
+    archived: t("Archived"),
+  };
   const term = query.trim().toLowerCase();
   const rows = tasks.flatMap((task) => {
+    if (Boolean(task.task.archivedAt) !== (filter === "archived")) return [];
     if (
       term &&
       ![task.title, task.project.title, task.plan, task.owner].some((s) =>
@@ -87,7 +93,10 @@ export function AllProjectTasks({ environmentId, projects, open, create }: Props
       executionKeys(task).map((k) => activity.get(k) ?? null),
       task.blocked ? [task.id] : [],
     );
-    if (filter === "blocked" ? !task.blocked : filter !== "all" && filter !== column) return [];
+    if (filter === "blocked" && !task.blocked) return [];
+    if (filter !== "all" && filter !== "archived" && filter !== "blocked" && filter !== column)
+      return [];
+    if (task.task.archivedAt) return [{ task, column, status: labels.archived }];
     const status = task.blocked
       ? labels.blocked
       : task.task.submittedAt

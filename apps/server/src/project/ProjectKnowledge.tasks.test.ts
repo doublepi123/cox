@@ -19,6 +19,7 @@ import {
   prepareTaskAttachments,
   readAgentDirectory,
   readKnowledge,
+  readPendingReviews,
   readTaskList,
   resolveTaskAttachment,
   writeAgentDirectory,
@@ -238,15 +239,57 @@ describe("project todo task authorization and dependencies", () => {
       revision: directory.revision,
       change: { type: "remove", roleId: agent.id },
     } as const;
-    await expect(writeAgentDirectory(stateDir, remove)).rejects.toThrow("Unassign");
     const key = { type: "task", id: item.id } as const;
     await expect(save(other, { ...key, action: "role", role: agent })).rejects.toThrow(
       "Conflicting",
     );
-    await save(other, { ...key, action: "owner", roleId: null });
+    await save(other, { ...key, action: "note", text: "Finished review" });
+    await save(other, { type: "update", id: item.id, fields: { ...fields, done: true } });
     await writeAgentDirectory(stateDir, remove);
-    expect((await readKnowledge(other)).globalTaskRoles).toBeUndefined();
+    const after = await readKnowledge(other);
+    expect(after.globalTaskRoles).toBeUndefined();
+    expect(find(after, "Review").task?.ownerId).toBeUndefined();
+    expect(find(after, "Review")).toMatchObject({
+      done: true,
+      task: { notes: [{ text: "Finished review" }], budget: { softTokenLimit: 1000 } },
+    });
+    await expect(save(other, { ...key, action: "owner", roleId: agent.id })).rejects.toThrow(
+      "Unknown",
+    );
+    await save(other, { ...key, action: "role", role: developer });
+    const assigned = await save(other, { ...key, action: "owner", roleId: developer.id });
+    expect(find(assigned, "Review").task?.ownerId).toBe(developer.id);
     expect((await readKnowledge(scope)).taskRoles).toEqual([developer]);
+  });
+
+  it("archives a pending review without losing its history and restores it before deletion", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    await save(scope, { type: "settings", repositoryEnabled: true });
+    const fields = { kind: "todo", title: "Check changes" } as const;
+    const { id } = find(await save(scope, { type: "create", fields }), fields.title);
+    const key = { type: "task", id } as const;
+    await save(scope, { ...key, action: "acceptance", enabled: true });
+    const submitted = await save(scope, { ...key, action: "submit" });
+    const reviews = await readPendingReviews(scope);
+    expect(reviews).toHaveLength(1);
+    const archive = { ...key, action: "archive", archived: true } as const;
+    await expect(save(scope, archive, "agent")).rejects.toThrow("access denied");
+    await save(scope, archive);
+    const archived = find(await readKnowledge(scope), fields.title);
+    expect(archived.done).toBe(false);
+    expect(archived.task?.archivedAt).toBeDefined();
+    expect(await readTaskList(scope)).toMatchObject([
+      { task: { archivedAt: archived.task?.archivedAt } },
+    ]);
+    expect(await readPendingReviews(scope)).toEqual([]);
+    const restored = await save(scope, { ...archive, archived: false });
+    expect(find(restored, fields.title)).toEqual(find(submitted, fields.title));
+    expect(await readPendingReviews(scope)).toEqual(reviews);
+    await save(scope, archive);
+    await save(scope, { type: "delete", id });
+    expect(await readTaskList(scope)).toEqual([]);
   });
 
   it("links only project documents without changing task history or copying private links into the repository", async ({
@@ -357,18 +400,6 @@ describe("project todo task authorization and dependencies", () => {
     const owned = await save(scope, { ...key, action: "owner", roleId: role.id });
     const original = await readAgentDirectory(scope.stateDir, scope);
     expect(original.local).toEqual([role]);
-    await expect(
-      writeAgentDirectory(
-        scope.stateDir,
-        {
-          projectId: scope.projectId,
-          scope: "project",
-          revision: original.revision,
-          change: { type: "remove", roleId: role.id },
-        },
-        scope,
-      ),
-    ).rejects.toThrow("Unassign");
     const member = {
       ...role,
       role: role.instructions,
@@ -400,12 +431,31 @@ describe("project todo task authorization and dependencies", () => {
       ownerId: role.id,
       budget: { softTokenLimit: 5000 },
     });
-    await expect(save(scope, { ...key, action: "removeRole", roleId: role.id })).rejects.toThrow();
     const reserve = { ...key, action: "reserve", roleId: role.id, messageId: "m" } as const;
     await save(scope, reserve);
     await expect(save(scope, { ...reserve, id: b.id, messageId: "other" })).rejects.toThrow("busy");
     await save(scope, { ...key, action: "release", messageId: "m" });
     await save(scope, { ...reserve, id: b.id, messageId: "other" });
+    await writeAgentDirectory(
+      scope.stateDir,
+      {
+        projectId: scope.projectId,
+        scope: "project",
+        revision: original.revision,
+        change: { type: "remove", roleId: role.id },
+      },
+      scope,
+    );
+    const withoutRole = await readKnowledge(scope);
+    expect(find(withoutRole, "First").task?.ownerId).toBeUndefined();
+    expect(find(withoutRole, "Second").task?.reservations).toHaveLength(1);
+    await expect(save(scope, reserve)).rejects.toThrow("unavailable");
+    await save(scope, { ...key, id: b.id, action: "release", messageId: "other" });
+    await save(scope, configure);
+    await save(scope, { ...key, action: "owner", roleId: role.id });
+    const removed = await save(scope, { ...key, action: "removeRole", roleId: role.id });
+    expect(find(removed, "First").task?.ownerId).toBeUndefined();
+    expect(removed.taskRoles).toEqual([]);
     await expect(writeKnowledge(scope, owned.revision, configure, "user")).rejects.toThrow(
       "changed",
     );

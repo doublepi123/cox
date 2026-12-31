@@ -67,7 +67,7 @@ const View = Schema.Literals(["list", "board"]);
 const StoredView = Schema.NullOr(View);
 type TodoDraft = Omit<typeof Draft.Type, "version">;
 type RunAction = (action: () => Promise<unknown>) => Promise<boolean>;
-const Filter = Schema.Literals(["all", "ready", "blocked", "done"]);
+const Filter = Schema.Literals(["all", "ready", "blocked", "done", "archived"]);
 type TodoFilter = typeof Filter.Type;
 
 function Picker<T extends string>({
@@ -419,7 +419,9 @@ function TodoRow({
   const { canWrite, select, remove, openEntry, mutate, data } = section;
   const selected = section.selectedId === todo.id;
   const editing = selected && canWrite && !section.taskId;
+  const archived = Boolean(todo.task?.archivedAt);
   const blocked = !todo.done && blockers.length > 0;
+  const ready = !archived && !todo.done && !blocked && !inFlight && !todo.task?.submittedAt;
   const plan = todo.planId ? plans.get(todo.planId) : null;
   const linked = todo.threadId ?? plan?.threadId;
   const source = todo.source;
@@ -521,7 +523,9 @@ function TodoRow({
               )}
               {todo.category && <span>{todo.category}</span>}
               {todo.author === "agent" && <span>{t("Agent")}</span>}
-              {blocked ? (
+              {archived ? (
+                <span>{t("Archived")}</span>
+              ) : blocked ? (
                 <span className="text-warning-foreground">
                   <LockKeyholeIcon className="mr-1 inline size-3" />
                   {t("Blocked by {todos}", { todos: blockers.join(", ") })}
@@ -565,7 +569,7 @@ function TodoRow({
             </div>
           </div>
           <div className="flex items-center gap-1 max-sm:w-full max-sm:justify-end">
-            {canWrite && !todo.done && !blocked && !inFlight && !todo.task?.submittedAt && (
+            {canWrite && ready && (
               <div className="max-sm:me-auto">
                 <Button
                   size="sm-touch"
@@ -589,7 +593,7 @@ function TodoRow({
                       aria-label={t("Draft from task: {title}", {
                         title: todo.title,
                       })}
-                      disabled={busy || blocked || todo.done}
+                      disabled={busy || archived || blocked || todo.done}
                     >
                       <SendIcon />
                     </MenuTrigger>
@@ -622,11 +626,24 @@ function TodoRow({
                   </div>
                   <MenuPopup align="end">
                     <MenuItem onClick={() => select(todo.id)}>{t("Edit")}</MenuItem>
+                    <MenuItem
+                      density="touch"
+                      onClick={() =>
+                        void run(() =>
+                          mutate(
+                            { type: "task", id: todo.id, action: "archive", archived: !archived },
+                            data.revision,
+                          ),
+                        )
+                      }
+                    >
+                      {archived ? t("Unarchive") : t("Archive")}
+                    </MenuItem>
                     <MenuSeparator />
-                    <MenuItem variant="destructive" onClick={() => remove(todo)}>
+                    <MenuItem density="touch" variant="destructive" onClick={() => remove(todo)}>
                       {t("Delete")}
                     </MenuItem>
-                    {todo.done && (
+                    {todo.done && !archived && (
                       <MenuItem
                         variant="destructive"
                         onClick={() => {
@@ -692,18 +709,23 @@ export function KnowledgeTodosView({
     return { todos, plans, byId, blockers };
   }, [data.entries]);
   const planId = section.planId;
-  const scoped = useMemo(
-    () => (planId ? todos.filter((item) => item.planId === planId) : todos),
-    [todos, planId],
-  );
-  const completed = scoped.filter((item) => item.done).length;
   const [storedView, setView] = useLocalStorage(
     `cox.knowledge.todoView.${JSON.stringify([section.environmentId, section.projectId])}`,
     null,
     StoredView,
   );
   const view = storedView ?? "list";
-  const appliedFilter = view === "list" ? filter : "all";
+  const archived = filter === "archived" && view === "list";
+  const scoped = useMemo(
+    () =>
+      todos.filter(
+        (item) =>
+          Boolean(item.task?.archivedAt) === archived && (!planId || item.planId === planId),
+      ),
+    [todos, planId, archived],
+  );
+  const completed = scoped.filter((item) => item.done).length;
+  const appliedFilter = view === "list" && filter !== "archived" ? filter : "all";
   const term = query.trim().toLowerCase();
   const visible = useMemo(() => {
     if (appliedFilter === "all" && !term) return scoped;
@@ -810,6 +832,7 @@ export function KnowledgeTodosView({
                   { value: "ready", label: t("Ready") },
                   { value: "blocked", label: t("Blocked") },
                   { value: "done", label: t("Completed") },
+                  { value: "archived", label: t("Archived") },
                 ]}
                 onChange={setFilter}
               />

@@ -23,7 +23,11 @@ export function ComposerTaskTarget({
   const { data, canWrite } = useProjectKnowledge(scope.environmentId, scope.projectId);
   const choices =
     data?.entries.filter(
-      (entry) => entry.kind === "todo" && !entry.done && !knowledgeTodoBlocked(entry, data.entries),
+      (entry) =>
+        entry.kind === "todo" &&
+        !entry.done &&
+        !entry.task?.archivedAt &&
+        !knowledgeTodoBlocked(entry, data.entries),
     ) ?? [];
   if (!execution?.taskId && (!canWrite || !choices.length)) return null;
   return (

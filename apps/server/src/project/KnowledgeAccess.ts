@@ -135,6 +135,7 @@ export function taskTeamReady(data: KnowledgeSnapshot, team: TaskTeamInput, revi
     data.revision !== revision ||
     !task ||
     task.done ||
+    task.task?.archivedAt ||
     task.task?.submittedAt ||
     task.title !== team.title ||
     (task.task?.attachments?.length ?? 0) !== (team.attachmentIds?.length ?? 0) ||

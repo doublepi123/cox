@@ -281,7 +281,11 @@ export function TaskActivity({
       isProviderNativeSubagentThread(thread.source) ||
       thread.hasPendingUserInput ||
       thread.hasPendingApprovals);
-  const blocked = todo.done || todo.task?.submittedAt || knowledgeTodoBlocked(todo, data.entries);
+  const blocked =
+    todo.done ||
+    todo.task?.archivedAt ||
+    todo.task?.submittedAt ||
+    knowledgeTodoBlocked(todo, data.entries);
   const disabled =
     busy ||
     section.saving ||

@@ -88,6 +88,46 @@ function setupTodos(entries: KnowledgeEntry[], query = "", selectedId: string | 
   };
 }
 
+it("archives from board details and exposes restore and delete on a phone", async () => {
+  const { innerWidth, innerHeight } = window;
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  await page.viewport(390, 844);
+  const todo = entry("Release");
+  using fixture = setupTodos([todo]);
+  const { section } = fixture;
+  await using screen = await render(<KnowledgeTodosView {...fixture} />);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Board").click();
+  await button("Release").click();
+  await button("Task actions: Release").click();
+  await expect.element(page.getByRole("menuitem", { name: "Archive", exact: true })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  expect(section.mutate).toHaveBeenCalledWith(
+    { type: "task", id: todo.id, action: "archive", archived: true },
+    "initial",
+  );
+  const archived = { ...todo, task: { archivedAt: timestamp } };
+  const data = { ...section.data, revision: "next", entries: [archived] };
+  await screen.rerender(<KnowledgeTodosView {...fixture} section={{ ...section, data }} />);
+  await expect.element(button("Release")).not.toBeInTheDocument();
+  await button("List").click();
+  await expect.element(button("Release")).not.toBeInTheDocument();
+  await page.getByRole("combobox", { name: "Filter tasks" }).click();
+  await page.getByRole("option", { name: "Archived" }).click();
+  const row = screen.getByRole("listitem");
+  await expect.element(row.getByText("Archived", { exact: true })).toBeVisible();
+  await button("Task actions: Release").click();
+  await page.getByRole("menuitem", { name: "Unarchive" }).click();
+  expect(section.mutate).toHaveBeenLastCalledWith(
+    { type: "task", id: todo.id, action: "archive", archived: false },
+    "next",
+  );
+  await button("Release").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Task actions: Release" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  expect(section.remove).toHaveBeenCalledWith(archived);
+});
+
 it("follows the live todo revision from the board into review and budget settings", async () => {
   const todo = entry("evaluate", { task: { acceptance: "user" } });
   using fixture = setupTodos([todo]);
