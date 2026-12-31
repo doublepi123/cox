@@ -2,6 +2,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
+  AuthSourceControlWriteScope,
+  clientRpcRequiredScopes,
+  WS_METHODS,
   EventId,
   ProjectId,
   ProviderInstanceId,
@@ -277,7 +280,7 @@ const withStudio = <A, E>(
     const runtime = Layer.effectContext(
       WorkflowRuntime.make(
         Effect.succeed((definitions: ReadonlyArray<WorkflowDefinition>) =>
-          WorkflowEngine.layer(definitions),
+          WorkflowEngine.layer(WorkflowEngine.withTaskTeam(definitions)),
         ),
         globalDirectory,
         Effect.succeed(true),
@@ -326,6 +329,197 @@ const entryNamed = (
 
 const ticking = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.raceFirst(effect, Effect.forever(TestClock.adjust("1 second")));
+
+it.effect(
+  "a team follows exactly one explicitly ordered project run and reports its actual outcome",
+  () => {
+    const calls: string[] = [];
+    const teamId = "33333333-3333-4333-8333-333333333333";
+    const workerId = "11111111-1111-4111-8111-111111111111";
+    const leaderId = "22222222-2222-4222-8222-222222222222";
+    const profile = {
+      id: teamId,
+      name: "Delivery",
+      leadId: leaderId,
+      description: "",
+      maxActiveTasks: 1,
+      isDefault: false,
+      nativeParallel: false,
+      strategy: "adaptive" as const,
+      parallelism: 1,
+      maxSteps: 5,
+      members: [{ roleId: workerId, assignment: "Check", required: true }],
+    };
+    const model = { instanceId: ProviderInstanceId.make("fixture"), model: "fixture" };
+    const member = {
+      id: workerId,
+      name: "Worker",
+      role: "Check",
+      assignment: "Check",
+      skills: [],
+      worktree: false,
+      concurrency: 1,
+      model,
+      runtimeMode: "full-access" as const,
+    };
+    const lead = { ...member, id: leaderId, name: "Lead", assignment: "" };
+    return withStudio(
+      {
+        agents: WorkflowAgents.of({
+          directory: () =>
+            Effect.succeed({
+              workspaceRoot: "/fixture",
+              directory: {
+                revision: "one",
+                teams: [profile],
+                globals: [],
+                local: [member, lead].map((role) => ({
+                  ...role,
+                  instructions: role.role,
+                  budget: null,
+                  shortcuts: [],
+                })),
+              },
+            }),
+          start: ({ origin }) =>
+            Effect.sync(() => {
+              calls.push(origin.step);
+              return { threadId: `leader-${origin.step}`, turnId: origin.step };
+            }),
+          result: ({ turnId }) =>
+            Effect.succeed({
+              ending: "completed",
+              reply: "Leader synthesis",
+              detail: "",
+              ...(turnId === "plan"
+                ? { output: { items: [], workflow: "projected", reason: "Project check" } }
+                : {}),
+            }),
+          interrupt: () => Effect.succeed("ended"),
+        }),
+        projectFiles: {
+          "projected.mjs": `Cox.workflow("projected", {
+      version: 1, payload: Schema.Struct({ brief: Schema.String })
+    }, (input, run) => Effect.gen(function*(){
+      yield* Cox.teamAgent("inspect", {teamId:"${teamId}",roleId:"${workerId}",brief:input.brief});
+      return { outcome: input.brief === "blocked" ? "blocked" : "success", reason: input.brief, origin: run.origin };
+    }));`,
+        },
+      },
+      ({ projectId, projectDirectory }) =>
+        ticking(
+          Effect.gen(function* () {
+            const studio = WorkflowStudio.workflowStudio;
+            const workflows = yield* Workflows.Workflows;
+            const file = (yield* studio({ action: "project", projectId })).files?.[0];
+            assert.isDefined(file);
+            yield* studio({
+              action: "trust",
+              enabled: true,
+              projectId,
+              file: "projected.mjs",
+              fingerprint: file.fingerprint,
+            });
+            const entry = entryNamed((yield* studio({ action: "catalog" })).entries, "projected");
+            const team = {
+              projectId,
+              taskId: member.id,
+              title: "Check",
+              brief: "Inspect",
+              lead,
+              participants: [member],
+              mode: "parallel" as const,
+              maxSteps: 5,
+              parallelism: 1,
+              team: profile,
+            };
+            const request = {
+              action: "taskTeam" as const,
+              team,
+              key: member.id,
+              revision: "one",
+              workflowStart: {
+                name: entry.name,
+                version: entry.version,
+                fingerprint: entry.fingerprint,
+                input: { brief: "checked" },
+                mode: "run" as const,
+              },
+            };
+            assert.include(
+              clientRpcRequiredScopes(WS_METHODS.workflowsStudio, request),
+              AuthSourceControlWriteScope,
+            );
+            const settle = (id: string) =>
+              workflows.waitFor(id, (run) => run.endedAt !== null || run.status === "paused");
+            const { runId } = yield* studio(request);
+            assert.isDefined(runId);
+            const ended = yield* settle(runId);
+            assert.equal(ended.status, "completed", ended.detail ?? "");
+            assert.include(String(ended.result), "Leader synthesis");
+            assert.equal((yield* studio(request)).runId, runId);
+            const detail = yield* workflows.get(runId);
+            assert.lengthOf(detail.children ?? [], 1);
+            assert.deepInclude(detail.children?.[0], { parentRunId: runId, workflow: "projected" });
+            assert.deepEqual(detail.children?.[0]?.result, {
+              outcome: "success",
+              reason: "checked",
+              origin: "studio",
+            });
+            assert.deepEqual(calls, ["plan", "inspect", "review"]);
+            const rejected = yield* studio({
+              ...request,
+              key: lead.id,
+              workflowStart: { ...request.workflowStart, input: { brief: "blocked" } },
+            });
+            assert.isDefined(rejected.runId);
+            const failure = yield* settle(rejected.runId);
+            assert.equal(failure.status, "stopped");
+            assert.include(failure.detail ?? "", "blocked");
+            const bad = { ...request, key: team.team.id };
+            for (const invalid of [
+              { ...bad, intent: "review" as const },
+              { ...bad, workflowStart: { ...bad.workflowStart, fingerprint: "expired" } },
+              { ...bad, team: { ...team, projectId: ProjectId.make("wrong") } },
+              {
+                ...bad,
+                team: { ...team, lead: { ...lead, runtimeMode: "approval-required" as const } },
+              },
+              { ...bad, team: { ...team, maxCostUsd: 1 } },
+              {
+                ...bad,
+                team: { ...team, delivery: { workflows: [], order: request.workflowStart } },
+              },
+            ]) {
+              assert.equal((yield* Effect.result(studio(invalid)))._tag, "Failure");
+            }
+            assert.lengthOf(
+              (yield* workflows.list()).filter((r) => r.workflow === "projected"),
+              2,
+            );
+            const missing = yield* studio({
+              ...bad,
+              workflowStart: { ...request.workflowStart, input: {} },
+            });
+            assert.isDefined(missing.runId);
+            const handoff = yield* settle(missing.runId);
+            assert.deepEqual(handoff.tags, ["team-handoff"]);
+            assert.isUndefined((yield* workflows.get(missing.runId)).children);
+            const fs = yield* FileSystem.FileSystem;
+            yield* fs.writeFileString(`${projectDirectory}/projected.mjs`, "export default [];");
+            const changed = yield* studio({
+              ...request,
+              key: "44444444-4444-4444-8444-444444444444",
+            });
+            assert.isDefined(changed.runId);
+            const expired = yield* settle(changed.runId);
+            assert.deepEqual(expired.tags, ["team-handoff"]);
+            assert.isUndefined((yield* workflows.get(changed.runId)).children);
+          }),
+        ),
+    );
+  },
+);
 
 it.effect("trusted workflow resolves its project's Agents once and runs the selected role", () => {
   const role: TaskRole = {

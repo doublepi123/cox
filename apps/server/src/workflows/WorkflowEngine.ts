@@ -63,6 +63,7 @@ import { noteFor, stepReferences, subjectSet } from "./runReferences.ts";
 import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import { taskTeamWorkflow } from "./TaskTeamWorkflow.ts";
+import { storedOrder } from "./TeamWorkflowOrder.ts";
 import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
   answersPullRequestQuery,
@@ -354,6 +355,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   type StartOptions = Parameters<Workflows["Service"]["start"]>[2] & {
     readonly recoveredFrom?: string;
+    readonly orderedProject?: string;
   };
   const startRun = Effect.fn("Workflows.start")(function* (
     origin: WorkflowAdmission.WorkflowStartOrigin,
@@ -434,6 +436,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         }),
       );
       if (!decision.allowed) return yield* WorkflowAdmission.blockedError(decision);
+      if (options.orderedProject && decision.projectId !== options.orderedProject)
+        return yield* new WorkflowInputError({
+          problem: "The workflow no longer belongs to this task's project.",
+        });
     }
     const payloadCodec = Schema.toCodecJson(definition.payload);
     const encode = Schema.encodeUnknownEffect(payloadCodec);
@@ -1952,6 +1958,29 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ),
     signalAll,
     start: (name, input, options) => startAs("invoke", name, input, options),
+    startOrderedWorkflow: Effect.fn("WorkflowEngine.startOrderedWorkflow")(function* (parentId) {
+      const parent = yield* requireRun(parentId);
+      const saved = storedOrder(parent.input_json);
+      if (
+        !saved ||
+        parent.ended_at ||
+        parent.recovered_from ||
+        definitionByTag.get(parent.engine_tag) !== taskTeamWorkflow ||
+        parent.checkpoint_fingerprint !== taskTeamWorkflow.fingerprint ||
+        (yield* store.runOrigin(parentId)) !== "studio"
+      )
+        return yield* new WorkflowInputError({
+          problem: "No authorized project workflow for this delivery.",
+        });
+      const { order, projectId } = saved;
+      return yield* startAs("studio", order.name, order.input, {
+        version: order.version,
+        idempotencyKey: `${parentId}/ordered-workflow`,
+        parent: { runId: parentId, wait: "ordered-workflow" },
+        studio: { fingerprint: order.fingerprint },
+        orderedProject: projectId,
+      });
+    }),
     ended,
     watchTurn,
     placeAsked: Effect.fn("WorkflowEngine.placeAsked")(function* (place) {

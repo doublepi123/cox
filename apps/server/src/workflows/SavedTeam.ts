@@ -7,6 +7,7 @@ import { affectedJobs, offerWorkflow, pauseForRepair, replacementRole } from "./
 import { stop, within } from "./workflow.ts";
 import type { WorkflowAgents } from "./WorkflowAgents.ts";
 import { jsonText } from "./WorkflowStore.ts";
+import { runOrderedWorkflow } from "./TeamWorkflowExecution.ts";
 
 function context(reports: readonly string[]) {
   const limit = Math.floor(32000 / Math.max(1, reports.length)) - 2;
@@ -29,6 +30,9 @@ export const savedTeam = Effect.fnUntraced(function* (
     profile.maxSteps !== team.maxSteps
   ) {
     return yield* stop("The team does not match its approved profile.");
+  }
+  if (team.delivery?.order && !team.consultation) {
+    return yield* runOrderedWorkflow(team, team.delivery.order, yield* roleRunner(team, agents));
   }
   return yield* teamCapacity(team.projectId, team.teamScope, profile).task(
     executeTeam(team, profile, agents),

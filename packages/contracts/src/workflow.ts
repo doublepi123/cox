@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { PullRequestRef } from "./pullRequest.ts";
 import { TurnTokenUsage } from "./providerRuntime.ts";
-import { TaskTeamInput } from "./projectKnowledge.ts";
+import { TaskTeamInput, TeamWorkflowStart } from "./projectKnowledge.ts";
 import { ThreadId } from "./baseSchemas.ts";
 
 export const WorkflowRunStatus = Schema.Literals([
@@ -467,6 +467,7 @@ export const WorkflowStudioInput = Schema.Union([
   }),
   Schema.Struct({
     action: Schema.Literal("taskTeam"),
+    workflowStart: Schema.optionalKey(TeamWorkflowStart),
     intent: Schema.optionalKey(Schema.Literal("review")),
     threadId: Schema.optionalKey(ThreadId),
     key: Schema.String.check(Schema.isUUID()),

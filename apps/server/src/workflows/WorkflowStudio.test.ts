@@ -197,7 +197,7 @@ it.effect(
           const sql = yield* SqlClient.SqlClient;
           yield* sql`INSERT INTO workflow_project_files(project_id,file,root,fingerprint,managed)
         VALUES (${projectId},'upstream-port.mjs','/project','','cox-project-port.mjs')`;
-          yield* WorkflowStudio.workflowStudio({
+          const dispatch = {
             action: "taskTeam",
             key: roleId,
             revision: "rev",
@@ -234,7 +234,8 @@ it.effect(
                 members: [{ roleId, assignment: "Read", required: true }],
               },
             },
-          });
+          } as const;
+          yield* WorkflowStudio.workflowStudio(dispatch);
           assert.lengthOf(started, 1);
           assert.nestedPropertyVal(
             started[0],
@@ -243,13 +244,49 @@ it.effect(
           );
           assert.nestedPropertyVal(started[0], "input.delivery.workflows.length", 1);
           assert.nestedPropertyVal(started[0], "input.delivery.workflows[0].name", "release");
+          const lead = {
+            ...dispatch.team.participants[0],
+            id: "5f15f631-ce9c-484d-ab3e-aa39d6065d14",
+            runtimeMode: "full-access" as const,
+            assignment: "",
+          };
+          const team = { ...dispatch.team, lead, team: { ...dispatch.team.team, leadId: lead.id } };
+          const port = {
+            name: "upstream-port",
+            fingerprint: entry.fingerprint,
+            version: entry.version,
+          };
+          const submit = (mode: "run" | "validate" | "publish", input: Record<string, boolean>) =>
+            WorkflowStudio.workflowStudio({
+              ...dispatch,
+              team,
+              workflowStart: { ...port, mode, input },
+            });
+          assert.equal(
+            (yield* Effect.result(submit("validate", { validateOnly: true })))._tag,
+            "Failure",
+          );
+          yield* sql`UPDATE workflow_project_files SET fingerprint='approved' WHERE project_id=${projectId}`;
+          for (const denied of [
+            submit("run", {}),
+            submit("validate", { validateOnly: false }),
+            submit("publish", {}),
+            submit("publish", { validateOnly: false, trigger: true }),
+          ]) {
+            assert.equal((yield* Effect.result(denied))._tag, "Failure");
+          }
+          assert.lengthOf(started, 1);
+          yield* submit("validate", { validateOnly: true });
+          yield* submit("publish", { validateOnly: false });
+          assert.nestedPropertyVal(started[1], "input.delivery.order.input.validateOnly", true);
+          assert.nestedPropertyVal(started[2], "input.delivery.order.input.validateOnly", false);
         }),
         stack(file, {
           started,
           entries: [
             { ...entry, projectId },
             { ...entry, name: "other", projectId: "project-2" },
-            { ...entry, name: "untrusted", projectId, file: "upstream-port.mjs" },
+            { ...entry, name: "upstream-port", projectId, file: "upstream-port.mjs" },
             { ...entry, name: "global" },
           ],
         }),

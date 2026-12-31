@@ -19,6 +19,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import { MANAGED_WORKFLOW_PREFIX } from "./ProjectWorkflowSnapshot.ts";
 import { readProjectMappings } from "./WorkflowAdmission.ts";
+import { matchesOrder, orderProblem } from "./TeamWorkflowOrder.ts";
 import * as WorkflowProjects from "./WorkflowProjects.ts";
 import type * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import * as WorkflowStudioStore from "./WorkflowStudioStore.ts";
@@ -161,6 +162,9 @@ export const workflowStudio = Effect.fn("workflowStudio")(function* (
       )
         return yield* requestError("Task team workflow unavailable.");
       const threadId = input.action === "spaceTeam" ? undefined : input.threadId;
+      if (input.team.delivery !== undefined)
+        return yield* requestError("Team delivery metadata is assigned by the server.");
+      const order = input.action === "taskTeam" ? input.workflowStart : undefined;
       const delivery =
         input.action === "taskTeam" &&
         input.team.team &&
@@ -184,15 +188,30 @@ export const workflowStudio = Effect.fn("workflowStudio")(function* (
         )
         .map((row) => row.file)
         .slice(0, 32);
+      if (order) {
+        if (!delivery)
+          return yield* requestError("Workflow starts require a delivery, not a consultation.");
+        const problem = orderProblem(input.team, order);
+        if (problem) return yield* requestError(problem);
+        const selected = catalog.value.find(
+          (entry) => entry.projectId === input.team.projectId && matchesOrder(entry, order),
+        );
+        if (!selected || !files.some((row) => row.file === selected.file && row.fingerprint))
+          return yield* requestError(
+            "Project workflow changed or is not trusted. Review it before dispatch.",
+          );
+      }
       const team = delivery
         ? {
             ...input.team,
             delivery: {
+              ...(order ? { order } : {}),
               reviewFiles,
               workflows: catalog.value
                 .filter(
                   (entry) =>
                     entry.projectId === input.team.projectId &&
+                    (!order || matchesOrder(entry, order)) &&
                     entry.fingerprint &&
                     entry.version > 0 &&
                     !files.some((row) => row.file === entry.file && !row.fingerprint),
@@ -258,6 +277,8 @@ export const workflowStudio = Effect.fn("workflowStudio")(function* (
     case "recover":
       return yield* workflows.recover(input.runId).pipe(Effect.mapError(toRequestError));
     case "start": {
+      if (input.workflow === TASK_TEAM_WORKFLOW)
+        return yield* requestError("Start a task team from its task.");
       const entries = yield* readCatalog(workflows);
       if (Option.isSome(entries)) yield* requireEntry(entries.value, input);
       if (input.threadId !== undefined) yield* requireOriginThread(input.threadId);

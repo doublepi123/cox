@@ -191,7 +191,10 @@ export function clientRpcRequiredScopes(
         AuthOrchestrationOperateScope,
         AuthFilesystemReadScope,
         AuthFilesystemWriteScope,
-        ...(members.some((member) => member?.worktree) ? [AuthSourceControlWriteScope] : []),
+        ...((action === "taskTeam" && payload.workflowStart) ||
+        members.some((member) => member?.worktree)
+          ? [AuthSourceControlWriteScope]
+          : []),
       ];
     }
     if (action === "start" || action === "pause" || action === "recover" || action === "archive") {

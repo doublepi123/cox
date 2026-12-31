@@ -123,6 +123,7 @@ export class Runs extends Context.Service<
   Runs,
   {
     readonly start: StartRun;
+    readonly startOrderedWorkflow: Effect.Effect<{ readonly runId: string }, WorkflowError>;
     readonly cancel: CancelRun;
     readonly withdraw: (
       runId: string,
@@ -191,6 +192,9 @@ export class EngineLink extends Context.Service<
           readonly signal: SendSignal;
           readonly signalAll: SendSignalToAll;
           readonly start: StartRun;
+          readonly startOrderedWorkflow: (
+            parentId: string,
+          ) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
           readonly cancel: CancelRun;
           readonly withdraw: WithdrawQuestion;
           readonly list: ListRuns;
@@ -312,6 +316,9 @@ export const forStep = (
     Context.add(
       Runs,
       Runs.of({
+        startOrderedWorkflow: Effect.flatMap(engineOf(link), (engine) =>
+          engine.startOrderedWorkflow(runId),
+        ),
         start: Effect.fn("Runs.start")(function* (workflow, input, options) {
           const engine = yield* engineOf(link);
           return yield* engine.start(workflow, input, options);

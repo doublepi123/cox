@@ -241,9 +241,18 @@ export const TeamWorkflowHandoff = Schema.Union([
   knowledgeStruct({ ...handoffFields, version: PositiveInt, fingerprint: TaskMessage }),
   knowledgeStruct({ ...handoffFields, file: TaskMessage }),
 ]);
+export const TeamWorkflowStart = knowledgeStruct({
+  name: TaskMessage,
+  version: PositiveInt,
+  fingerprint: TaskMessage,
+  mode: Schema.Literals(["run", "validate", "publish"]),
+  input: Schema.Json,
+});
+export type TeamWorkflowStart = typeof TeamWorkflowStart.Type;
 export const TaskTeamInput = knowledgeStruct({
   delivery: Schema.optionalKey(
     knowledgeStruct({
+      order: Schema.optionalKey(TeamWorkflowStart),
       reviewFiles: Schema.optionalKey(Schema.Array(TaskMessage).check(Schema.isMaxLength(32))),
       workflows: Schema.Array(
         knowledgeStruct({
