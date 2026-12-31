@@ -27,6 +27,7 @@ import {
   type AgentModel,
   AgentResult,
   AgentTurn,
+  WorkflowAgentError,
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
@@ -250,6 +251,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     threadId: turn.threadId,
     ...(turn.environment === undefined ? {} : { environment: turn.environment }),
   });
+  const roleModel = options.model && run.supervisedModels.get(options.model);
   const launch: AgentLaunch | undefined =
     options.workspace === undefined &&
     options.runtimeMode === undefined &&
@@ -264,42 +266,56 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   const touches = stepReferences(run.store, run.runId, name);
   const keyOf = (key: string) => `${run.runId}/${name}/${key}`;
   const start = (key: string, prompt: string, thread: AgentThread | undefined) =>
-    agents
-      .start({
+    Effect.suspend(() => {
+      if (
+        roleModel &&
+        (options.project !== run.projectId ||
+          options.environment !== undefined ||
+          (launch?.runtimeMode !== undefined && launch.runtimeMode !== "approval-required") ||
+          (launch?.workspace !== undefined && launch.workspace.type !== "root"))
+      ) {
+        return Effect.fail(
+          new WorkflowAgentError({
+            reason:
+              "A supervised role must keep its project, root workspace and read-only permissions.",
+          }),
+        );
+      }
+      return agents.start({
         key: keyOf(key),
         origin: { runId: run.runId, workflow: run.workflow, step: name },
         title: options.title ?? `${run.workflow}: ${name}`,
         // Only the step's own `thread` is refused them; a correction on the thread it made is not.
-        launch: thread === undefined || thread === options.thread ? launch : undefined,
+        launch:
+          thread === undefined && roleModel
+            ? { ...launch, runtimeMode: "approval-required" }
+            : thread === undefined || thread === options.thread
+              ? launch
+              : undefined,
         prompt,
         outputSchema,
-        model: options.model,
-        project: options.project,
-        environment: thread === undefined ? options.environment : thread.environment,
+        model: roleModel ?? options.model,
+        project: roleModel ? run.projectId : options.project,
+        environment: thread === undefined && !roleModel ? options.environment : thread?.environment,
         thread: thread?.threadId,
-      })
-      .pipe(
-        Effect.provideContext(touches),
-        Effect.tap((turn) =>
-          run.store.stepThread(
-            run.runId,
-            name,
-            turn.threadId,
-            turn.environment ?? null,
-            turn.turnId,
+        ...(roleModel ? { managedTeam: true } : {}),
+      });
+    }).pipe(
+      Effect.provideContext(touches),
+      Effect.tap((turn) =>
+        run.store.stepThread(run.runId, name, turn.threadId, turn.environment ?? null, turn.turnId),
+      ),
+      Effect.zipWith(Clock.currentTimeMillis, (turn, startedAt): AgentTurn => ({
+        ...turn,
+        startedAt,
+      })),
+      // No machine, no project, no link: for a step that takes failure as an answer, that is one.
+      onFailure === "pause"
+        ? identity
+        : Effect.catch((error) =>
+            Effect.succeed<AgentTurn>({ threadId: "", turnId: "", failed: text(error) }),
           ),
-        ),
-        Effect.zipWith(Clock.currentTimeMillis, (turn, startedAt): AgentTurn => ({
-          ...turn,
-          startedAt,
-        })),
-        // No machine, no project, no link: for a step that takes failure as an answer, that is one.
-        onFailure === "pause"
-          ? identity
-          : Effect.catch((error) =>
-              Effect.succeed<AgentTurn>({ threadId: "", turnId: "", failed: text(error) }),
-            ),
-      );
+    );
   /**
    * The turn's result. The engine watches the turn outside the run and wakes the run once it
    * ends, so an engine that stops while an agent works is not held up by it.

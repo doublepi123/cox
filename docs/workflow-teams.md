@@ -54,3 +54,9 @@ Give each call a unique name of 1–80 ASCII letters, digits, hyphens or undersc
 Only `teamId` and `brief` are accepted. The server pins the directory revision and checks it before each turn. The scheduler keeps saved model choices (including explicit fallback models), assignments, skills, worktrees, concurrency and cost limits. Native parallel helpers, missing models and individual token budgets are unsupported and stop the run.
 
 `teamAgent` and `runTeam` keep the supervised role boundary. Codex can read within its sandbox without prompting; the server declines requests for additional tool permissions instead of sending them to the user. A `runTeam` worker can propose one risky action to its lead before doing it. Both the review and the continuation count against the budget. An approval continues the original thread with no new permissions. This does not change a regular `agent` step or replace user acceptance of a delivery.
+
+## Use a read-only role from the project directory
+
+When a trusted project workflow selects a role with `Cox.agents`, pass the returned `member.model` directly to `Cox.agent` or `Cox.agent.try` with the selected `projectId` and `member.runtimeMode`. An `approval-required` role then runs under the same noninteractive, read-only boundary, including when queued with `Cox.within`. An unsupported operation must be reported as blocked, not silently granted. The workflow can use `Cox.ask` for a decision.
+
+This binding belongs to the current run. A role cannot be redirected to another project, environment or worktree, or switched to a more permissive mode. A separately constructed model selection, even with the same name, is an ordinary agent, not a role credential. A continued thread keeps its original permissions. This does not approve requests already pending in a running thread.

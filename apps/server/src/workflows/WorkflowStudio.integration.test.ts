@@ -621,6 +621,7 @@ it.effect("trusted workflow resolves its project's Agents once and runs the sele
           assert.deepEqual(done.result, ["verified", "failed"]);
           assert.deepEqual(reads, [projectId, projectId]);
           assert.equal(starts.length, 1);
+          assert.isTrue(starts[0]?.managedTeam);
           assert.deepEqual(starts[0]?.model, role.model);
           assert.equal(starts[0]?.project, projectId);
           assert.equal(starts[0]?.launch?.runtimeMode, role.runtimeMode);
@@ -629,6 +630,117 @@ it.effect("trusted workflow resolves its project's Agents once and runs the sele
       ),
   );
 });
+
+it.effect(
+  "binds read-only checks to the selected role without claiming ordinary agents or foreign projects",
+  () => {
+    const starts: Parameters<WorkflowAgents["Service"]["start"]>[0][] = [];
+    const role: TaskRole = {
+      id: "ce673502-976d-4171-93ce-214e9ae81708",
+      name: "Inspector",
+      specialty: "explorer",
+      model: { instanceId: ProviderInstanceId.make("codex"), model: "check" },
+      instructions: "Inspect Git status.",
+      skills: [],
+      runtimeMode: "approval-required",
+      concurrency: 2,
+      budget: null,
+      shortcuts: [],
+      worktree: false,
+    };
+    return withStudio(
+      {
+        agents: {
+          directory: () =>
+            Effect.succeed({
+              workspaceRoot: "/fixture",
+              directory: { revision: "one", local: [role], globals: [] },
+            }),
+          start: (input) =>
+            Effect.sync(() => {
+              starts.push(input);
+              return { threadId: input.origin.step, turnId: input.key };
+            }),
+          result: () => Effect.succeed({ ending: "completed", reply: "checked", detail: "" }),
+          interrupt: () => Effect.succeed("ended"),
+        },
+        projectFiles: {
+          "checks.mjs": `Cox.workflow("checks", { version: 1, payload: Schema.Struct({}) }, () => Effect.gen(function* () {
+          const selected = yield* Cox.agents("roles", ["explorer"]);
+          if (selected.outcome !== "done") return selected.reason;
+          const { members: [member], projectId } = selected.value;
+          const pool = "task-role:" + projectId + ":" + member.id;
+          const input = { project: projectId, model: member.model, brief: member.brief, runtimeMode: member.runtimeMode };
+          const checks = yield* Effect.all(["t3","omo"].map(name =>
+            Cox.within(pool, { limit: member.concurrency }, Cox.agent.try(name, input))
+          ), { concurrency: 2 });
+          const ordinary = yield* Cox.agent("manual", { ...input, model: { ...member.model } });
+          const other = yield* Cox.agent.try("other", { ...input, project: "another-project" });
+          const override = yield* Cox.agent.try("elevated", { ...input, runtimeMode: "full-access" });
+          const remote = yield* Cox.agent.try("remote", { ...input, environment: "elsewhere" });
+          const isolated = yield* Cox.agent.try("isolated", { ...input, workspace: { type: "worktree" } });
+          const resumed = yield* Cox.agent.try("more", { thread: checks[0].thread, brief: "Read again" });
+          const direct = yield* Cox.agent("direct", { project: projectId, model: member.model, brief: "Inspect" });
+          return [checks[0].value, checks[1].value, ordinary.value, other.outcome, override.outcome, remote.outcome, isolated.outcome, resumed.value, direct.value];
+        }));`,
+        },
+      },
+      ({ projectId }) =>
+        ticking(
+          Effect.gen(function* () {
+            const studio = WorkflowStudio.workflowStudio;
+            const listed = yield* studio({ action: "project", projectId });
+            yield* studio({
+              action: "trust",
+              projectId,
+              file: "checks.mjs",
+              fingerprint: listed.files![0]!.fingerprint,
+              enabled: true,
+            });
+            const entry = entryNamed((yield* studio({ action: "catalog" })).entries, "checks");
+            const started = yield* studio({
+              action: "start",
+              workflow: "checks",
+              version: 1,
+              key: "inspect",
+              input: {},
+              fingerprint: entry.fingerprint,
+            });
+            const done = yield* (yield* Workflows.Workflows).waitFor(
+              started.runId!,
+              (run) => run.endedAt !== null,
+            );
+            assert.deepEqual(done.result, [
+              "checked",
+              "checked",
+              "checked",
+              "failed",
+              "failed",
+              "failed",
+              "failed",
+              "checked",
+              "checked",
+            ]);
+            assert.sameMembers(
+              starts.map((input) => input.origin.step),
+              ["t3", "omo", "manual", "more", "direct"],
+            );
+            const checks = starts.filter((input) => input.managedTeam);
+            assert.sameMembers(
+              checks.map((input) => input.origin.step),
+              ["t3", "omo", "direct"],
+            );
+            for (const check of checks) {
+              assert.equal(check.project, projectId);
+              assert.equal(check.launch?.runtimeMode, "approval-required");
+              assert.deepEqual(check.model, role.model);
+            }
+            assert.equal(starts.find((input) => input.origin.step === "more")?.thread, "t3");
+          }),
+        ),
+    );
+  },
+);
 
 it.effect("project team steps bind the saved role and stop rather than substitute a role", () => {
   const starts: Parameters<WorkflowAgents["Service"]["start"]>[0][] = [];

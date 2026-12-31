@@ -32,7 +32,7 @@ import {
   type Trigger,
   type WebhookTrigger,
 } from "./triggers.ts";
-import type { WorkflowAgents } from "./WorkflowAgents.ts";
+import type { AgentModel, WorkflowAgents } from "./WorkflowAgents.ts";
 import {
   type SubjectInput,
   plainForge,
@@ -74,6 +74,7 @@ export class RunContext extends Context.Service<
   {
     readonly projectId: string | undefined;
     readonly teamSteps: Map<string, { revision: string; count: number }>;
+    readonly supervisedModels: WeakMap<AgentModel, AgentModel>;
     readonly runId: string;
     readonly workflow: string;
     readonly store: WorkflowStore.WorkflowStore["Service"];
@@ -1441,6 +1442,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
             runId,
             projectId: definition.projectId,
             teamSteps: new Map(),
+            supervisedModels: new WeakMap(),
             workflow: definition.name,
             store,
             inherited: Effect.fn("RunContext.inherited")(function* (name: string) {

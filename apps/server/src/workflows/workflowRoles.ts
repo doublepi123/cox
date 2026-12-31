@@ -27,9 +27,9 @@ export const agents = Effect.fn("workflow.agents")(function* (
   name: string,
   specialties: readonly TaskSpecialty[],
 ) {
-  const { projectId } = yield* RunContext;
+  const { projectId, supervisedModels } = yield* RunContext;
   const { directory } = yield* WorkflowAgents;
-  return yield* step.try(
+  const selection = yield* step.try(
     name,
     { returns: roster },
     Effect.gen(function* () {
@@ -72,4 +72,12 @@ export const agents = Effect.fn("workflow.agents")(function* (
       return { projectId, workspaceRoot, revision, members };
     }),
   );
+  if (selection.outcome === "done" && selection.value.projectId === projectId) {
+    for (const member of selection.value.members) {
+      if (member.runtimeMode === "approval-required") {
+        supervisedModels.set(member.model, structuredClone(member.model));
+      }
+    }
+  }
+  return selection;
 });
