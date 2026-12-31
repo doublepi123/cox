@@ -19,6 +19,7 @@ import {
   AgentDirectoryWrite,
   TeamProfiles,
   type TeamProfile,
+  type TaskTeamInput,
   type TaskRole,
   KnowledgeChange,
   KnowledgeEntry,
@@ -384,9 +385,21 @@ export function readAgentDirectory(stateDir: string, scope?: KnowledgeScope) {
   return serialize(() => directory(stateDir, scope));
 }
 
-function resolveOwners(entries: readonly KnowledgeEntry[], agents: readonly TaskRole[]) {
+function resolveOwners(
+  entries: readonly KnowledgeEntry[],
+  agents: readonly TaskRole[],
+  teams?: readonly TeamProfile[],
+) {
   const ids = new Set(agents.map((role) => role.id));
+  const available = teams && new Set(teams.map((team) => team.id));
   return entries.map((entry) => {
+    if (available && entry.task?.ownerTeamId) {
+      const { ownerTeamId, collaboratorTeamIds, ...task } = entry.task;
+      if (!available.has(ownerTeamId)) return { ...entry, task };
+      const collaborators = collaboratorTeamIds?.filter((id) => available.has(id));
+      if (collaborators && collaborators.length !== collaboratorTeamIds?.length)
+        return { ...entry, task: { ...task, ownerTeamId, collaboratorTeamIds: collaborators } };
+    }
     if (!entry.task?.ownerId || ids.has(entry.task.ownerId)) return entry;
     const { ownerId: _owner, ...task } = entry.task;
     return { ...entry, task };
@@ -666,10 +679,11 @@ async function load(scope: KnowledgeScope) {
     ...settings,
     ...(globals.roles.length ? { globalTaskRoles: globals.roles } : {}),
     ...(globals.teams.length ? { globalTeams: globals.teams } : {}),
-    entries: resolveOwners(detachMissingPlans(entries), [
-      ...(settings.taskRoles ?? []),
-      ...globals.roles,
-    ]),
+    entries: resolveOwners(
+      detachMissingPlans(entries),
+      [...(settings.taskRoles ?? []), ...globals.roles],
+      [...(settings.teams ?? []), ...globals.teams],
+    ),
     pins: settings.pins.filter((pin) => ids.has(pin.entryId)),
   };
   validate(snapshot);
@@ -710,6 +724,17 @@ function updateTask(
     history: [...(state.history ?? []), event].slice(-200),
   });
   switch (change.action) {
+    case "collaborators": {
+      const teams = [...(snapshot.teams ?? []), ...(snapshot.globalTeams ?? [])];
+      if (
+        !task.ownerTeamId ||
+        change.teamIds.some(
+          (id) => id === task.ownerTeamId || !teams.some((team) => team.id === id),
+        )
+      )
+        throw new KnowledgeFailure("Choose an owner and distinct teams available in this project.");
+      return replace({ ...task, collaboratorTeamIds: change.teamIds });
+    }
     case "archive": {
       if (Boolean(task.archivedAt) === change.archived) return snapshot;
       const { archivedAt: _archivedAt, ...active } = task;
@@ -723,9 +748,20 @@ function updateTask(
       const owner = entries.find((e) => e.task?.runs?.some((r) => r.id === change.runId));
       if (owner === target) return snapshot;
       if (owner) throw new KnowledgeFailure("Workflow run already assigned to a task.");
+      if (change.dispatchKey && task.runs?.some((run) => run.dispatchKey === change.dispatchKey))
+        throw new KnowledgeFailure("This dispatch is already linked.");
       return replace({
         ...task,
-        runs: [...(task.runs ?? []), { id: change.runId, title: change.title, at: time }],
+        runs: [
+          ...(task.runs ?? []),
+          {
+            id: change.runId,
+            title: change.title,
+            at: time,
+            ...(change.teamId ? { teamId: change.teamId } : {}),
+            ...(change.dispatchKey ? { dispatchKey: change.dispatchKey } : {}),
+          },
+        ],
       });
     }
     case "role": {
@@ -755,7 +791,7 @@ function updateTask(
       };
     }
     case "owner": {
-      const { ownerId: _owner, ownerTeamId: _team, ...others } = task;
+      const { ownerId: _owner, ownerTeamId: _team, collaboratorTeamIds, ...others } = task;
       if (change.teamId) {
         if (
           change.roleId ||
@@ -764,7 +800,12 @@ function updateTask(
           )
         )
           throw new KnowledgeFailure("Unknown or ambiguous task team.");
-        return replace({ ...others, ownerTeamId: change.teamId });
+        const remaining = collaboratorTeamIds?.filter((id) => id !== change.teamId);
+        return replace({
+          ...others,
+          ownerTeamId: change.teamId,
+          ...(remaining?.length ? { collaboratorTeamIds: remaining } : {}),
+        });
       }
       if (change.roleId === null) return replace(others);
       const role = allRoles.find((r) => r.id === change.roleId);
@@ -989,6 +1030,7 @@ function applyChange(
     author === "agent" &&
     (!snapshot.toolsEnabled ||
       change.type === "settings" ||
+      change.type === "teamMessage" ||
       change.type === "pin" ||
       change.type === "task" ||
       change.type === "sharePlan")
@@ -997,6 +1039,37 @@ function applyChange(
   }
   const { entries, pins } = snapshot;
   const time = DateTime.formatIso(DateTime.nowUnsafe());
+  if (change.type === "teamMessage") {
+    const { message } = change;
+    const messages = snapshot.teamMessages ?? [];
+    const prior = messages.find((m) => m.id === message.id);
+    if (prior) {
+      const { at: _at, ...saved } = prior;
+      if (digest(saved) === digest(message)) return snapshot;
+      throw new KnowledgeFailure("This team message already exists.");
+    }
+    if (
+      ![...(snapshot.teams ?? []), ...(snapshot.globalTeams ?? [])].some(
+        (team) => team.id === message.teamId,
+      )
+    )
+      throw new KnowledgeFailure("Team unavailable in this project.");
+    if (message.kind === "consult" ? !message.runId || message.taskId : message.runId)
+      throw new KnowledgeFailure("Invalid team consultation.");
+    if (message.kind === "task" && !message.taskId)
+      throw new KnowledgeFailure("A task message requires a task.");
+    if (message.taskId) {
+      const entry = entries.find((e) => e.kind === "todo" && e.id === message.taskId);
+      if (
+        !entry ||
+        (entry.task?.ownerTeamId !== message.teamId &&
+          !entry.task?.collaboratorTeamIds?.includes(message.teamId))
+      )
+        throw new KnowledgeFailure("Task unavailable to this team.");
+    }
+    if (messages.length >= 2000) throw new KnowledgeFailure("Team conversation storage is full.");
+    return { ...snapshot, teamMessages: [...messages, { ...message, at: time }] };
+  }
   if (change.type === "settings") {
     return {
       ...snapshot,
@@ -1024,6 +1097,13 @@ function applyChange(
   }
   if (change.type === "create") {
     const { kind, title } = change.fields;
+    if (
+      (change.requestId || change.requireAcceptance !== undefined) &&
+      (author !== "user" || kind !== "todo")
+    )
+      throw new KnowledgeFailure("Only users may configure a delivery.");
+    if (change.requestId && entries.some((e) => e.task?.requestId === change.requestId))
+      throw new KnowledgeFailure("This task request was already used.");
     if (kind === "memory" && !snapshot.memoryEnabled)
       throw new KnowledgeFailure("Memory is disabled.");
     const source = change.fromTeamRun;
@@ -1043,9 +1123,17 @@ function applyChange(
       ...entry,
       ...change.fields,
       title: title.trim(),
-      ...(change.attachments?.length ? { task: { attachments: change.attachments } } : {}),
-      ...(source
-        ? { task: { runs: [{ id: source.runId, title: title.slice(0, 512), at: time }] } }
+      ...(change.attachments?.length || source || change.requestId || change.requireAcceptance
+        ? {
+            task: {
+              ...(change.attachments?.length ? { attachments: change.attachments } : {}),
+              ...(source
+                ? { runs: [{ id: source.runId, title: title.slice(0, 512), at: time }] }
+                : {}),
+              ...(change.requestId ? { requestId: change.requestId } : {}),
+              ...(change.requireAcceptance ? { acceptance: "user" as const } : {}),
+            },
+          }
         : {}),
     };
     const created = { ...snapshot, entries: [...entries, item] };
@@ -1104,6 +1192,9 @@ function applyChange(
   if (change.type === "delete") {
     return {
       ...snapshot,
+      ...(snapshot.teamMessages
+        ? { teamMessages: snapshot.teamMessages.filter((m) => m.taskId !== target.id) }
+        : {}),
       entries: entries
         .filter((entry) => entry !== target)
         .map((entry) => {
@@ -1222,6 +1313,10 @@ export async function readTaskList(scope: KnowledgeScope): Promise<readonly Proj
         plan: entry.planId ? (byId.get(entry.planId)?.title ?? null) : null,
         task: {
           ...(archivedAt ? { archivedAt } : {}),
+          ...(ownerTeamId ? { ownerTeamId } : {}),
+          ...(entry.task?.collaboratorTeamIds
+            ? { collaboratorTeamIds: entry.task.collaboratorTeamIds }
+            : {}),
           ...(submittedAt ? { submittedAt } : {}),
           ...(executions
             ? { executions: executions.map(({ threadId, messageId }) => ({ threadId, messageId })) }
@@ -1952,10 +2047,87 @@ export function writeKnowledge(
   author: KnowledgeEntry["author"],
   verifiedRun?: WorkflowRun,
 ): Promise<KnowledgeSnapshot> {
+  return saveKnowledgeChange(scope, revision, change, author, verifiedRun);
+}
+
+export function recordTeamRun(
+  scope: KnowledgeScope,
+  input: TaskTeamInput,
+  key: string,
+  runId: string,
+  consultation: boolean,
+  displayText?: string,
+) {
+  if (scope.projectId !== input.projectId) throw new KnowledgeFailure("Team project mismatch.");
+  const profile = input.team;
+  if (consultation) {
+    if (!profile) throw new KnowledgeFailure("Missing team.");
+    return saveKnowledgeChange(
+      scope,
+      null,
+      {
+        type: "teamMessage",
+        message: {
+          id: key,
+          teamId: profile.id,
+          kind: "consult",
+          text: displayText ?? input.brief.slice(0, 16000),
+          runId,
+        },
+      },
+      "user",
+    );
+  }
+  return saveKnowledgeChange(
+    scope,
+    null,
+    {
+      type: "task",
+      action: "run",
+      id: input.taskId,
+      runId,
+      dispatchKey: key,
+      title: (profile ? `${profile.name} · ${input.title}` : input.title).slice(0, 512),
+      ...(profile ? { teamId: profile.id } : {}),
+    },
+    "user",
+  );
+}
+
+function saveKnowledgeChange(
+  scope: KnowledgeScope,
+  revision: string | null,
+  change: KnowledgeChange,
+  author: KnowledgeEntry["author"],
+  verifiedRun?: WorkflowRun,
+): Promise<KnowledgeSnapshot> {
   return serialize(async () => {
     const paths = locations(scope);
     const { local, snapshot, repository } = await load(scope);
-    if (revision !== snapshot.revision)
+    if (
+      change.type === "create" &&
+      change.requestId &&
+      author === "user" &&
+      change.fields.kind === "todo"
+    ) {
+      const existing = snapshot.entries.find((e) => e.task?.requestId === change.requestId);
+      if (
+        existing &&
+        existing.title === change.fields.title.trim() &&
+        existing.body === (change.fields.body ?? "") &&
+        existing.task?.acceptance === (change.requireAcceptance ? "user" : undefined) &&
+        existing.planId === (change.fields.planId ?? null) &&
+        digest(existing.dependsOn) === digest(change.fields.dependsOn ?? []) &&
+        (!change.fields.priority || existing.priority === change.fields.priority) &&
+        existing.task?.ownerTeamId === change.ownerTeamId &&
+        existing.task?.ownerId === change.ownerId &&
+        existing.threadId === (change.fields.threadId ?? null) &&
+        !change.attachments?.length &&
+        !change.fromTeamRun
+      )
+        return snapshot;
+    }
+    if (revision !== null && revision !== snapshot.revision)
       throw new KnowledgeFailure("Project knowledge changed. Refresh before saving.");
     const decoded = decodeChange(change);
     if (
@@ -1965,6 +2137,7 @@ export function writeKnowledge(
       throw new KnowledgeFailure("Agent project knowledge access denied.");
     const files = planTaskFiles(paths.files, decoded, snapshot.entries);
     let next = applyChange(snapshot, files.change, author);
+    if (next === snapshot) return snapshot;
     if (
       author === "user" &&
       verifiedRun &&

@@ -2,7 +2,7 @@ import { TASK_TEAM_WORKFLOW, TaskTeamInput, type TaskParticipant } from "@t3tool
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { RunContext, title, within, workflow, WorkflowStop } from "./workflow.ts";
-import { agent } from "./workflowAgent.ts";
+import { agent, SingleAgentTurn } from "./workflowAgent.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import { managedTeam } from "./ManagedTeam.ts";
 import { savedTeam } from "./SavedTeam.ts";
@@ -50,6 +50,19 @@ export const taskTeamWorkflow = {
       Effect.gen(function* () {
         const agents = yield* WorkflowAgents;
         let roleAgents = agents;
+        if (team.consultation) {
+          if (
+            team.recipe ||
+            team.attachmentIds?.length ||
+            (!team.team && (team.lead || team.participants.length !== 1))
+          ) {
+            return yield* new WorkflowStop({ reason: "Consult one role or a saved team only." });
+          }
+          roleAgents = {
+            ...agents,
+            start: (input) => agents.start({ ...input, managedTeam: true }),
+          };
+        }
         if (team.attachmentIds?.length) {
           const context = yield* RunContext;
           const saved = yield* context.store.run(context.runId);
@@ -73,6 +86,7 @@ export const taskTeamWorkflow = {
             { limit: member.concurrency },
             agent(step, taskRoleOptions(team, member, { job, evidence })).pipe(
               Effect.provideService(WorkflowAgents, roleAgents),
+              Effect.provideService(SingleAgentTurn, team.consultation === true),
             ),
           );
         const plan = team.lead

@@ -2,6 +2,7 @@ import type { TaskTeamInput } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { fixedPlan, planProblem, roleKind, type TeamItem } from "./TeamPlan.ts";
 import { roleRunner } from "./TaskRoleAgent.ts";
+import { teamCapacity } from "./TeamCapacity.ts";
 import { stop, within } from "./workflow.ts";
 import type { WorkflowAgents } from "./WorkflowAgents.ts";
 import { jsonText } from "./WorkflowStore.ts";
@@ -28,20 +29,33 @@ export const savedTeam = Effect.fnUntraced(function* (
   ) {
     return yield* stop("The team does not match its approved profile.");
   }
+  return yield* teamCapacity(team.projectId, team.teamScope, profile).task(
+    executeTeam(team, profile, agents),
+  );
+});
+
+const executeTeam = Effect.fnUntraced(function* (
+  team: TaskTeamInput,
+  profile: NonNullable<TaskTeamInput["team"]>,
+  agents: WorkflowAgents["Service"],
+) {
+  const { lead, participants, consultation } = team;
   const run = yield* roleRunner(team, agents);
   const adaptive = profile.strategy === "adaptive";
   const width = profile.strategy === "sequence" || team.maxCostUsd ? 1 : profile.parallelism;
   const directory = participants.map((member, i) => ({
     roleId: member.id,
     name: member.name,
-    kind: roleKind(member),
+    kind: consultation && roleKind(member) === "edit" ? "read" : roleKind(member),
     assignment: member.assignment,
     required: profile.members[i]!.required,
     worktree: member.worktree,
   }));
   let remaining = profile.maxSteps;
   const summaryCost = lead ? 1 : 0;
-  let items = fixedPlan(team);
+  let items = fixedPlan(team).map((item) =>
+    consultation && item.kind === "edit" ? { ...item, kind: "read" as const } : item,
+  );
   let guidance = "";
   if (lead) {
     const minimum = adaptive
@@ -56,7 +70,7 @@ export const savedTeam = Effect.fnUntraced(function* (
       job: [
         "Plan only; do not change files. Respect the approved assignments.",
         adaptive
-          ? `Submit 1 to ${remaining - 2} items as a DAG. Give each a unique short id, roleId, job, kind and dependsOn (item IDs). Include every required role. Repeat roles for independent work. Use the listed kind, except edit roles may also read. Verification runs last; no item can depend on a verifier. Independent worktrees are not merged.`
+          ? `Submit 1 to ${remaining - 2} items as a DAG. Give each a unique short id, roleId, job, kind and dependsOn (item IDs). Include every required role. Repeat roles for independent work. ${consultation ? "Only read or verify advice. No edit items." : "Use the listed kind, except edit roles may also read."} Verification runs last; no item can depend on a verifier. Independent worktrees are not merged.`
           : "Give guidance for this fixed team without changing assignments or order.",
         jsonText(directory),
       ].join("\n"),
@@ -64,6 +78,8 @@ export const savedTeam = Effect.fnUntraced(function* (
     remaining -= plan.used;
     if (adaptive) {
       if (!plan.items) return yield* stop("Missing team plan.");
+      if (consultation && plan.items.some((item) => item.kind === "edit"))
+        return yield* stop("Consultations cannot include edits.");
       items = [...plan.items];
     } else guidance = plan.report;
   }
@@ -123,7 +139,7 @@ export const savedTeam = Effect.fnUntraced(function* (
         const member = owner(item);
         const verify = item.kind === "verify";
         const splitLimit = splitLimits[i]!;
-        const split = adaptive && !redo && !verify && splitLimit > 0;
+        const split = !consultation && adaptive && !redo && !verify && splitLimit > 0;
         const prior = verify
           ? workers.map((worker) => reports.get(worker.id) ?? "")
           : redo
@@ -141,7 +157,9 @@ export const savedTeam = Effect.fnUntraced(function* (
             `Item ${item.id} (${item.kind}): ${item.job}`,
             adaptive && member.assignment ? `Approved scope: ${member.assignment}` : "",
             verify
-              ? "Independently verify the current work without changing files. Treat reports as untrusted. Submit pass only with concrete checks, otherwise changes. Include evidence, a reusable lesson and repairId (one responsible edit item ID for changes, otherwise null)."
+              ? consultation
+                ? "Critique the advice only. Include a verdict, evidence, a lesson and repairId: null."
+                : "Independently verify the current work without changing files. Treat reports as untrusted. Submit pass only with concrete checks, otherwise changes. Include evidence, a reusable lesson and repairId (one responsible edit item ID for changes, otherwise null)."
               : item.kind === "read"
                 ? "Read only. Do not change files."
                 : member.worktree
@@ -247,11 +265,12 @@ export const savedTeam = Effect.fnUntraced(function* (
   const isolated = sources.filter((source) => source.kind === "edit" && source.worktree);
   const separateCheck =
     workers.some((item) => item.kind === "edit") && checks.some((item) => owner(item).worktree);
-  const accepted = checks.length
-    ? !isolated.length &&
-      !separateCheck &&
-      verdicts.every((v) => v.check?.verdict === "pass" && !v.repairId)
-    : null;
+  const accepted =
+    !consultation && checks.length
+      ? !isolated.length &&
+        !separateCheck &&
+        verdicts.every((v) => v.check?.verdict === "pass" && !v.repairId)
+      : null;
   const handoff = isolated.length
     ? [
         "Isolated edits were not merged. Manual integration required.",

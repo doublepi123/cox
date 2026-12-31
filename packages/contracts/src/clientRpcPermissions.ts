@@ -184,7 +184,7 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.workflowsStudio && input !== undefined) {
     const payload = decodeWorkflowStudioInput(input);
     const { action } = payload;
-    if (action === "taskTeam" || action === "chatTeam") {
+    if (action === "taskTeam" || action === "chatTeam" || action === "spaceTeam") {
       const members = [...payload.team.participants, payload.team.lead];
       return [
         AuthTerminalOperateScope,

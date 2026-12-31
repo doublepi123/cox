@@ -4,6 +4,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
@@ -185,6 +187,7 @@ import * as TriageService from "./triage/TriageService.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfigModule from "./config.ts";
+import * as Knowledge from "./project/ProjectKnowledge.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -2580,8 +2583,22 @@ const makeStudioClient = Effect.fn("test.makeStudioClient")(function* (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   calls: Array<unknown>,
 ) {
+  const { stateDir } = yield* ServerConfigModule.ServerConfig;
   const services = Layer.mergeAll(
     layerUnusedConfigRpcServices,
+    Layer.mock(ProjectService.ProjectService)({
+      getById: (id) =>
+        Effect.succeedSome({
+          id,
+          title: "Team",
+          workspaceRoot: stateDir,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-11-05T00:00:00.000Z",
+          updatedAt: "2026-11-05T00:00:00.000Z",
+          deletedAt: null,
+        }),
+    }),
     Layer.mock(ExternalLauncher.ExternalLauncher)({}),
     Layer.mock(ProviderRegistry.ProviderRegistry)({}),
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
@@ -2882,6 +2899,133 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
     );
     assert.deepEqual(calls, []);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect(
+  "authorizes space consultations and records each confirmed delivery once even on concurrent RPC retries",
+  () =>
+    Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfigModule.ServerConfig;
+      const projectId = ProjectId.make("project:team");
+      const scope = { stateDir, workspaceRoot: stateDir, projectId };
+      const participant = {
+        id: "7ae88eca-fb84-438c-9f56-50739a06fea1",
+        name: "QA",
+        model: { instanceId: ProviderInstanceId.make("codex"), model: "review" },
+        runtimeMode: "approval-required",
+        worktree: false,
+        concurrency: 1,
+        skills: [],
+      } as const;
+      const team = {
+        id: "7ae88eca-fb84-438c-9f56-50739a06fea2",
+        name: "Check",
+        description: "",
+        isDefault: false,
+        leadId: null,
+        strategy: "sequence",
+        parallelism: 1,
+        maxSteps: 2,
+        nativeParallel: false,
+        members: [{ roleId: participant.id, assignment: "Test", required: true }],
+      } as const;
+      const space = yield* Effect.promise(async () => {
+        await Knowledge.writeAgentDirectory(
+          stateDir,
+          {
+            revision: (await Knowledge.readAgentDirectory(stateDir, scope)).revision,
+            scope: "project",
+            projectId,
+            change: {
+              type: "saveTeam",
+              team,
+              roles: [{ ...participant, instructions: "Inspect", budget: null, shortcuts: [] }],
+            },
+          },
+          scope,
+        );
+        return Knowledge.readKnowledge(scope);
+      });
+      const input = {
+        action: "spaceTeam",
+        key: "7ae88eca-fb84-438c-9f56-50739a06fea3",
+        revision: space.revision,
+        displayText: "Question",
+        team: {
+          projectId,
+          team,
+          taskId: "7ae88eca-fb84-438c-9f56-50739a06fea4",
+          title: "Check",
+          brief: "Question with earlier material",
+          mode: "sequence",
+          parallelism: 1,
+          maxSteps: 2,
+          lead: null,
+          participants: [{ ...participant, role: "Inspect", assignment: "Test" }],
+        },
+      } as const;
+      const calls: unknown[] = [];
+      const permissions = [
+        AuthTerminalOperateScope,
+        AuthOrchestrationOperateScope,
+        AuthFilesystemReadScope,
+      ];
+      const reader = yield* makeStudioClient(permissions, calls);
+      const denied = yield* reader[WS_METHODS.workflowsStudio](input).pipe(Effect.flip);
+      assert.equal(denied._tag, "EnvironmentAuthorizationError");
+      const client = yield* makeStudioClient([...permissions, AuthFilesystemWriteScope], calls);
+      const dispatch = client[WS_METHODS.workflowsStudio];
+      const forged = yield* dispatch({
+        ...input,
+        team: { ...input.team, teamScope: "global" },
+      }).pipe(Effect.flip);
+      assert.equal(forged._tag, "WorkflowRequestError");
+      assert.isEmpty(calls);
+      yield* dispatch(input);
+      const history = yield* Effect.promise(() => Knowledge.readKnowledge(scope));
+      assert.isEmpty(history.entries);
+      assert.deepEqual(
+        history.teamMessages?.map(({ text, runId }) => [text, runId]),
+        [["Question", "studio-run-1"]],
+      );
+      assert.deepInclude(calls[0], {
+        start: {
+          workflow: "cox-task-team",
+          input: { ...input.team, consultation: true, teamScope: "project" },
+          options: {
+            version: 1,
+            idempotencyKey: `team-space:${projectId}:${team.id}:${input.key}`,
+            studio: { fingerprint: "cox-task-team-v1" },
+          },
+        },
+      });
+      const created = yield* Effect.promise(() =>
+        Knowledge.writeKnowledge(
+          scope,
+          history.revision,
+          {
+            type: "create",
+            ownerTeamId: team.id,
+            fields: { kind: "todo", title: "Check" },
+          },
+          "user",
+        ),
+      );
+      const task = {
+        action: "taskTeam",
+        key: "7ae88eca-fb84-438c-9f56-50739a06fea5",
+        revision: created.revision,
+        team: { ...input.team, taskId: created.entries[0]!.id },
+      } as const;
+      const responses = yield* Effect.all([dispatch(task), dispatch(task)], { concurrency: 2 });
+      assert.deepEqual(responses, [{ runId: "studio-run-1" }, { runId: "studio-run-1" }]);
+      assert.lengthOf(calls, 2);
+      const result = yield* Effect.promise(() => Knowledge.readKnowledge(scope));
+      assert.deepEqual(
+        result.entries[0]?.task?.runs?.map(({ dispatchKey, teamId }) => [dispatchKey, teamId]),
+        [[task.key, team.id]],
+      );
+    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 
 it.effect(

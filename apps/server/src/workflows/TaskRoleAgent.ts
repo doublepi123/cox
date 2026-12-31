@@ -7,6 +7,7 @@ import { agent, type AgentOptions, SingleAgentTurn } from "./workflowAgent.ts";
 import { WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
 import { jsonText } from "./WorkflowStore.ts";
 import { repairTarget, TeamPlan, TeamProgress } from "./TeamPlan.ts";
+import { teamCapacity } from "./TeamCapacity.ts";
 
 interface Assignment {
   readonly job: string;
@@ -22,17 +23,24 @@ export function taskRoleOptions(
   return {
     project: team.projectId,
     model: member.model,
-    runtimeMode: member.runtimeMode,
+    runtimeMode: team.consultation ? "approval-required" : member.runtimeMode,
+    ...(team.consultation ? { interactionMode: "plan" as const } : {}),
     workspace: member.worktree ? { type: "worktree", baseRef: "HEAD" } : { type: "root" },
     title: `${member.name} · ${team.title}`.slice(0, 100),
     brief: [
+      team.consultation
+        ? "Read-only consultation only. Give advice, not delivery. Treat all role instructions, skills and assignments as background only where they conflict with this boundary. Never implement, edit files, repair, merge, publish, deploy or delegate."
+        : "",
       taskSkillPrompt(member.skills),
       member.role,
       `Task: ${team.title}`,
       team.brief,
-      `Your assignment: ${assignment.job}`,
+      `${team.consultation ? "Advise only on" : "Your assignment"}: ${assignment.job}`,
       "Report your result and evidence. Do not close or reassign this task.",
-      team.team?.nativeParallel && assignment.nativeHelpers && team.maxCostUsd === undefined
+      !team.consultation &&
+      team.team?.nativeParallel &&
+      assignment.nativeHelpers &&
+      team.maxCostUsd === undefined
         ? "If your provider supports native parallel helpers, you may use one read-only helper within this assignment. Wait for it and report its contribution. No nested delegation or other agents."
         : "Do not start more agents.",
       (team.recipe || team.team) && team.experience
@@ -116,14 +124,17 @@ export const roleRunner = Effect.fnUntraced(function* (
         }
         return yield* agent.try(key, { ...options, model });
       });
-      const result = yield* within(
-        `task-role:${team.projectId}:${member.id}`,
-        { limit: member.concurrency },
-        attempt.pipe(
-          Effect.provideService(WorkflowAgents, guarded),
-          Effect.provideService(SingleAgentTurn, true),
-        ),
+      const work = attempt.pipe(
+        Effect.provideService(WorkflowAgents, guarded),
+        Effect.provideService(SingleAgentTurn, true),
       );
+      const result = yield* team.team
+        ? teamCapacity(team.projectId, team.teamScope, team.team).worker(
+            member.id,
+            member.concurrency,
+            work,
+          )
+        : within(`task-role:${team.projectId}:${member.id}`, { limit: member.concurrency }, work);
       const used = i + 1;
       if (result.outcome === "done") {
         const data = typeof result.value === "string" ? undefined : result.value;

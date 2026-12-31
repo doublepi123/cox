@@ -98,6 +98,71 @@ export function savedTeamCases(
     provider: Provider,
   ) => Effect.Effect<WorkflowRun & { readonly steps: readonly WorkflowStep[] }>,
 ) {
+  it.effect("saved team consultation downgrades editors and never repairs or delegates", () =>
+    Effect.gen(function* () {
+      const data = input([{ ...editor, runtimeMode: "full-access" }, reviewer], "parallel");
+      const { provider, calls } = script({
+        "work-2": { ...pass, verdict: "changes", repairId: "item-1" },
+      });
+      const ended = yield* run(
+        { ...data, consultation: true, team: { ...data.team, nativeParallel: true } },
+        provider,
+      );
+      assert.deepInclude(resultOf(ended), { accepted: null, rework: 0 });
+      assert.lengthOf(calls, 2);
+      assert.include(calls[0]!.prompt, "item-1 (read)");
+      for (const call of calls) {
+        assert.equal(call.launch?.runtimeMode, "approval-required");
+        assert.equal(call.launch?.interactionMode, "plan");
+        assert.include(call.prompt, "Read-only consultation");
+        assert.include(call.prompt, "Do not start more agents.");
+        assert.notInclude(call.prompt, "Edit only");
+      }
+    }),
+  );
+
+  it.effect("saved team consultation refuses an edit in an adaptive plan before work", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({ plan: { items: [scan, fix, qa] } });
+      const ended = yield* run({ ...input(), consultation: true }, provider);
+      assert.equal(ended.status, "stopped");
+      assert.include(ended.detail ?? "", "cannot include edits");
+      assert.lengthOf(calls, 1);
+      assert.equal(calls[0]!.launch?.interactionMode, "plan");
+    }),
+  );
+
+  it.effect("a single role consultation cannot automatically retry a failed turn", () =>
+    Effect.gen(function* () {
+      const data = input([editor], "sequence");
+      const { provider, calls } = script();
+      const ended = yield* run(
+        {
+          projectId: data.projectId,
+          taskId: data.taskId,
+          title: data.title,
+          brief: data.brief,
+          mode: data.mode,
+          consultation: true,
+          participants: [{ ...editor, runtimeMode: "auto", worktree: true }],
+          lead: null,
+        },
+        {
+          ...provider,
+          result: () => Effect.succeed({ ending: "failed", detail: "failed", reply: "" }),
+        },
+      );
+      assert.equal(ended.status, "paused");
+      assert.lengthOf(calls, 1);
+      assert.isTrue(calls[0]!.managedTeam);
+      assert.deepEqual(calls[0]!.launch, {
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+        workspace: { type: "worktree", baseRef: "HEAD" },
+      });
+    }),
+  );
+
   it.effect("saved team joins parallel reads and splits, then retries one edit", () =>
     Effect.gen(function* () {
       const { provider, calls } = script({

@@ -149,6 +149,7 @@ export const workflowStudio = Effect.fn("workflowStudio")(function* (
 > {
   const workflows = yield* Workflows.Workflows;
   switch (input.action) {
+    case "spaceTeam":
     case "chatTeam":
     case "taskTeam": {
       yield* requireOn(workflows);
@@ -158,16 +159,20 @@ export const workflowStudio = Effect.fn("workflowStudio")(function* (
         catalog.value.some((entry) => entry.name === TASK_TEAM_WORKFLOW)
       )
         return yield* requestError("Task team workflow unavailable.");
+      const threadId = input.action === "spaceTeam" ? undefined : input.threadId;
+      const idempotencyKey =
+        input.action === "spaceTeam"
+          ? `team-space:${input.team.projectId}:${input.team.team?.id}:${input.key}`
+          : input.action === "chatTeam"
+            ? `chat:${input.threadId}:${input.key}`
+            : `task:${input.team.projectId}:${input.team.taskId}:${input.key}`;
       return yield* workflows
         .start(TASK_TEAM_WORKFLOW, input.team, {
-          idempotencyKey:
-            input.action === "chatTeam"
-              ? `chat:${input.threadId}:${input.key}`
-              : `task:${input.team.taskId}:${input.key}`,
+          idempotencyKey,
           version: 1,
           studio: {
             fingerprint: "cox-task-team-v1",
-            ...(input.threadId ? { threadId: input.threadId, wake: false } : {}),
+            ...(threadId ? { threadId, wake: false } : {}),
           },
         })
         .pipe(Effect.mapError(toRequestError));

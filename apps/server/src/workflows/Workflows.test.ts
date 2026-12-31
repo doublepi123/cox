@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { ProjectId } from "@t3tools/contracts";
+import { AgentDirectory, ProjectId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -71,6 +71,8 @@ import { isTaskFileSelection, taskTeamWorkflow } from "./TaskTeamWorkflow.ts";
 import { managedTeamCases } from "./ManagedTeam.testCases.ts";
 import { savedTeamCases } from "./SavedTeam.testCases.ts";
 import { teamDeliveryCase } from "./TeamDelivery.testCases.ts";
+import { runTeam } from "./workflowRunTeam.ts";
+import { teamAgent } from "./workflowTeam.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import type { WorkflowRun, WorkflowRunStatus } from "./WorkflowStore.ts";
@@ -2932,6 +2934,185 @@ const runTeamDelivery = (input: unknown, provider: WorkflowAgents["Service"]) =>
 managedTeamCases(runTeamDelivery);
 savedTeamCases(runTeamDelivery);
 teamDeliveryCase(runTeamDelivery);
+
+const decodeAgentDirectory = Schema.decodeUnknownSync(AgentDirectory);
+const queuedTeam = (concurrency: number, workerLimit: number) => {
+  const member = { ...participant(1), specialty: "explorer", concurrency };
+  const team = {
+    id: "7ae88eca-fb84-438c-9f56-50739a06fea9",
+    name: "Research",
+    description: "",
+    isDefault: false,
+    strategy: "parallel",
+    leadId: null,
+    members: [{ roleId: member.id, assignment: member.assignment, required: true }],
+    maxSteps: 2,
+    parallelism: 1,
+    maxActiveTasks: 2,
+    workerLimit,
+    nativeParallel: false,
+  };
+  const payload = (projectId: string, teamScope = "global") => ({
+    ...teamInput,
+    projectId,
+    teamScope,
+    team,
+    participants: [member],
+    parallelism: team.parallelism,
+    maxSteps: team.maxSteps,
+  });
+  return { member, team, payload };
+};
+
+it.effect("saved team queues tasks and workflow calls globally and releases on cancellation", () =>
+  Effect.gen(function* () {
+    const { member, team, payload } = queuedTeam(3, 1);
+    const { role, assignment: _assignment, ...profile } = member;
+    const directory = decodeAgentDirectory({
+      revision: "one",
+      local: [],
+      globals: [{ ...profile, instructions: role, shortcuts: [], budget: null }],
+      globalTeams: [team],
+    });
+    const agents = fakeAgents();
+    const { boot } = yield* harness(undefined, {
+      ...agents.service,
+      directory: (projectId) => Effect.succeed({ directory, workspaceRoot: `/${projectId}` }),
+    });
+    const options = { teamId: team.id, brief: "Inspect only" };
+    const whole = {
+      ...workflow("whole", { version: 1, payload: Schema.Null }, () => runTeam("all", options)),
+      projectId: "second",
+    };
+    const one = {
+      ...workflow("one", { version: 1, payload: Schema.Null }, () =>
+        teamAgent("read", { ...options, roleId: member.id }),
+      ),
+      projectId: "third",
+    };
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const startTask = (key: string) =>
+          workflows.start(taskTeamWorkflow.name, payload(key), {
+            ...studioTeam,
+            idempotencyKey: key,
+          });
+        const queued = (id: string, pool: string) =>
+          workflows.waitFor(id, (run) => run.detail === `queue team-${pool}:global:${team.id}`);
+        const first = yield* startTask("first");
+        yield* agents.started(first.runId, "work-1/0");
+        const second = yield* workflows.start(whole.name, null, { idempotencyKey: "second" });
+        yield* queued(second.runId, "workers");
+        const third = yield* workflows.start(one.name, null, { idempotencyKey: "third" });
+        yield* queued(third.runId, "tasks");
+        const last = yield* startTask("last");
+        yield* queued(last.runId, "tasks");
+        yield* workflows.cancel(first.runId, "cancel active task");
+        const key = "@team:all:work-1/0";
+        assert.equal((yield* agents.started(second.runId, key)).project, "second");
+        yield* queued(third.runId, "workers");
+        yield* queued(last.runId, "tasks");
+        yield* workflows.cancel(last.runId, "cancel queued task");
+        yield* agents.end(second.runId, key, { reply: "done" });
+        yield* workflows.waitFor(second.runId, status("completed"));
+        assert.equal((yield* agents.started(third.runId, "read/0")).project, "third");
+        yield* agents.end(third.runId, "read/0", { reply: "ok" });
+        yield* workflows.waitFor(third.runId, status("completed"));
+        yield* workflows.waitFor(last.runId, status("cancelled"));
+      }),
+      [taskTeamWorkflow, whole, one],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("saved team shares global role limits but isolates matching project team IDs", () =>
+  Effect.gen(function* () {
+    const { member, payload } = queuedTeam(1, 2);
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const startTask = (key: string, scope: string) =>
+          workflows.start(taskTeamWorkflow.name, payload(key, scope), {
+            ...studioTeam,
+            idempotencyKey: key,
+          });
+        const key = "work-1/0";
+        const first = yield* startTask("a", "global");
+        yield* agents.started(first.runId, key);
+        const second = yield* startTask("b", "global");
+        yield* workflows.waitFor(
+          second.runId,
+          (run) => run.detail === `queue global-role:${member.id}`,
+        );
+        const left = yield* startTask("c", "project");
+        yield* agents.started(left.runId, key);
+        const right = yield* startTask("d", "project");
+        yield* agents.started(right.runId, key);
+        for (const { runId } of [left, right, first, second]) {
+          yield* agents.started(runId, key);
+          yield* agents.end(runId, key, { reply: "done" });
+          yield* workflows.waitFor(runId, status("completed"));
+        }
+      }),
+      [taskTeamWorkflow],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("saved team admits two tasks by default and keeps a task slot across steps", () =>
+  Effect.gen(function* () {
+    const { team, payload } = queuedTeam(3, 2);
+    const { maxActiveTasks: _limit, ...legacy } = team;
+    const extra = { ...participant(2), specialty: "oracle", concurrency: 3 };
+    const data = payload("same", "project");
+    const input = {
+      ...data,
+      participants: [...data.participants, extra],
+      team: {
+        ...legacy,
+        members: [
+          ...legacy.members,
+          { roleId: extra.id, assignment: extra.assignment, required: true },
+        ],
+      },
+    };
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const startTask = (index: number) =>
+          workflows.start(
+            taskTeamWorkflow.name,
+            { ...input, taskId: participant(index).id },
+            { ...studioTeam, idempotencyKey: `team-${index}` },
+          );
+        const first = yield* startTask(3);
+        yield* agents.started(first.runId, "work-1/0");
+        const second = yield* startTask(4);
+        yield* agents.started(second.runId, "work-1/0");
+        const last = yield* startTask(5);
+        const waiting = (run: WorkflowRun) =>
+          run.detail === `queue team-tasks:project:same:${team.id}`;
+        yield* workflows.waitFor(last.runId, waiting);
+        yield* agents.end(first.runId, "work-1/0", { reply: "first" });
+        yield* agents.started(first.runId, "work-2/0");
+        assert.isTrue(waiting((yield* workflows.get(last.runId)).run));
+        yield* agents.end(first.runId, "work-2/0", { reply: "second" });
+        yield* workflows.waitFor(first.runId, status("completed"));
+        yield* agents.started(last.runId, "work-1/0");
+        for (const { runId } of [second, last]) {
+          yield* agents.end(runId, "work-1/0", { reply: "first" });
+          yield* agents.started(runId, "work-2/0");
+          yield* agents.end(runId, "work-2/0", { reply: "second" });
+          yield* workflows.waitFor(runId, status("completed"));
+        }
+      }),
+      [taskTeamWorkflow],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect(
   "hands each task result to the next role, reuses the submission key and stops on failure",

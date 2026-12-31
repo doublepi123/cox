@@ -27,7 +27,7 @@ const prepare = Effect.fnUntraced(function* (
   brief: string,
 ) {
   const current = yield* directory(projectId);
-  const { team, roster } = yield* teamRoster(current.directory, teamId);
+  const { team, roster, teamScope } = yield* teamRoster(current.directory, teamId);
   if (team.nativeParallel) {
     return yield* new WorkflowAgentError({
       reason: "Disable native parallel helpers before using this team in a workflow.",
@@ -61,6 +61,7 @@ const prepare = Effect.fnUntraced(function* (
     projectId,
     taskId: SecureRandom.uuidV4Unsafe(),
     team,
+    teamScope,
     title: team.name,
     brief,
     mode: team.strategy === "sequence" ? "sequence" : "parallel",
@@ -127,7 +128,7 @@ export const runTeam = Effect.fn("workflow.runTeam")(function* (
   });
   const prefix = `@team:${name}:`;
   return yield* within(
-    `workflow-team:${projectId}:${teamId}`,
+    `workflow-team:${runId}:${teamId}`,
     { limit: 1 },
     Effect.gen(function* () {
       const previous = teamSteps.get(teamId);

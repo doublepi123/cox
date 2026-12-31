@@ -84,7 +84,12 @@ function authorizedModels(role: TaskRole, member: TaskParticipant, managed: bool
 }
 
 function validRecipe(data: KnowledgeSnapshot, team: TaskTeamInput) {
-  if (team.experience !== undefined) return false;
+  if (
+    team.experience !== undefined ||
+    team.teamScope !== undefined ||
+    team.consultation !== undefined
+  )
+    return false;
   if (team.team) {
     const profile = [...(data.teams ?? []), ...(data.globalTeams ?? [])].find(
       (t) => t.id === team.team?.id,
@@ -97,6 +102,8 @@ function validRecipe(data: KnowledgeSnapshot, team: TaskTeamInput) {
       profile.strategy === team.team.strategy &&
       profile.isDefault === team.team.isDefault &&
       profile.nativeParallel === team.team.nativeParallel &&
+      profile.maxActiveTasks === team.team.maxActiveTasks &&
+      profile.workerLimit === team.team.workerLimit &&
       profile.leadId === team.team.leadId &&
       profile.leadId === (team.lead?.id ?? null) &&
       !team.lead?.assignment &&
@@ -185,6 +192,11 @@ export function taskTeamReady(
     task.done ||
     task.task?.archivedAt ||
     task.task?.submittedAt ||
+    (team.team &&
+      task.task?.ownerTeamId &&
+      task.task.ownerTeamId !== team.team.id &&
+      !task.task.collaboratorTeamIds?.includes(team.team.id)) ||
+    (task.task?.runs?.length ?? 0) >= 200 ||
     task.title !== team.title ||
     (task.task?.attachments?.length ?? 0) !== (team.attachmentIds?.length ?? 0) ||
     team.attachmentIds?.some((id, index) => task.task?.attachments?.[index]?.id !== id) ||

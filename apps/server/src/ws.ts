@@ -36,6 +36,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
@@ -302,6 +303,7 @@ import {
   prepareTaskAttachments,
   readAgentDirectory,
   readKnowledge,
+  recordTeamRun,
   readPendingReviews,
   readTaskList,
   resolveTaskAttachment,
@@ -947,6 +949,7 @@ function projectFileFailureContext(
 }
 
 const decodeTeamRunInput = Schema.decodeUnknownOption(TaskTeamInput);
+const teamAdmissions = Semaphore.makeUnsafe(1);
 const knowledgeStoreError = (cause: unknown) =>
   new KnowledgeError({
     message: cause instanceof Error ? cause.message : "Could not access project knowledge.",
@@ -3195,19 +3198,46 @@ export const layerWsRpc = (
             : Effect.succeed({ changed: false, problems: [problem] });
         },
         [WS_METHODS.workflowsStudio]: (input) => {
-          if (input.action !== "taskTeam" && input.action !== "chatTeam")
+          if (
+            input.action !== "taskTeam" &&
+            input.action !== "chatTeam" &&
+            input.action !== "spaceTeam"
+          )
             return WorkflowStudio.workflowStudio(input);
-          const check = Effect.gen(function* () {
+          const dispatch = Effect.gen(function* () {
             const scope = yield* resolveKnowledgeScope(input.team.projectId);
             const data = yield* Effect.tryPromise({
               try: () => readKnowledge(scope),
               catch: knowledgeStoreError,
             });
-            if (!taskTeamReady(data, input.team, input.revision, input.action === "chatTeam"))
+            const profile = input.team.team;
+            const room = input.action === "spaceTeam";
+            const delivery = input.action === "taskTeam";
+            if (room && !profile)
+              return yield* new KnowledgeError({ message: "Select a team for this conversation." });
+            const entry = delivery
+              ? data.entries.find((item) => item.id === input.team.taskId)
+              : undefined;
+            const prior = room
+              ? data.teamMessages?.find((m) => m.id === input.key && m.teamId === profile?.id)
+                  ?.runId
+              : entry?.task?.runs?.find(
+                  (run) => run.dispatchKey === input.key && run.teamId === profile?.id,
+                )?.id;
+            if (prior) return { runId: prior };
+            if (!taskTeamReady(data, input.team, input.revision, !delivery))
               return yield* new KnowledgeError({
                 message: "Task or team changed. Review it again.",
               });
-            if (input.threadId) {
+            if (
+              room &&
+              ((data.teamMessages?.length ?? 0) >= 2000 ||
+                data.teamMessages?.some((m) => m.id === input.key))
+            )
+              return yield* new KnowledgeError({
+                message: "The conversation is full or this message already exists.",
+              });
+            if (input.action !== "spaceTeam" && input.threadId) {
               const origin = yield* threadManagement.getThreadShell(input.threadId).pipe(
                 Effect.tapError((cause) =>
                   Effect.logError("Could not read the team dispatch thread.", cause),
@@ -3242,16 +3272,50 @@ export const layerWsRpc = (
             for (const role of [...input.team.participants, input.team.lead]) {
               if (role) yield* checkRoleCapacity(scope.projectId, data, role.id);
             }
-            return teamExperience(data, input.team);
+            const last = entry?.task?.runs?.findLast(
+              (row) => row.dispatchKey && row.teamId === profile?.id,
+            );
+            if (last) {
+              const detail = yield* workflows
+                .get(last.id)
+                .pipe(Effect.mapError(knowledgeStoreError));
+              if (!detail.run.endedAt)
+                return yield* new KnowledgeError({
+                  message: "This team is already working on this task.",
+                });
+            }
+            const experience = teamExperience(data, input.team);
+            const team: TaskTeamInput = {
+              ...input.team,
+              ...(experience ? { experience } : {}),
+              ...(profile
+                ? { teamScope: data.teams?.some((t) => t.id === profile.id) ? "project" : "global" }
+                : {}),
+              ...(!delivery ? { consultation: true } : {}),
+            };
+            const started = yield* WorkflowStudio.workflowStudio({ ...input, team });
+            const runId = started.runId;
+            if (runId && (room || delivery)) {
+              yield* Effect.tryPromise({
+                try: () =>
+                  recordTeamRun(
+                    scope,
+                    team,
+                    input.key,
+                    runId,
+                    room,
+                    input.action === "spaceTeam" ? input.displayText : undefined,
+                  ),
+                catch: knowledgeStoreError,
+              });
+            }
+            return started;
           }).pipe(
             Effect.provide(knowledgeContext),
+            teamAdmissions.withPermits(1),
             Effect.mapError((error) => new WorkflowRequestError({ message: error.message })),
           );
-          return Effect.flatMap(check, (experience) =>
-            WorkflowStudio.workflowStudio(
-              experience ? { ...input, team: { ...input.team, experience } } : input,
-            ),
-          );
+          return dispatch;
         },
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
           Stream.unwrap(
@@ -4035,6 +4099,15 @@ export const layerWsRpc = (
           Effect.gen(function* () {
             const scope = yield* resolveKnowledgeScope(projectId);
             yield* validateKnowledgeChange(scope.projectId, change);
+            if (
+              (change.type === "teamMessage" && change.message.runId) ||
+              (change.type === "task" &&
+                change.action === "run" &&
+                (change.dispatchKey || change.teamId))
+            )
+              return yield* new KnowledgeError({
+                message: "Execution metadata is assigned by the server.",
+              });
             if (change.type === "create" && change.fromTeamRun) {
               const { runId, taskId } = change.fromTeamRun;
               const detail = yield* workflows.get(runId).pipe(Effect.mapError(knowledgeStoreError));

@@ -4,6 +4,7 @@ import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { checkOptions } from "./options.ts";
+import { teamCapacity } from "./TeamCapacity.ts";
 import { RunContext, step, stop, within } from "./workflow.ts";
 import { agent, type AgentOptions, SingleAgentTurn } from "./workflowAgent.ts";
 import { WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
@@ -37,14 +38,14 @@ export const teamRoster = Effect.fnUntraced(function* (directory: AgentDirectory
     }
     roster.push({ role, assignment: member.assignment });
   }
-  return { team, roster };
+  return { team, roster, teamScope: local.length ? ("project" as const) : ("global" as const) };
 });
 
 export const resolveTeamRole = Effect.fnUntraced(function* (
   directory: AgentDirectory,
   { teamId, roleId, specialty }: Selection,
 ) {
-  const { team, roster } = yield* teamRoster(directory, teamId);
+  const { team, roster, teamScope } = yield* teamRoster(directory, teamId);
   const matches = roster.filter(({ role }) =>
     roleId !== undefined ? role.id === roleId : role.specialty === specialty,
   );
@@ -58,7 +59,7 @@ export const resolveTeamRole = Effect.fnUntraced(function* (
       `${role.name} needs a model, no extra worktree and no individual budget.`,
     );
   }
-  return { role, model: role.model, assignment, team };
+  return { role, model: role.model, assignment, team, teamScope };
 });
 
 const binding = Schema.Struct({
@@ -68,6 +69,9 @@ const binding = Schema.Struct({
   concurrency: Schema.Number,
   parallelism: Schema.Number,
   maxSteps: Schema.Number,
+  teamScope: Schema.optionalKey(Schema.Literals(["project", "global"])),
+  maxActiveTasks: Schema.optionalKey(Schema.Number),
+  workerLimit: Schema.optionalKey(Schema.Number),
 });
 
 export const teamAgent = Effect.fn("workflow.teamAgent")(function* <A = string, I = string>(
@@ -96,7 +100,7 @@ export const teamAgent = Effect.fn("workflow.teamAgent")(function* <A = string, 
     { returns: binding },
     Effect.gen(function* () {
       const current = yield* directory(projectId);
-      const { role, team } = yield* resolveTeamRole(current.directory, selection);
+      const { role, team, teamScope } = yield* resolveTeamRole(current.directory, selection);
       return {
         revision: current.directory.revision,
         workspaceRoot: current.workspaceRoot,
@@ -104,6 +108,9 @@ export const teamAgent = Effect.fn("workflow.teamAgent")(function* <A = string, 
         concurrency: role.concurrency,
         parallelism: team.strategy === "sequence" || team.maxCostUsd ? 1 : team.parallelism,
         maxSteps: team.maxSteps,
+        teamScope,
+        maxActiveTasks: team.maxActiveTasks ?? 2,
+        workerLimit: team.workerLimit ?? 6,
       };
     }),
   );
@@ -155,23 +162,21 @@ export const teamAgent = Effect.fn("workflow.teamAgent")(function* <A = string, 
       });
     }),
   });
+  const capacity = teamCapacity(projectId, plan.teamScope, { ...plan, id: teamId });
+  const work = agent
+    .try<A, I>(name, {
+      brief,
+      ...(returns === undefined ? {} : { returns }),
+      ...(timeout === undefined ? {} : { timeout }),
+    })
+    .pipe(
+      Effect.provideService(WorkflowAgents, guarded),
+      Effect.provideService(SingleAgentTurn, true),
+    );
   const result = yield* within(
-    `workflow-team:${projectId}:${teamId}`,
+    `workflow-team:${runId}:${teamId}`,
     { limit: plan.parallelism },
-    within(
-      `task-role:${projectId}:${plan.roleId}`,
-      { limit: plan.concurrency },
-      agent
-        .try<A, I>(name, {
-          brief,
-          ...(returns === undefined ? {} : { returns }),
-          ...(timeout === undefined ? {} : { timeout }),
-        })
-        .pipe(
-          Effect.provideService(WorkflowAgents, guarded),
-          Effect.provideService(SingleAgentTurn, true),
-        ),
-    ),
+    capacity.task(capacity.worker(plan.roleId, plan.concurrency, work)),
   );
   if (result.outcome === "failed") return yield* stop(result.reason);
   return { value: result.value, thread: result.thread };

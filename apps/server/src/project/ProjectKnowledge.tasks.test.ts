@@ -21,6 +21,7 @@ import {
   readKnowledge,
   readPendingReviews,
   readTaskList,
+  recordTeamRun,
   resolveTaskAttachment,
   writeAgentDirectory,
   writeKnowledge,
@@ -549,6 +550,40 @@ describe("project todo task authorization and dependencies", () => {
     const bound = { ...run, taskId: task.id };
     expect(taskTeamReady(created, bound, created.revision)).toBe(true);
     expect(taskTeamReady(created, bound, created.revision, true)).toBe(false);
+    const reviewer = { ...bound, team: data.teams?.[0] ?? team };
+    expect(taskTeamReady(created, reviewer, created.revision)).toBe(false);
+    const invite = {
+      type: "task",
+      id: task.id,
+      action: "collaborators",
+      teamIds: [team.id],
+    } as const;
+    await expect(save(scope, { ...invite, teamIds: [other.id] })).rejects.toThrow("distinct teams");
+    await expect(save(scope, invite, "agent")).rejects.toThrow("denied");
+    const paired = await save(scope, invite);
+    expect(taskTeamReady(paired, reviewer, paired.revision)).toBe(true);
+    expect((await readTaskList(scope))[0]?.task).toMatchObject({
+      ownerTeamId: other.id,
+      collaboratorTeamIds: [team.id],
+    });
+    const key = "9200f300-5b7e-4c59-b71a-1066ee831df6";
+    const first = await recordTeamRun(scope, reviewer, key, "run-review", false);
+    expect((await recordTeamRun(scope, reviewer, key, "run-review", false)).revision).toBe(
+      first.revision,
+    );
+    await expect(recordTeamRun(scope, reviewer, key, "new-run", false)).rejects.toThrow(
+      "already linked",
+    );
+    const asked = await recordTeamRun(scope, run, run.taskId, "consultation", true, "Question");
+    expect(asked.teamMessages).toMatchObject([
+      { text: "Question", teamId: other.id, runId: "consultation" },
+    ]);
+    expect(
+      (await recordTeamRun(scope, run, run.taskId, "consultation", true, "Question")).revision,
+    ).toBe(asked.revision);
+    expect(find(asked, "Repair").task?.runs).toMatchObject([
+      { id: "run-review", teamId: team.id, dispatchKey: key },
+    ]);
     const reassigned = await save(scope, {
       type: "task",
       action: "owner",
@@ -556,6 +591,7 @@ describe("project todo task authorization and dependencies", () => {
       roleId: role.id,
     });
     expect(find(reassigned, "Repair").task?.ownerTeamId).toBeUndefined();
+    expect(find(reassigned, "Repair").task?.collaboratorTeamIds).toBeUndefined();
     expect((await readTaskList(scope))[0]?.owner).toBe(role.name);
     await expect(
       save(scope, {
@@ -570,6 +606,10 @@ describe("project todo task authorization and dependencies", () => {
       { parallelism: 3 },
       { maxSteps: 20 },
       { team: { ...other, nativeParallel: true } },
+      { team: { ...other, workerLimit: 16 } },
+      { team: { ...other, maxActiveTasks: 8 } },
+      { teamScope: "global" as const },
+      { consultation: true },
       { participants: run.participants.map((p) => ({ ...p, assignment: "Unapproved" })) },
     ])
       expect(taskTeamReady(data, { ...run, ...change }, data.revision, true)).toBe(false);
@@ -577,6 +617,29 @@ describe("project todo task authorization and dependencies", () => {
     expect((await readKnowledge(scope)).taskRoles).toEqual([role]);
     const stale = await readKnowledge(scope);
     expect(taskTeamReady(stale, run, stale.revision, true)).toBe(false);
+  });
+
+  it("replays a confirmed delivery after a lost response without changing acceptance or creating a second task", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const revision = (await readKnowledge(scope)).revision;
+    const change = {
+      type: "create",
+      fields: { kind: "todo", title: "Ship", body: "Verify" },
+      requestId: "4dcd3162-81f4-4f34-a923-cc7d53ad79fc",
+      requireAcceptance: true,
+    } as const;
+    await expect(save(scope, change, "agent")).rejects.toThrow();
+    const dispatch = () => writeKnowledge(scope, revision, change, "user");
+    const [first, second] = await Promise.all([dispatch(), dispatch()]);
+    expect(second.revision).toBe(first.revision);
+    expect(second.entries).toMatchObject([
+      { task: { requestId: change.requestId, acceptance: "user" } },
+    ]);
+    await expect(save(scope, { ...change, requireAcceptance: false })).rejects.toThrow(
+      "already used",
+    );
   });
 
   it("converts a temporary run in one write and refuses duplicate or agent-origin conversions", async ({
@@ -630,7 +693,24 @@ describe("project todo task authorization and dependencies", () => {
       revision: (await readAgentDirectory(stateDir)).revision,
       change: { type: "saveTeam", team, roles: [role] },
     });
-    await save(scope, { type: "create", fields: { kind: "todo", title: "Check" } });
+    const created = await save(scope, {
+      type: "create",
+      fields: { kind: "todo", title: "Check" },
+      ownerTeamId: team.id,
+    });
+    const taskId = find(created, "Check").id;
+    const message = {
+      id: "9200f300-5b7e-4c59-b71a-1066ee831df6",
+      teamId: team.id,
+      kind: "task",
+      text: "Check this",
+      taskId,
+    } as const;
+    await expect(save(scope, { type: "teamMessage", message }, "agent")).rejects.toThrow("denied");
+    await save(scope, { type: "teamMessage", message });
+    const other = { ...scope, projectId: ProjectId.make("project:second") };
+    expect((await readKnowledge(other)).teamMessages).toBeUndefined();
+    await expect(save(other, { type: "teamMessage", message })).rejects.toThrow("unavailable");
     const local = { ...team, id: "f80f224d-341e-485f-b80c-ea06f9cb1fdf" };
     await writeAgentDirectory(
       stateDir,
@@ -648,6 +728,10 @@ describe("project todo task authorization and dependencies", () => {
       change: { type: "removeTeam", teamId: team.id },
     });
     expect((await readKnowledge(scope)).globalTeams).toBeUndefined();
+    const orphaned = await readKnowledge(scope);
+    expect(find(orphaned, "Check").task?.ownerTeamId).toBeUndefined();
+    expect(orphaned.teamMessages).toMatchObject([message]);
+    expect((await save(scope, { type: "delete", id: taskId })).teamMessages).toEqual([]);
     await expect(
       writeAgentDirectory(stateDir, {
         scope: "global",

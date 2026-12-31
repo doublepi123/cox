@@ -450,6 +450,15 @@ export type WorkflowStudioResult = typeof WorkflowStudioResult.Type;
 
 export const WorkflowStudioInput = Schema.Union([
   Schema.Struct({
+    action: Schema.Literal("spaceTeam"),
+    key: Schema.String.check(Schema.isUUID()),
+    displayText: Schema.optionalKey(
+      Schema.String.check(Schema.isMaxLength(16_000), Schema.isPattern(/\S/)),
+    ),
+    team: TaskTeamInput,
+    revision: Schema.String,
+  }),
+  Schema.Struct({
     action: Schema.Literal("chatTeam"),
     key: Schema.String.check(Schema.isUUID()),
     threadId: ThreadId,
