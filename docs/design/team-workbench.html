@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>研发团队 · 交办与验收交互稿</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ink: var(--foreground, light-dark(#1c2535, #f1f3f7));
+  --paper: var(--background, light-dark(#fff, #111318));
+  --dim: color-mix(in srgb, var(--ink) 74%, var(--paper));
+  --line: var(--border, light-dark(#dbe2ec, #343a44));
+  --wash: color-mix(in srgb, var(--ink) 5%, var(--paper));
+  --blue: var(--primary, light-dark(#1b50c8, #92b8ff));
+  --link: color-mix(in srgb, var(--blue) 50%, var(--ink));
+  --wait: color-mix(in srgb, var(--warning, light-dark(#a05200, #f8bc67)) 56%, var(--ink));
+  --ok: color-mix(in srgb, var(--success, light-dark(#137459, #68cfac)) 57%, var(--ink));
+  --round: var(--radius, 10px);
+  font: 15px/1.6 var(--font-sans, system-ui, sans-serif);
+  color: var(--ink);
+  scrollbar-color: var(--dim) var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+* { box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+::selection { color: var(--paper); background: var(--ink); }
+body { margin: 0 auto; max-width: 1050px; }
+button, textarea, summary { color: inherit; font: inherit; border-radius: var(--round); }
+button, summary { padding: 8px 12px; background: none; border: 0; min-height: 44px; cursor: pointer; font-weight: 550; }
+button:hover, summary:hover { background: var(--wash); }
+button:active, summary:active { background: var(--line); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+button.primary { background: var(--blue); color: var(--primary-foreground, light-dark(white, #081832)); padding-inline: 18px; }
+button.primary:hover { filter: brightness(.93); }
+button.primary:active { filter: brightness(.86); }
+button.outline { box-shadow: inset 0 0 0 1px var(--dim); }
+button:disabled { cursor: not-allowed; color: var(--dim); background: var(--wash); }
+header, footer, .actions, .tools, .row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+header, footer { justify-content: space-between; padding-block: 10px; }
+header { border-bottom: 1px solid var(--line); }
+footer { border-top: 1px solid var(--line); color: var(--dim); font-size: 14px; }
+header strong { font-size: 17px; }
+header span { color: var(--dim); margin-inline-end: 8px; }
+.tools { color: var(--link); }
+main { display: grid; grid-template-columns: clamp(222px, 32%, 308px) minmax(0, 1fr); }
+nav { padding: 18px 14px 26px 0; border-inline-end: 1px solid var(--line); }
+nav > div + div { margin-top: 24px; }
+nav p { font-size: 14px; font-weight: 600; color: var(--dim); margin: 0 0 8px 12px; }
+nav button { display: grid; grid-template-columns: 18px 1fr; gap: 2px 9px; text-align: start; width: 100%; padding: 11px 10px; }
+nav small { grid-column: 2; color: var(--dim); font-weight: 400; font-size: 14px; }
+nav button[aria-current] { background: color-mix(in srgb, var(--blue) 10%, var(--paper)); color: var(--link); }
+nav button[aria-current] small { color: var(--link); }
+svg { width: 18px; height: 18px; margin-block-start: 3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.decision { color: var(--wait); }
+.review, .running { color: var(--link); }
+.done { color: var(--ok); }
+article { padding: 25px clamp(14px, 3vw, 42px) 32px; }
+h1 { font-size: 23px; line-height: 1.35; margin: 0 0 6px; text-wrap: balance; }
+h1:focus-visible { border-radius: 3px; }
+p { margin: 0; text-wrap: pretty; }
+.meta, .hint, .row span { font-size: 14px; color: var(--dim); }
+.meta b { padding-inline-end: 8px; }
+.lead { margin-block: 24px; }
+.lead b, label { display: block; margin-bottom: 6px; font-weight: 600; }
+.row { padding-block: 11px; border-top: 1px solid var(--line); justify-content: space-between; }
+.row b { font-weight: 550; }
+.row span { margin-inline-start: auto; }
+.actions { margin-top: 22px; justify-content: flex-end; }
+.actions + .hint { margin-top: 12px; text-align: end; }
+summary { padding-inline: 0; color: var(--link); }
+details { border-top: 1px solid var(--line); padding-block: 6px; }
+details p, blockquote { background: var(--wash); border-radius: var(--round); padding: 16px; margin: 0; white-space: pre-wrap; }
+textarea { padding: 12px; border: 1px solid var(--dim); background: var(--paper); caret-color: var(--link); width: 100%; resize: vertical; }
+textarea::placeholder { color: var(--dim); }
+#digest button { display: block; width: 100%; text-align: start; padding-inline: 0; color: var(--link); }
+#back { display: none; }
+@media(max-width: 659px) {
+  :root { font-size: 17px; }
+  main { display: block; }
+  article, main[data-detail] nav { display: none; }
+  main[data-detail] article, #back { display: block; }
+  header, footer { padding-inline: 12px; }
+  nav { border: 0; padding-inline: 4px; }
+  nav button { padding-block: 12px; }
+  nav small, nav p, .meta, .row span, .hint, footer, header button { font-size: 15px; }
+  header span { display: block; font-size: 14px; margin: 0; }
+  header button { padding-inline: 9px; }
+  article { padding: 0 14px 22px; }
+  #back { margin: 4px 0 12px; padding-inline: 0 12px; color: var(--link); }
+  .actions { justify-content: start; }
+  .actions + .hint { text-align: start; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div><span>CoxLab</span><strong>研发团队</strong></div>
+  <div class="tools"><button data-open="chat">团队对话</button><button class="outline" data-open="draft">交办</button></div>
+</header>
+<main>
+  <nav aria-label="团队工作">
+    <div id="ask"><p>等我处理</p>
+      <button data-open="port"><svg class="decision" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 6v5m0 3h.01"/></svg><span>同步上游改动</span><small>中断 · 是否再试一次？</small></button>
+      <button data-open="layout"><svg class="review" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="2" width="14" height="16" rx="3"/><path d="m6.5 10 2.5 2.5 4.5-5"/></svg><span>修复团队页遮挡</span><small>待验收 · 有一项未覆盖</small></button>
+      <button data-open="flow"><svg class="decision" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M7 8a3 3 0 1 1 4 3l-1 1m0 2.5h.01"/></svg><span>检查新版本兼容性</span><small>未启动 · 需确认范围</small></button>
+    </div>
+    <div id="active"><p>团队在做</p>
+      <button data-open="titles"><svg class="running" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2a8 8 0 1 1-8 8M2.7 6.6l.1-.2M5.8 3.2l.2-.1"/></svg><span>统一任务标题</span><small>执行中 · 核对历史记录</small></button>
+      <button data-open="usage"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 2"/></svg><span>核对用量明细</span><small>排队中 · 等测试岗位空闲</small></button>
+    </div>
+    <div id="later" hidden><p>待安排</p></div>
+    <div id="closed" hidden><p>已验收</p></div>
+  </nav>
+  <article aria-live="polite" aria-atomic="true">
+    <button id="back" data-open="list">‹ 返回队列</button>
+    <section id="port">
+      <h1 tabindex="-1">同步上游改动</h1>
+      <p class="meta"><b class="decision">等你决定</b>技术负责人 · 第 1 轮</p>
+      <div class="lead"><b>只剩浏览器验证没跑完</b><p>测试环境中途断开，现已恢复。约定的自动重试次数已用完，再试一次会额外消耗额度。</p></div>
+      <div class="row"><b>代码移植</b><span>已保留 · 4 个文件</span></div>
+      <div class="row"><b>单元测试</b><span>已通过 · 不重跑</span></div>
+      <div class="row"><b>浏览器验证</b><span>中断 · 可重试</span></div>
+      <details><summary>中断记录与影响范围</summary><p>验证第 2 次启动时，测试机连接中断。工作目录和代码版本未变。下游报告尚未生成，验证完成后接着汇总。</p></details>
+      <div class="actions"><button class="primary" id="retry">只重试受阻步骤</button></div>
+      <p class="hint">仅追加一次验证，不合入、不推送、不发布。</p>
+    </section>
+    <section id="layout" hidden>
+      <h1 tabindex="-1">修复团队页遮挡</h1>
+      <p class="meta"><b class="review">待验收</b>测试工程师 · 第 1 轮</p>
+      <div class="lead"><b>底栏不再盖住最后一条任务</b><p>已把底栏移出滚动区。390px 和桌面通过；还没有 320px 窄屏证据。</p></div>
+      <details><summary>查看改动与验证证据</summary><p>布局改动：列表独立滚动，底栏单独占一行。<br>390px：滚到底，最后一项可点。<br>1440px：列表切换后选中项保留。<br>320px：未执行。</p></details>
+      <div class="actions"><button data-open="return">退回修改</button><button class="primary" id="accept">验收通过</button></div>
+      <p class="hint">只接受这版结果，不发布。</p>
+    </section>
+    <section id="return" hidden>
+      <h1 tabindex="-1">退回修改</h1><p class="meta">修复团队页遮挡 · 第 1 轮</p>
+      <div class="lead"><label for="reason">还差什么？</label><textarea id="reason" rows="3" placeholder="例如：补窄屏用例"></textarea></div>
+      <p>保留上一轮改动和证据。退回后不自动运行。</p>
+      <div class="actions"><button data-open="layout">取消</button><button class="primary" id="sendBack" disabled>确认退回</button></div>
+    </section>
+    <section id="flow" hidden>
+      <h1 tabindex="-1">检查新版本兼容性</h1>
+      <p class="meta"><b class="decision">未启动</b>等你确认执行范围</p>
+      <div class="lead"><b>找到了已信任的流程，还没运行</b><p>负责人建议使用「兼容性检查」。它支持验证和发布，这次只申请在隔离目录验证。</p></div>
+      <details><summary>核对本次授权</summary><p>CoxLab · 兼容性检查 v3 · 目标为最新稳定版。只验证一次，可能产生费用。不合入、不推送、不发布。</p></details>
+      <div class="actions"><button class="primary" id="permit">仅授权验证</button></div>
+    </section>
+    <section id="titles" hidden>
+      <h1 tabindex="-1">统一任务标题</h1><p class="meta">执行中 · 开发工程师</p>
+      <div class="lead"><b>正在核对历史记录</b><p>列表和详情已改用同一标题。正在检查没有生成标题的旧任务，原始需求会保留。</p></div>
+      <details><summary>展开当前分工</summary><p>开发工程师核对旧任务，完成后由代码审查员检查搜索和归档。</p></details>
+    </section>
+    <section id="usage" hidden>
+      <h1 tabindex="-1">核对用量明细</h1><p class="meta">排队中 · 测试工程师</p>
+      <div class="lead"><b>等测试岗位空闲</b><p>同一岗位的并发已满。空出名额后团队会自动开始，无需再次交办。</p></div>
+    </section>
+    <section id="chat" hidden>
+      <h1 tabindex="-1">团队对话</h1><p class="meta">仅限 CoxLab · 本次演示</p>
+      <div class="lead"><b>技术负责人 · 等你决定</b><div id="digest"></div></div>
+      <p class="hint">上次讨论</p><blockquote>手机登录页的提交按钮被键盘挡住了。修好后要补上回归测试。</blockquote>
+      <div class="actions"><button class="primary" id="fromChat">把讨论交给团队</button></div>
+    </section>
+    <section id="draft" hidden>
+      <h1 tabindex="-1">交办一件事</h1><p class="meta">CoxLab · 研发团队 · 由我验收</p>
+      <div class="lead"><label for="brief">只发送下方内容</label><textarea id="brief" rows="3">先修复手机登录页遮挡，再补回归测试，然后给我验收</textarea></div>
+      <p><strong>1 项交付</strong>　负责人安排步骤，验证后交给你验收。</p>
+      <p class="hint">可改项目文件并测试，可能产生费用。不推送、不发布。</p>
+      <details><summary>检查共享内容与调用上限</summary><p>只发上面这段文字，不附带其他对话和附件。最多 16 次调用，不合入代码。</p></details>
+      <div class="actions"><button id="cancel">取消</button><button class="primary" id="confirm">确认交办</button></div>
+    </section>
+  </article>
+</main>
+<footer><span>交互样稿 · 不会启动代理</span><button id="reset">重置示例</button></footer>
+<script>
+  const byId = id => document.getElementById(id);
+  const main = document.querySelector("main");
+  const panes = document.querySelector("article");
+  const nav = document.querySelector("nav");
+  const entry = id => nav.querySelector(`[data-open="${id}"]`);
+  let current = "port", previous = "port", ticket = 0;
+  function openPane(id, move = true) {
+    const list = id === "list";
+    if (id === "draft" && current !== "draft") previous = getComputedStyle(panes).display === "none" ? "list" : current;
+    if (!list) current = id;
+    for (const panel of panes.querySelectorAll("section")) panel.hidden = panel.id !== current;
+    for (const button of nav.querySelectorAll("button")) {
+      if (button.dataset.open === current) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    }
+    if (id === "chat") {
+      const decisions = [...byId("ask").querySelectorAll("button")].map(el => {
+        const link = document.createElement("button");
+        link.dataset.open = el.dataset.open;
+        link.textContent = `${el.querySelector("span").textContent} · ${el.querySelector("small").textContent.split(" · ")[0]}`;
+        return link;
+      });
+      byId("digest").replaceChildren(...(decisions.length ? decisions : ["暂时没有需要你处理的工作。"]));
+    }
+    if (move) {
+      main.toggleAttribute("data-detail", !list);
+      const target = list ? entry(current) || nav.querySelector("button") : byId(id).querySelector("h1");
+      target.focus({preventScroll:true});
+      window.scrollTo(0, 0);
+    }
+  }
+  function update(id, group, status, message) {
+    const button = entry(id);
+    const panel = byId(id);
+    button.querySelector("small").textContent = status;
+    const icon = button.querySelector("svg");
+    icon.setAttribute("class", group === "closed" ? "done" : "running");
+    icon.querySelector("path").setAttribute("d", group === "closed" ? "m6 10 3 3 5-6" : "M10 5v5l3 2");
+    byId(group).append(button);
+    for (const list of nav.children) list.hidden = !list.querySelector("button");
+    panel.querySelector(".meta").textContent = status;
+    panel.querySelector(".lead").textContent = message;
+    for (const item of panel.querySelectorAll(".actions,.hint,.row")) item.remove();
+    openPane(id);
+  }
+  document.addEventListener("click", event => {
+    const button = event.target.closest("button[data-open]");
+    if (button) openPane(button.dataset.open);
+  });
+  byId("cancel").onclick = () => openPane(previous);
+  byId("fromChat").onclick = () => {
+    if (!byId("brief").value.trim()) byId("brief").value = byId("brief").defaultValue;
+    byId("confirm").disabled = false;
+    openPane("draft");
+  };
+  byId("brief").oninput = () => byId("confirm").disabled = !byId("brief").value.trim();
+  byId("confirm").onclick = () => {
+    const request = byId("brief").value.trim();
+    if (!request) return;
+    const id = `job-${++ticket}`;
+    const title = request === byId("brief").defaultValue ? "修复手机登录页遮挡" : request;
+    const button = entry("usage").cloneNode(true);
+    button.dataset.open = id;
+    button.querySelector("span").textContent = title;
+    byId("active").append(button);
+    const panel = document.createElement("section");
+    panel.id = id;
+    panel.innerHTML = '<h1 tabindex="-1"></h1><p class="meta"></p><div class="lead"></div><details><summary>查看原始交办</summary><p></p></details>';
+    panel.querySelector("h1").textContent = title;
+    panel.querySelector("details p").textContent = request;
+    panes.append(panel);
+    byId("brief").value = "";
+    byId("confirm").disabled = true;
+    update(id, "active", "进行中 · 技术负责人", "已接单。负责人正在安排分工。实施和测试归在同一项下，交付时只需验收一次。");
+  };
+  byId("retry").onclick = () => update("port", "active", "进行中 · 浏览器验证", "已保留代码和单元测试结果。测试工程师只重试浏览器验证，完成后再汇总。");
+  byId("permit").onclick = () => {
+    update("flow", "active", "已授权 · 等待回执", "已请求验证，还没有收到启动回执。负责人会核对状态，无需重新交办。");
+    const receipt = document.createElement("button");
+    receipt.textContent = "模拟收到启动回执";
+    receipt.className = "outline";
+    receipt.onclick = () => {
+      receipt.remove();
+      update("flow", "active", "进行中 · 仅验证", "已收到「兼容性检查」的启动回执。负责人跟进检查结果，不执行发布。");
+    };
+    byId("flow").append(receipt);
+  };
+  byId("accept").onclick = () => update("layout", "closed", "已验收 · 第 1 轮", "你已接受本轮结果。未合入、未发布。");
+  byId("reason").oninput = () => byId("sendBack").disabled = !byId("reason").value.trim();
+  byId("sendBack").onclick = () => {
+    const reason = byId("reason").value.trim();
+    if (!reason) return;
+    update("layout", "later", "已退回 · 未启动返工", `第 1 轮意见：${reason}`);
+    const start = document.createElement("button");
+    start.className = "primary";
+    start.textContent = "按原范围启动第 2 轮";
+    start.onclick = () => {
+      start.remove();
+      update("layout", "active", "进行中 · 第 2 轮", `沿用上轮改动，按意见返工：${reason}`);
+    };
+    byId("layout").append(start);
+  };
+  byId("reset").onclick = () => location.reload();
+  openPane(current, false);
+</script>
+</body>
+</html>
