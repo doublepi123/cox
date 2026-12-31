@@ -1033,6 +1033,7 @@ function applyChange(
       change.type === "teamMessage" ||
       change.type === "pin" ||
       change.type === "task" ||
+      change.type === "archiveCompleted" ||
       change.type === "sharePlan")
   ) {
     throw new KnowledgeFailure("Agent project knowledge access denied.");
@@ -1078,6 +1079,17 @@ function applyChange(
       toolsEnabled: change.toolsEnabled ?? snapshot.toolsEnabled,
     };
   }
+  if (change.type === "archiveCompleted") {
+    const ids = new Set(change.ids);
+    const updated = entries.map((entry) => {
+      if (!ids.delete(entry.id)) return entry;
+      if (entry.kind !== "todo" || !entry.done || entry.task?.archivedAt)
+        throw new KnowledgeFailure("Completed tasks changed. Refresh before archiving.");
+      return { ...entry, task: { ...entry.task, archivedAt: time } };
+    });
+    if (ids.size) throw new KnowledgeFailure("Project knowledge entry not found.");
+    return { ...snapshot, entries: updated };
+  }
   if (change.type === "reorder") {
     const todos = indexEntries(entries.filter((entry) => entry.kind === "todo"));
     if (todos.size !== change.ids.length)
@@ -1098,7 +1110,7 @@ function applyChange(
   if (change.type === "create") {
     const { kind, title } = change.fields;
     if (
-      (change.requestId || change.requireAcceptance !== undefined) &&
+      (change.requestId || change.requireAcceptance !== undefined || change.manualTitle) &&
       (author !== "user" || kind !== "todo")
     )
       throw new KnowledgeFailure("Only users may configure a delivery.");
@@ -1123,9 +1135,14 @@ function applyChange(
       ...entry,
       ...change.fields,
       title: title.trim(),
-      ...(change.attachments?.length || source || change.requestId || change.requireAcceptance
+      ...(change.attachments?.length ||
+      source ||
+      change.requestId ||
+      change.requireAcceptance ||
+      change.manualTitle
         ? {
             task: {
+              ...(change.manualTitle ? { manualTitle: true as const } : {}),
               ...(change.attachments?.length ? { attachments: change.attachments } : {}),
               ...(source
                 ? { runs: [{ id: source.runId, title: title.slice(0, 512), at: time }] }
@@ -1222,14 +1239,24 @@ function applyChange(
     throw new KnowledgeFailure("Only plans can be shared.");
   if (change.type === "update" && target.kind !== change.fields.kind)
     throw new KnowledgeFailure("Entry kind cannot change.");
+  const renamedTask =
+    change.type === "update" &&
+    target.kind === "todo" &&
+    target.title !== change.fields.title.trim();
   const patch =
     change.type === "sharePlan"
       ? { shared: change.shared }
       : {
           ...change.fields,
           title: change.fields.title.trim(),
-          ...(change.attachments
-            ? { task: { ...target.task, attachments: change.attachments } }
+          ...(change.attachments || renamedTask
+            ? {
+                task: {
+                  ...target.task,
+                  ...(change.attachments ? { attachments: change.attachments } : {}),
+                  ...(renamedTask ? { manualTitle: true as const } : {}),
+                },
+              }
             : {}),
         };
   return {
@@ -1288,7 +1315,11 @@ export function readKnowledge(scope: KnowledgeScope): Promise<KnowledgeSnapshot>
 }
 
 export async function readTaskList(scope: KnowledgeScope): Promise<readonly ProjectTaskSummary[]> {
-  const { entries, taskRoles, globalTaskRoles, teams, globalTeams } = await readKnowledge(scope);
+  return summarizeTasks(await readKnowledge(scope));
+}
+
+export function summarizeTasks(snapshot: KnowledgeSnapshot): readonly ProjectTaskSummary[] {
+  const { entries, taskRoles, globalTaskRoles, teams, globalTeams, taskTitles } = snapshot;
   const teamNames = new Map(
     [...(teams ?? []), ...(globalTeams ?? [])].map((team) => [team.id, team.name]),
   );
@@ -1301,10 +1332,13 @@ export async function readTaskList(scope: KnowledgeScope): Promise<readonly Proj
     const { archivedAt, submittedAt, executions, runs, ownerId, ownerTeamId, attachments } =
       entry.task ?? {};
     const owner = ownerTeamId ? teamNames.get(ownerTeamId) : ownerId && roles.get(ownerId);
+    const displayTitle = taskTitles?.[entry.id];
     return [
       {
         id: entry.id,
         title: entry.title,
+        ...(displayTitle ? { displayTitle } : {}),
+        ...(entry.done || archivedAt ? { revision: snapshot.revision } : {}),
         ...(owner ? { owner } : {}),
         ...(attachments?.length ? { attachmentCount: attachments.length } : {}),
         priority: entry.priority,

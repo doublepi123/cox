@@ -9541,6 +9541,11 @@ export const zh = {
   "Send to current thread": "发送到当前对话",
   "Task actions: {title}": "任务操作：{title}",
   "Clear completed": "清除已完成项",
+  "Archive completed ({count})": "归档已完成（{count}）",
+  "Archive {count} completed tasks in this view? You can restore them from Archived.":
+    "归档当前筛选下的 {count} 条已完成任务？之后可在「已存档」中恢复。",
+  "Archive {title}": "归档「{title}」",
+  "Unarchive {title}": "恢复「{title}」",
   "Could not update task.": "无法更新任务。",
   "Filter tasks": "筛选任务",
   "{done} of {total} completed": "已完成 {done}/{total} 项",

@@ -9916,6 +9916,11 @@ export const en = {
   "Send to current thread": "Send to current thread",
   "Task actions: {title}": "Task actions: {title}",
   "Clear completed": "Clear completed",
+  "Archive completed ({count})": "Archive completed ({count})",
+  "Archive {count} completed tasks in this view? You can restore them from Archived.":
+    "Archive {count} completed tasks in this view? You can restore them from Archived.",
+  "Archive {title}": "Archive {title}",
+  "Unarchive {title}": "Unarchive {title}",
   "Could not update task.": "Could not update task.",
   "Filter tasks": "Filter tasks",
   "{done} of {total} completed": "{done} of {total} completed",

@@ -17,6 +17,22 @@ export function activeLinkedRunIds(
   );
 }
 
+export function latestStoppedRuns(
+  runs: readonly WorkflowRun[],
+  histories: readonly (readonly { readonly id: string }[])[],
+) {
+  const byId = new Map(runs.map((run) => [run.runId, run]));
+  const stopped = new Set<string>();
+  for (const history of histories) {
+    const last = history.at(-1);
+    const run = last && byId.get(last.id);
+    if (run?.status !== "stopped" || !run.endedAt || run.archived) continue;
+    if (history.some(({ id }) => byId.get(id)?.endedAt === null)) continue;
+    stopped.add(run.runId);
+  }
+  return stopped;
+}
+
 export function workflowActivityStatus(
   run: WorkflowRun,
   detail: WorkflowRunDetail | undefined,
@@ -41,7 +57,7 @@ export function workflowActivityStatus(
     blockedOnThreadWait: pending.some((thread) => thread.blockedOnThreadWait),
     connectionPhase: pending.find((thread) => thread.connectionPhase)?.connectionPhase,
     runtime: {
-      status: "running",
+      status: run.status === "stopped" ? "failed" : "running",
       activeRunId: null,
       activityStartedAt: run.updatedAt,
     },

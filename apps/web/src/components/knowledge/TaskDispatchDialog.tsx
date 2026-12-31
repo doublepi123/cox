@@ -238,6 +238,7 @@ export function TaskDispatchDialog({
               type: "create",
               requestId,
               requireAcceptance,
+              ...(title?.trim() ? { manualTitle: true } : {}),
               fields: {
                 kind: "todo",
                 title:
@@ -478,7 +479,7 @@ export function TaskDispatchDialog({
           )}
           {saved ? (
             <div className="space-y-1 wrap-anywhere">
-              <h3 className="font-medium">{saved.title}</h3>
+              <h3 className="font-medium">{data.taskTitles?.[saved.id] ?? saved.title}</h3>
               {saved.body && (
                 <p className="max-h-36 overflow-auto whitespace-pre-wrap text-sm">{saved.body}</p>
               )}

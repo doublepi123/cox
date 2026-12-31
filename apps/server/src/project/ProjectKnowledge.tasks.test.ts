@@ -58,6 +58,58 @@ function find(snapshot: KnowledgeSnapshot, title: string) {
   return entry;
 }
 
+it("archives a scoped batch without deleting execution history, other tasks or dependencies", async ({
+  onTestFinished,
+}) => {
+  const { scope } = await fixture(onTestFinished);
+  const planId = find(
+    await save(scope, {
+      type: "create",
+      fields: { kind: "plan", title: "Batch", body: "# Batch" },
+    }),
+    "Batch",
+  ).id;
+  const create = (title: string, done: boolean) =>
+    save(scope, { type: "create", fields: { kind: "todo", title, done, planId } });
+  const first = find(await create("First", true), "First");
+  const second = find(await create("Second", true), "Second");
+  await create("Other team", true);
+  const open = find(
+    await save(scope, {
+      type: "create",
+      fields: { kind: "todo", title: "Next", planId, dependsOn: [first.id] },
+    }),
+    "Next",
+  );
+  await save(scope, {
+    type: "task",
+    action: "run",
+    id: first.id,
+    runId: "completed-run",
+    title: "Delivery",
+  });
+  const archive = { type: "archiveCompleted", ids: [first.id, second.id] } as const;
+  await expect(save(scope, archive, "agent")).rejects.toThrow();
+  await expect(save(scope, { ...archive, ids: [first.id, open.id] })).rejects.toThrow();
+  expect(find(await readKnowledge(scope), "First").task?.archivedAt).toBeUndefined();
+  const before = await readKnowledge(scope);
+  const data = await save(scope, archive);
+  expect(data.entries.filter((item) => item.task?.archivedAt).map((item) => item.title)).toEqual([
+    "First",
+    "Second",
+  ]);
+  expect(find(data, "Next").dependsOn).toEqual([first.id]);
+  expect(find(data, "First").task?.runs?.[0]?.id).toBe("completed-run");
+  await expect(writeKnowledge(scope, before.revision, archive, "user")).rejects.toThrow(/changed/);
+  const restored = await save(scope, {
+    type: "task",
+    id: first.id,
+    action: "archive",
+    archived: false,
+  });
+  expect(find(restored, "First")).toEqual(find(before, "First"));
+});
+
 async function filesFixture(cleanup: (fn: () => Promise<void>) => void) {
   const { scope } = await fixture(cleanup);
   const attachmentsDir = Path.join(scope.stateDir, "attachments");

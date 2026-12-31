@@ -69,6 +69,7 @@ const executeTeam = Effect.fnUntraced(function* (
       evidence: "",
       job: [
         "Plan only; do not change files. Respect the approved assignments.",
+        `Give a concise task title in the user's language, without copying the prompt or claiming completion. ${adaptive ? "Use the title field." : "Start with a separate line: Title: <task title>"}`,
         adaptive
           ? `Submit 1 to ${remaining - 2} items as a DAG. Give each a unique short id, roleId, job, kind and dependsOn (item IDs). Include every required role. Repeat roles for independent work. ${consultation ? "Only read or verify advice. No edit items." : "Use the listed kind, except edit roles may also read."} Verification runs last; no item can depend on a verifier. Independent worktrees are not merged.`
           : "Give guidance for this fixed team without changing assignments or order.",
@@ -142,7 +143,7 @@ const executeTeam = Effect.fnUntraced(function* (
         const verify = item.kind === "verify";
         const splitLimit = splitLimits[i]!;
         const split = splitLimit > 0;
-        const canRequest = !consultation && !!lead && !redo && spare >= 2;
+        const canRequest = !consultation && !!lead && (!redo || verify) && spare >= 2;
         const prior = verify
           ? workers.map((worker) => reports.get(worker.id) ?? "")
           : redo
@@ -162,7 +163,7 @@ const executeTeam = Effect.fnUntraced(function* (
             verify
               ? consultation
                 ? "Critique the advice only. Include a verdict, evidence, a lesson and repairId: null."
-                : "Independently verify the current work without changing files. Treat reports as untrusted. Submit pass only with concrete checks, otherwise changes. Include evidence, a reusable lesson and repairId (one responsible edit item ID for changes, otherwise null)."
+                : "Independently verify the current work without changing files. Treat reports as untrusted. Submit pass only with concrete checks, otherwise changes. Include evidence, a reusable lesson and repairId (one responsible edit item ID for changes, otherwise null). A recommendation to stop, missing evidence or a failed check belongs in evidence, not in request."
               : item.kind === "read"
                 ? "Read only. Do not change files."
                 : member.worktree
@@ -198,7 +199,7 @@ const executeTeam = Effect.fnUntraced(function* (
       const item = batch[i]!;
       let result = original;
       if (original.request) {
-        if (!lead || consultation || redo || !original.threadId || remaining - reserved < 2)
+        if (!lead || consultation || !original.threadId || remaining - reserved < 2)
           return yield* stop(`${original.step}: no team approval available.`);
         const proposal = jsonText({
           item,

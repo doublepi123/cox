@@ -409,6 +409,11 @@ export function TaskTeamRuns({
                 </span>
               )}
             </div>
+            {detail?.run.status === "stopped" && detail.run.detail && (
+              <p className="whitespace-pre-wrap wrap-anywhere text-warning-foreground">
+                {detail.run.detail}
+              </p>
+            )}
             {detail?.questions?.map((question) => (
               <WorkflowQuestionRow
                 key={`${question.runId}:${question.name}`}

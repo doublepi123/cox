@@ -12,6 +12,7 @@ const Item = Schema.Struct({
 });
 export type TeamItem = typeof Item.Type;
 export const TeamPlan = Schema.Struct({
+  title: Schema.optionalKey(Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(120))),
   items: Schema.Array(Item).check(Schema.isMinLength(1), Schema.isMaxLength(24)),
 });
 export const TeamActionRequest = Schema.Struct({ action: job, reason: job });

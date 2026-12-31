@@ -18,6 +18,7 @@ import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentId
 import { serverEnvironment } from "~/state/server";
 import {
   activeLinkedRunIds,
+  latestStoppedRuns,
   workflowActivityStatus,
   type TaskActivityStatus,
 } from "./taskDelivery.logic";
@@ -62,6 +63,10 @@ export function useTaskActivity(
           const live = get(serverEnvironment.workflowsLive({ environmentId, input: {} }));
           const snapshot = AsyncResult.getOrElse(live, () => null);
           const activeRuns = activeLinkedRunIds(snapshot?.runs ?? [], linkedRuns);
+          const stopped = latestStoppedRuns(
+            snapshot?.runs ?? [],
+            todos.map((todo) => todo.task?.runs ?? []),
+          );
           for (const todo of todos) {
             for (const record of todo.task?.runs ?? []) {
               if (details.has(record.id) || !activeRuns.has(record.id)) continue;
@@ -84,7 +89,7 @@ export function useTaskActivity(
             }
           }
           for (const run of snapshot?.runs ?? []) {
-            if (run.endedAt || !linkedRuns.has(run.runId)) continue;
+            if (!activeRuns.has(run.runId) && !stopped.has(run.runId)) continue;
             map.set(
               JSON.stringify(["workflow", run.runId]),
               workflowActivityStatus(

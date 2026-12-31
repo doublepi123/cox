@@ -8,6 +8,7 @@ import {
   TaskTeamInput,
   GitCommandError,
   KnowledgeError,
+  type KnowledgeSnapshot,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -48,6 +49,7 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthTerminalOperateScope,
@@ -305,11 +307,12 @@ import {
   readKnowledge,
   recordTeamRun,
   readPendingReviews,
-  readTaskList,
+  summarizeTasks,
   resolveTaskAttachment,
   writeAgentDirectory,
   writeKnowledge,
 } from "./project/ProjectKnowledge.ts";
+import { withTaskTitles } from "./project/TaskTitles.ts";
 import { maintainProject, memoryRuntimeFor } from "./project/MemoryMaintenance.ts";
 import { ModelServiceGateway } from "./modelServices/ModelServiceGateway.ts";
 import * as ModelServicePlugins from "./modelServices/plugins.ts";
@@ -1833,6 +1836,18 @@ export const layerWsRpc = (
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
+      const taskTitles = (projectId: ProjectId, snapshot: KnowledgeSnapshot) =>
+        currentSession.scopes.includes(AuthOrchestrationReadScope)
+          ? withTaskTitles(sql, projectId, snapshot)
+          : Effect.succeed(snapshot);
+      const readTaskSnapshot = (projectId: ProjectId) =>
+        resolveKnowledgeScope(projectId).pipe(
+          Effect.flatMap((scope) =>
+            Effect.tryPromise({ try: () => readKnowledge(scope), catch: knowledgeStoreError }),
+          ),
+          Effect.flatMap((snapshot) => taskTitles(projectId, snapshot)),
+          Effect.provide(knowledgeContext),
+        );
       const withMcpFailures = (
         providers: ReadonlyArray<ServerProvider>,
         failures: Effect.Success<typeof mcpSessions.startupFailures>,
@@ -4072,12 +4087,7 @@ export const layerWsRpc = (
             });
           }).pipe(Effect.provide(knowledgeContext)),
         [WS_METHODS.projectsTaskList]: ({ projectId }) =>
-          resolveKnowledgeScope(projectId).pipe(
-            Effect.flatMap((scope) =>
-              Effect.tryPromise({ try: () => readTaskList(scope), catch: knowledgeStoreError }),
-            ),
-            Effect.provide(knowledgeContext),
-          ),
+          readTaskSnapshot(projectId).pipe(Effect.map(summarizeTasks)),
         [WS_METHODS.projectsPrepareTaskAttachments]: ({ projectId, taskId, attachmentIds }) =>
           resolveKnowledgeScope(projectId).pipe(
             Effect.flatMap((scope) =>
@@ -4088,14 +4098,7 @@ export const layerWsRpc = (
             ),
             Effect.provide(knowledgeContext),
           ),
-        [WS_METHODS.projectsKnowledgeRead]: ({ projectId }) =>
-          Effect.gen(function* () {
-            const scope = yield* resolveKnowledgeScope(projectId);
-            return yield* Effect.tryPromise({
-              try: () => readKnowledge(scope),
-              catch: knowledgeStoreError,
-            });
-          }).pipe(Effect.provide(knowledgeContext)),
+        [WS_METHODS.projectsKnowledgeRead]: ({ projectId }) => readTaskSnapshot(projectId),
         [WS_METHODS.projectsKnowledgeWrite]: ({ projectId, revision, change }) =>
           Effect.gen(function* () {
             const scope = yield* resolveKnowledgeScope(projectId);
@@ -4159,10 +4162,11 @@ export const layerWsRpc = (
                 }
               }
             }
-            return yield* Effect.tryPromise({
+            const saved = yield* Effect.tryPromise({
               try: () => writeKnowledge(scope, revision, change, "user", verifiedRun),
               catch: knowledgeStoreError,
             });
+            return yield* taskTitles(projectId, saved);
           }).pipe(Effect.provide(knowledgeContext)),
         [WS_METHODS.projectsEnsureScratch]: () =>
           managedFolders.ensureScratchProject.pipe(

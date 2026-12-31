@@ -6,8 +6,10 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import type { TodoBoardThreadStatus } from "./todoBoard.logic";
+import { taskStatus } from "./taskFilters";
 import {
   activeLinkedRunIds,
+  latestStoppedRuns,
   taskDeliveryProgress,
   taskDeliveryReceipt,
   taskDeliveryStepName,
@@ -74,6 +76,24 @@ it("selects only live runs linked to visible tasks for detail loads", () => {
     linked,
   );
   expect([...selected]).toEqual(["live"]);
+});
+
+it("keeps a stopped handoff out of Ready until it is archived or superseded", () => {
+  const stopped = { ...run, status: "stopped", endedAt: at } as const;
+  const current = [{ id: run.runId }];
+  expect([...latestStoppedRuns([stopped], [current])]).toEqual([run.runId]);
+  expect(
+    taskStatus({ done: false, task: {} }, [workflowActivityStatus(stopped, undefined, [], [])], []),
+  ).toBe("actionRequired");
+  expect(latestStoppedRuns([{ ...stopped, archived: true }], [current]).size).toBe(0);
+  const retried = [...current, { id: "retry" }];
+  expect(latestStoppedRuns([stopped, { ...run, runId: "retry" }], [retried]).size).toBe(0);
+  expect(
+    latestStoppedRuns(
+      [stopped, { ...run, runId: "retry", status: "completed", endedAt: at }],
+      [retried],
+    ).size,
+  ).toBe(0);
 });
 
 it("combines real step approvals and questions with workflow queue state", () => {

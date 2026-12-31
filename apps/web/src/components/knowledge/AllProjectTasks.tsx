@@ -2,8 +2,8 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { KanbanIcon, ListIcon, PlusIcon } from "lucide-react";
-import { useContext, useMemo } from "react";
+import { ArchiveIcon, ArchiveRestoreIcon, KanbanIcon, ListIcon, PlusIcon } from "lucide-react";
+import { useContext, useMemo, useRef, useState } from "react";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
@@ -13,6 +13,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { boardLabels } from "./TodoBoardView";
 import { columnForTask, todoBoardOrder } from "./todoBoard.logic";
 import {
+  mutateProjectKnowledge,
   projectTaskList,
   useKnowledgeReadPermission,
   useTaskWritePermission,
@@ -28,6 +29,7 @@ import {
   taskStatus,
 } from "./taskFilters";
 import { TaskMeta } from "./TaskMeta";
+import { ArchiveCompleted } from "./ArchiveCompleted";
 import { copy } from "./TeamManagerData";
 import { useTaskScroll, useTaskText } from "./taskViewState";
 
@@ -49,6 +51,9 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
   const registry = useContext(RegistryContext);
   const readable = useKnowledgeReadPermission(environmentId);
   const writable = useTaskWritePermission(environmentId);
+  const lock = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState<string[]>([]);
   const key = `cox.tasks.all.${environmentId}.${teamId ?? "all"}`;
   const [query, setQuery] = useTaskText(key);
   const [view, setView] = useLocalStorage(`${key}.layout`, "list", Layout);
@@ -110,7 +115,7 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
   const rows = tasks.flatMap((task) => {
     if (
       term &&
-      ![task.title, task.project.title, task.plan, task.owner].some((s) =>
+      ![task.displayTitle, task.title, task.project.title, task.plan, task.owner].some((s) =>
         s?.toLowerCase().includes(term),
       )
     )
@@ -121,9 +126,46 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
     if (!taskMatchesStatus(task, filter, statuses, blockers)) return [];
     const column = columnForTask(task, statuses, blockers);
     const current = taskStatus(task, statuses, blockers);
-    const status = task.task.archivedAt ? labels.archived : labels[current];
+    const status = task.task.archivedAt
+      ? labels.archived
+      : current === "actionRequired" && statuses.some((s) => s?.runtime?.status === "failed")
+        ? t("Failed")
+        : labels[current];
     return [{ task, column, status }];
   });
+  const completed = rows.filter(({ task }) => task.done && !task.task.archivedAt && task.revision);
+  const changeArchive = async (items: typeof rows, restore = false) => {
+    if (!writable || lock.current || !items.length) return;
+    lock.current = true;
+    setSaving(true);
+    setFailed([]);
+    const groups = new Map<ProjectId, typeof rows>();
+    for (const item of items) {
+      const group = groups.get(item.task.project.id);
+      if (group) group.push(item);
+      else groups.set(item.task.project.id, [item]);
+    }
+    const errors: string[] = [];
+    for (const [projectId, group] of groups) {
+      const { task } = group[0]!;
+      if (!task.revision) continue;
+      await mutateProjectKnowledge(
+        registry,
+        environmentId,
+        projectId,
+        restore
+          ? { type: "task", action: "archive", id: task.id, archived: false }
+          : { type: "archiveCompleted", ids: group.map(({ task }) => task.id) },
+        task.revision,
+      ).catch(() => {
+        errors.push(task.project.title);
+        registry.refresh(projectTaskList({ environmentId, input: { projectId } }));
+      });
+    }
+    setFailed(errors);
+    setSaving(false);
+    lock.current = false;
+  };
   if (!readable)
     return (
       <p role="alert" className="m-auto text-sm">
@@ -135,33 +177,55 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
       ref={view === "list" ? scroll : undefined}
       className="min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto overscroll-contain"
     >
-      {items.map(({ task, status }) => (
-        <li key={JSON.stringify([task.project.id, task.id])}>
-          <button
-            type="button"
-            className="grid min-h-11 w-full cursor-pointer gap-1 rounded-md p-3 text-start text-sm hover:bg-accent focus-visible:outline-ring"
-            onClick={() => open(task.project.id, task.id)}
+      {items.map((item) => {
+        const { task, status } = item;
+        const title = task.displayTitle ?? task.title;
+        const archived = Boolean(task.task.archivedAt);
+        return (
+          <li
+            key={JSON.stringify([task.project.id, task.id])}
+            className="flex min-w-0 items-center gap-1"
           >
-            <span
-              className={cn(
-                "font-medium wrap-anywhere",
-                task.done && "text-muted-foreground line-through",
-              )}
+            <button
+              type="button"
+              className="grid min-h-11 min-w-0 flex-1 cursor-pointer gap-1 rounded-md p-3 text-start text-sm hover:bg-accent focus-visible:outline-ring"
+              onClick={() => open(task.project.id, task.id)}
             >
-              {task.title}
-            </span>
-            <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span className="max-w-full truncate">{task.project.title}</span>
-              <span>{status}</span>
-              <TaskMeta owner={task.owner} count={task.attachmentCount} />
-              {task.priority !== "normal" && (
-                <span>{task.priority === "high" ? t("High") : t("Low")}</span>
-              )}
-              {task.plan && <span className="max-w-full truncate">{task.plan}</span>}
-            </span>
-          </button>
-        </li>
-      ))}
+              <span
+                className={cn(
+                  "font-medium wrap-anywhere",
+                  task.done && "text-muted-foreground line-through",
+                )}
+              >
+                {title}
+              </span>
+              <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                <span className="max-w-full truncate">{task.project.title}</span>
+                <span>{status}</span>
+                <TaskMeta owner={task.owner} count={task.attachmentCount} />
+                {task.priority !== "normal" && (
+                  <span>{task.priority === "high" ? t("High") : t("Low")}</span>
+                )}
+                {task.plan && <span className="max-w-full truncate">{task.plan}</span>}
+              </span>
+            </button>
+            {writable && task.revision && (task.done || archived) && (
+              <Button
+                variant="ghost-muted"
+                size="icon-xl"
+                aria-label={
+                  archived ? t("Unarchive {title}", { title }) : t("Archive {title}", { title })
+                }
+                title={archived ? t("Unarchive") : t("Archive")}
+                disabled={saving}
+                onClick={() => void changeArchive([item], archived)}
+              >
+                {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
+              </Button>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
   return (
@@ -176,7 +240,12 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
           }}
         />
         {writable && (
-          <div className="ms-auto">
+          <div className="ms-auto flex flex-wrap items-center gap-1">
+            <ArchiveCompleted
+              count={completed.length}
+              disabled={loading || saving}
+              archive={() => changeArchive(completed)}
+            />
             {projects.length === 1 ? (
               <Button size="sm-touch" onClick={() => create(projects[0]!.id)}>
                 <PlusIcon />
@@ -268,6 +337,11 @@ export function AllProjectTasks({ environmentId, projects, open, create, teamId 
       {loading && (
         <p role="status" className="text-sm text-muted-foreground">
           {t("Loading…")}
+        </p>
+      )}
+      {failed.length > 0 && (
+        <p role="alert" className="text-sm text-destructive-foreground wrap-anywhere">
+          {t("Could not update task.")} {failed.join(", ")}
         </p>
       )}
       {failures.length > 0 && (

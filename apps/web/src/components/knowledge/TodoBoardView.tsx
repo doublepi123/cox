@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTaskScroll } from "./taskViewState";
 import { TaskMeta, taskOwner } from "./TaskMeta";
+import { ArchiveCompleted } from "./ArchiveCompleted";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useTranslation } from "~/i18n";
@@ -94,10 +95,9 @@ function TodoCard({
   const { section, busy, run } = props;
   const isMobile = useMediaQuery("max-md");
   const { canWrite, mutate, data } = section;
-  const inFlight = props.executionThreads(todo).some((key) => {
-    const thread = props.threadStatus(key);
-    return thread && thread.runtime?.status !== "failed";
-  });
+  const title = data.taskTitles?.[todo.id] ?? todo.title;
+  const statuses = props.executionThreads(todo).map(props.threadStatus);
+  const inFlight = statuses.some((thread) => thread && thread.runtime?.status !== "failed");
   const {
     attributes,
     listeners,
@@ -124,7 +124,7 @@ function TodoCard({
             {...listeners}
             variant="ghost-muted"
             size="icon-sm"
-            aria-label={t("Reorder {title}", { title: todo.title })}
+            aria-label={t("Reorder {title}", { title })}
             disabled={busy}
           >
             <GripVerticalIcon />
@@ -132,7 +132,7 @@ function TodoCard({
         )}
         <div className="mt-1.5 flex shrink-0 pointer-coarse:mt-3">
           <Checkbox
-            aria-label={todo.title}
+            aria-label={title}
             checked={todo.done}
             disabled={
               !canWrite || busy || blocked.length > 0 || inFlight || Boolean(todo.task?.acceptance)
@@ -160,9 +160,9 @@ function TodoCard({
             )}
             onClick={() => props.onOpenDetails(todo)}
           >
-            {todo.title}
+            {title}
           </button>
-          <TodoBodyPreview todo={todo} />
+          {title === todo.title && <TodoBodyPreview todo={todo} />}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere text-muted-foreground">
             <TaskMeta owner={taskOwner(data, todo)} count={todo.task?.attachments?.length} />
             {todo.priority === "high" && (
@@ -177,7 +177,13 @@ function TodoCard({
             )}
             {column === "running" && <span>{t("In progress")}</span>}
             {column === "needsYou" && (
-              <span>{todo.task?.submittedAt ? t("Awaiting acceptance") : t("Needs you")}</span>
+              <span>
+                {todo.task?.submittedAt
+                  ? t("Awaiting acceptance")
+                  : statuses.some((s) => s?.runtime?.status === "failed")
+                    ? t("Failed")
+                    : t("Needs you")}
+              </span>
             )}
           </div>
           {canWrite && !todo.done && !blocked.length && !inFlight && !todo.task?.submittedAt && (
@@ -215,7 +221,10 @@ function TodoBoardColumns(props: TodoBoardViewProps) {
   const input = useBoardInput(props);
   const columns = useMemo(() => todoBoardColumns(todos, input), [todos, input]);
   const labels = boardLabels(t);
-  const title = (id: string | number) => todos.find((todo) => todo.id === String(id))?.title ?? "";
+  const title = (id: string | number) =>
+    section.data.taskTitles?.[String(id)] ??
+    todos.find((todo) => todo.id === String(id))?.title ??
+    "";
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, {
@@ -375,6 +384,7 @@ function TodoBoardList(props: TodoBoardViewProps) {
       filter,
     ),
   );
+  const completed = visible.filter((todo) => todo.done && !todo.task?.archivedAt);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 px-3 pb-2">
       <div role="group" className="grid grid-cols-3 gap-1" aria-label={t("Filter tasks")}>
@@ -393,6 +403,22 @@ function TodoBoardList(props: TodoBoardViewProps) {
           </button>
         ))}
       </div>
+      {props.section.canWrite && props.section.taskTools && completed.length > 0 && (
+        <div className="flex justify-end">
+          <ArchiveCompleted
+            count={completed.length}
+            disabled={props.busy}
+            archive={() =>
+              props.run(() =>
+                props.section.mutate(
+                  { type: "archiveCompleted", ids: completed.map((todo) => todo.id) },
+                  props.section.data.revision,
+                ),
+              )
+            }
+          />
+        </div>
+      )}
       <ul
         ref={scroll}
         className="min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto overscroll-contain"

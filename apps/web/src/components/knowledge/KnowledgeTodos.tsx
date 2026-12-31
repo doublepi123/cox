@@ -32,6 +32,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
 import { useQuietThreadShells } from "~/state/entities";
@@ -47,10 +48,11 @@ import { TodoBoardView, TodoBodyPreview } from "./TodoBoardView";
 import { TodoTaskDetails } from "./TodoTaskDetails";
 import { TaskDispatchDialog } from "./TaskDispatchDialog";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
-import { executionKeys, useTaskActivity } from "./useTaskActivity";
+import { executionKeys, type TaskActivityStatus, useTaskActivity } from "./useTaskActivity";
 import { useTaskScroll } from "./taskViewState";
 import { useTaskFiles } from "./useTaskFiles";
 import { TaskMeta, taskOwner } from "./TaskMeta";
+import { ArchiveCompleted } from "./ArchiveCompleted";
 import { type KnowledgeActions, useKnowledgeActions } from "./useKnowledgeActions";
 import { copy } from "./TeamManagerData";
 import {
@@ -232,7 +234,12 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
         return section.mutate(
           entry
             ? { type: "update", id: entry.id, fields, ...patch }
-            : { type: "create", fields, ...patch },
+            : {
+                type: "create",
+                fields,
+                ...(fields.body.trim() ? { manualTitle: true } : {}),
+                ...patch,
+              },
           section.data.revision,
         );
       }),
@@ -409,7 +416,7 @@ function TodoEditor({ context, entry }: { context: TodoContext; entry?: Knowledg
 
 function TodoRow({
   todo,
-  inFlight,
+  statuses,
   blockers,
   context,
   actions,
@@ -417,7 +424,7 @@ function TodoRow({
   activityStatus,
 }: {
   todo: KnowledgeEntry;
-  inFlight: boolean;
+  statuses: readonly (TaskActivityStatus | null)[];
   activityStatus: ReturnType<typeof taskStatus>;
   blockers: string[];
   context: TodoContext;
@@ -427,6 +434,8 @@ function TodoRow({
   const { t } = useTranslation();
   const { section, plans, busy, run, todos } = context;
   const { canWrite, select, remove, openEntry, mutate, data } = section;
+  const title = data.taskTitles?.[todo.id] ?? todo.title;
+  const inFlight = statuses.some((status) => status && status.runtime?.status !== "failed");
   const selected = section.selectedId === todo.id;
   const editing = selected && canWrite && !section.taskId;
   const archived = Boolean(todo.task?.archivedAt);
@@ -482,7 +491,7 @@ function TodoRow({
                 {...listeners}
                 variant="ghost-muted"
                 size="icon-sm"
-                aria-label={t("Reorder {title}", { title: todo.title })}
+                aria-label={t("Reorder {title}", { title })}
               >
                 <span className="grid size-full cursor-grab place-items-center active:cursor-grabbing">
                   <GripVerticalIcon />
@@ -492,7 +501,7 @@ function TodoRow({
           )}
           <div className="mt-1.5 flex shrink-0 pointer-coarse:mt-3">
             <Checkbox
-              aria-label={todo.title}
+              aria-label={title}
               checked={todo.done}
               disabled={!canWrite || busy || blocked || inFlight || Boolean(todo.task?.acceptance)}
               onCheckedChange={(done) => {
@@ -519,9 +528,9 @@ function TodoRow({
                 todo.done && "text-muted-foreground line-through",
               )}
             >
-              {todo.title}
+              {title}
             </button>
-            <TodoBodyPreview todo={todo} />
+            {title === todo.title && <TodoBodyPreview todo={todo} />}
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere text-muted-foreground">
               <TaskMeta owner={taskOwner(data, todo)} count={todo.task?.attachments?.length} />
               {todo.priority !== "normal" && (
@@ -547,7 +556,11 @@ function TodoRow({
               ) : activityStatus === "queued" ? (
                 <span>{t("Queued")}</span>
               ) : activityStatus === "actionRequired" ? (
-                <span>{t("Needs you")}</span>
+                <span>
+                  {statuses.some((s) => s?.runtime?.status === "failed")
+                    ? t("Failed")
+                    : t("Needs you")}
+                </span>
               ) : activityStatus === "ready" ? (
                 <span>{t("Ready")}</span>
               ) : null}
@@ -604,9 +617,7 @@ function TodoRow({
                   <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
                     <MenuTrigger
                       render={<Button size="icon-sm" variant="ghost-muted" />}
-                      aria-label={t("Draft from task: {title}", {
-                        title: todo.title,
-                      })}
+                      aria-label={t("Draft from task: {title}", { title })}
                       disabled={busy || archived || blocked || todo.done}
                     >
                       <SendIcon />
@@ -630,9 +641,7 @@ function TodoRow({
                   <div className="grid shrink-0 place-items-center pointer-coarse:size-11">
                     <MenuTrigger
                       render={<Button size="icon-sm" variant="ghost-muted" />}
-                      aria-label={t("Task actions: {title}", {
-                        title: todo.title,
-                      })}
+                      aria-label={t("Task actions: {title}", { title })}
                       disabled={busy}
                     >
                       <EllipsisIcon />
@@ -657,7 +666,7 @@ function TodoRow({
                     <MenuItem density="touch" variant="destructive" onClick={() => remove(todo)}>
                       {t("Delete")}
                     </MenuItem>
-                    {todo.done && !archived && (
+                    {todo.done && !archived && !section.taskTools && (
                       <MenuItem
                         variant="destructive"
                         onClick={() => {
@@ -740,6 +749,7 @@ export function KnowledgeTodosView({
     StoredView,
   );
   const view = storedView ?? "list";
+  const mobile = useMediaQuery("max-md");
   const archived = filter === "archived" && view === "list";
   const scoped = useMemo(
     () =>
@@ -763,13 +773,19 @@ export function KnowledgeTodosView({
   const appliedFilter = view === "list" && filter !== "archived" ? filter : "all";
   const term = query.trim().toLowerCase();
   const visible = useMemo(() => {
-    if (appliedFilter === "all" && !term) return scoped;
+    if (appliedFilter === "all" && !term && assignment === "all") return scoped;
     return scoped.filter((todo) => {
       const statuses = executionKeys(todo).map((key) => shells.get(key) ?? null);
       return (
-        taskMatchesStatus(todo, appliedFilter, statuses, blockers.get(todo.id) ?? []) &&
-        taskMatchesAssignment(taskOwner(data, todo), assignment) &&
+        taskMatchesStatus(
+          todo,
+          archived ? "archived" : appliedFilter,
+          statuses,
+          blockers.get(todo.id) ?? [],
+        ) &&
+        taskMatchesAssignment(taskOwner(data, todo), assignment, todo.task?.ownerTeamId) &&
         (!term ||
+          data.taskTitles?.[todo.id]?.toLowerCase().includes(term) ||
           todo.title.toLowerCase().includes(term) ||
           taskOwner(data, todo)?.toLowerCase().includes(term) ||
           todo.task?.attachments?.some((file) => file.name.toLowerCase().includes(term)) ||
@@ -777,7 +793,8 @@ export function KnowledgeTodosView({
           todo.category.toLowerCase().includes(term))
       );
     });
-  }, [scoped, blockers, appliedFilter, term, data, shells, assignment]);
+  }, [scoped, blockers, appliedFilter, archived, term, data, shells, assignment]);
+  const clearable = visible.filter((todo) => todo.done && !todo.task?.archivedAt);
   const busy = pending || saving;
   const run: RunAction = async (action) => {
     if (!canWrite || busy) return false;
@@ -796,7 +813,8 @@ export function KnowledgeTodosView({
   const [dispatch, setDispatch] = useState<KnowledgeEntry | null | undefined>(undefined);
   const context = { section, todos, plans, busy, run, dispatch: setDispatch };
   const visibleIds = useMemo(() => visible.map((todo) => todo.id), [visible]);
-  const title = (id: string | number) => byId.get(String(id))?.title ?? "";
+  const title = (id: string | number) =>
+    data.taskTitles?.[String(id)] ?? byId.get(String(id))?.title ?? "";
   const [detailTarget, setDetailTarget] = useState<string | null>(null);
   const [tab, setTab] = useState<{ id: string; index: number } | null>(null);
   const [quick, setQuick] = useState(false);
@@ -818,7 +836,21 @@ export function KnowledgeTodosView({
           <div className="flex flex-wrap items-center gap-2">
             {section.taskTools}
             {canWrite && (
-              <div className="ms-auto flex items-center gap-1">
+              <div className="ms-auto flex flex-wrap items-center gap-1">
+                {(view === "list" || !mobile) && (
+                  <ArchiveCompleted
+                    count={clearable.length}
+                    disabled={busy}
+                    archive={() =>
+                      run(() =>
+                        mutate(
+                          { type: "archiveCompleted", ids: clearable.map((todo) => todo.id) },
+                          data.revision,
+                        ),
+                      )
+                    }
+                  />
+                )}
                 <Button
                   size="sm-touch"
                   variant="ghost"
@@ -942,7 +974,7 @@ export function KnowledgeTodosView({
         >
           <SheetPopup side="right" variant="right-panel" width="wide" showCloseButton={false}>
             <SheetHeader visuallyHidden>
-              <SheetTitle>{detail?.title ?? t("Task unavailable")}</SheetTitle>
+              <SheetTitle>{detail ? title(detail.id) : t("Task unavailable")}</SheetTitle>
             </SheetHeader>
             {detail ? (
               <TodoTaskDetails
@@ -1040,25 +1072,21 @@ export function KnowledgeTodosView({
             >
               <SortableContext items={visibleIds} strategy={verticalListSortingStrategy}>
                 <ul className="divide-y divide-border/60" aria-label={t("Tasks")}>
-                  {visible.map((todo) => (
-                    <TodoRow
-                      inFlight={executionKeys(todo).some((key) => {
-                        const thread = shells.get(key);
-                        return thread && thread.runtime?.status !== "failed";
-                      })}
-                      activityStatus={taskStatus(
-                        todo,
-                        executionKeys(todo).map((key) => shells.get(key) ?? null),
-                        blockers.get(todo.id) ?? [],
-                      )}
-                      onDetails={() => show(todo.id)}
-                      key={todo.id}
-                      todo={todo}
-                      context={context}
-                      blockers={blockers.get(todo.id) ?? []}
-                      actions={actions}
-                    />
-                  ))}
+                  {visible.map((todo) => {
+                    const statuses = executionKeys(todo).map((key) => shells.get(key) ?? null);
+                    return (
+                      <TodoRow
+                        statuses={statuses}
+                        activityStatus={taskStatus(todo, statuses, blockers.get(todo.id) ?? [])}
+                        onDetails={() => show(todo.id)}
+                        key={todo.id}
+                        todo={todo}
+                        context={context}
+                        blockers={blockers.get(todo.id) ?? []}
+                        actions={actions}
+                      />
+                    );
+                  })}
                 </ul>
               </SortableContext>
             </DndContext>

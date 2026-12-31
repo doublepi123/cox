@@ -61,6 +61,7 @@ export function TodoTaskDetails({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { environmentId, projectId, canWrite, data, mutate } = section;
+  const title = data.taskTitles?.[todo.id] ?? todo.title;
   const task = todo.task;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const available = useQuietThreadShells().filter(
@@ -182,7 +183,7 @@ export function TodoTaskDetails({
         <Button variant="ghost" size="sm-touch" onClick={onBack}>
           {t("Back")}
         </Button>
-        <h2 className="min-w-0 flex-1 text-base font-semibold wrap-anywhere">{todo.title}</h2>
+        <h2 className="min-w-0 flex-1 text-base font-semibold wrap-anywhere">{title}</h2>
         {task?.archivedAt && <span className="text-xs text-muted-foreground">{t("Archived")}</span>}
         {canWrite && !editor && (
           <Button
@@ -203,7 +204,7 @@ export function TodoTaskDetails({
           <Menu>
             <MenuTrigger
               render={<Button size="sm-touch" variant="ghost-muted" />}
-              aria-label={t("Task actions: {title}", { title: todo.title })}
+              aria-label={t("Task actions: {title}", { title })}
               disabled={busy}
             >
               <EllipsisIcon />

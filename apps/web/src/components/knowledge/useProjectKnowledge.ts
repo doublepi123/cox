@@ -32,6 +32,7 @@ const knowledge = createProjectKnowledgeAtoms(connectionAtomRuntime);
 export const maintenance = knowledge.maintenance;
 export const projectKnowledgeQuery = knowledge.query;
 export const projectTaskList = knowledge.taskList;
+export const mutateProjectKnowledge = knowledge.mutate;
 export const prepareTaskAttachments = knowledge.prepareAttachments;
 export const agentDirectory = knowledge.agentDirectory;
 export const editAgent = knowledge.editAgent;

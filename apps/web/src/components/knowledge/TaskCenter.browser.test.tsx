@@ -1,4 +1,5 @@
 import {
+  KnowledgeError,
   type KnowledgeChange,
   type KnowledgeEntry,
   type KnowledgeSnapshot,
@@ -22,6 +23,253 @@ import {
 import { setLanguagePreference } from "../../i18n";
 import { useTaskCenter } from "./taskViewEvents";
 import { openKnowledge } from "./knowledgeEvents";
+
+it("shows the latest stopped team run, searches both titles and archives only the filtered board", async () => {
+  setLanguagePreference("en");
+  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  const at = "2026-01-01T00:00:00Z";
+  const raw = "Please fix the layout when a project has many tasks and verify on mobile";
+  const title = "Fix the mobile task layout";
+  const task: KnowledgeEntry = {
+    id: "37f6fbde-bc94-4804-a037-c72afb647f09",
+    kind: "todo",
+    title: raw,
+    body: raw,
+    category: "",
+    done: true,
+    author: "user",
+    priority: "normal",
+    source: null,
+    createdAt: at,
+    updatedAt: at,
+    planId: null,
+    threadId: null,
+    dependsOn: [],
+    comments: [],
+    personal: false,
+    shared: false,
+  };
+  const stopped = {
+    ...task,
+    id: "37f6fbde-bc94-4804-a037-c72afb647f10",
+    title: "Check upstream changes",
+    body: "",
+    done: false,
+    task: { runs: [{ id: "team-check", title: "Delivery", at }] },
+  };
+  const other = {
+    ...task,
+    id: "37f6fbde-bc94-4804-a037-c72afb647f11",
+    title: "Review the release notes",
+    body: "",
+  };
+  let data: KnowledgeSnapshot = {
+    revision: "r1",
+    pins: [],
+    memoryEnabled: false,
+    repositoryEnabled: false,
+    toolsEnabled: true,
+    entries: [stopped, task, other],
+    taskTitles: { [task.id]: title },
+  };
+  const changes: KnowledgeChange[] = [];
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  using _write = answerRpc(
+    WS_METHODS.projectsKnowledgeWrite,
+    ({ change }: { change: KnowledgeChange }) => {
+      changes.push(change);
+      if (change.type === "archiveCompleted") {
+        data = {
+          ...data,
+          revision: "r2",
+          entries: data.entries.map((item) =>
+            change.ids.includes(item.id) ? { ...item, task: { archivedAt: at } } : item,
+          ),
+        };
+      }
+      return Effect.succeed(data);
+    },
+  );
+  await using app = await openWorkflowApp({
+    route: `/tasks?env=${ENVIRONMENT_ID}&project=${PROJECT_ID}`,
+    projects: [{ id: PROJECT_ID, title: "Product", workspaceRoot: "/product" }],
+    snapshot: {
+      workflows: [],
+      questions: [],
+      runs: [
+        {
+          workflow: "cox-task-team",
+          runId: "team-check",
+          version: 1,
+          title: "Delivery",
+          status: "stopped",
+          detail: "Missing isolated workspace",
+          result: null,
+          pauses: 0,
+          retired: false,
+          resumesAt: null,
+          parentRunId: null,
+          parentStep: null,
+          startedAt: at,
+          updatedAt: at,
+          endedAt: at,
+        },
+      ],
+    },
+  });
+  const main = app.screen.getByRole("main");
+  const search = main.getByRole("searchbox", { name: "Search tasks" });
+  const button = (name: string) => main.getByRole("button", { name, exact: true });
+  await expect.element(main.getByText("Failed", { exact: true })).toBeVisible();
+  await expect.element(button("Archive completed (2)")).toBeVisible();
+  await button(stopped.title).click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByText("Missing isolated workspace")).toBeVisible();
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
+  await search.fill("many tasks");
+  await expect.element(button(title)).toBeVisible();
+  expect(main.getByText(raw).query()).toBeNull();
+  await button(title).click();
+  await dialog.getByRole("button", { name: "Task details" }).click();
+  await expect.element(dialog.getByText(raw, { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
+  await search.fill("");
+  await button("Board").click();
+  await expect.element(main.getByText("Failed", { exact: true })).toBeVisible();
+  await expect.element(button(title)).toBeVisible();
+  await page.viewport(390, 844);
+  await search.fill("mobile task layout");
+  const archive = button("Archive completed (1)");
+  await expect.element(archive).toBeVisible();
+  await archive.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm" }).click();
+  await expect.element(button(title)).not.toBeInTheDocument();
+  expect(changes).toEqual([{ type: "archiveCompleted", ids: [task.id] }]);
+  await search.fill("");
+  await expect.element(button(other.title)).toBeVisible();
+  await button("List").click();
+});
+
+it("archives just the filtered completed tasks, distinguishes project IDs and restores history", async () => {
+  setLanguagePreference("en");
+  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  const other = ProjectId.make("second");
+  const id = "37f6fbde-bc94-4804-a037-c72afb647f06";
+  const active = "37f6fbde-bc94-4804-a037-c72afb647f07";
+  const raw = "Please fix the workflow and verify the migration";
+  const short = "Verify migration";
+  const archived = new Set<ProjectId>();
+  let conflicted: ProjectId | null = null;
+  const writes: unknown[] = [];
+  using _list = answerRpc(WS_METHODS.projectsTaskList, ({ projectId }: { projectId: ProjectId }) =>
+    Effect.succeed([
+      {
+        id,
+        title: raw,
+        displayTitle: short,
+        revision: `v1:${projectId}`,
+        done: true,
+        priority: "normal",
+        plan: null,
+        blocked: false,
+        task: archived.has(projectId) ? { archivedAt: "2026-01-01T00:00:00Z" } : {},
+      },
+      {
+        id: active,
+        title: "Running delivery",
+        done: false,
+        priority: "normal",
+        plan: null,
+        blocked: false,
+        task: {},
+      },
+    ]),
+  );
+  using _write = answerRpc(
+    WS_METHODS.projectsKnowledgeWrite,
+    (input: { projectId: ProjectId; change: KnowledgeChange }) => {
+      writes.push(input);
+      if (input.projectId === conflicted)
+        return Effect.fail(new KnowledgeError({ message: "Project changed." }));
+      if (input.change.type === "archiveCompleted") archived.add(input.projectId);
+      if (
+        input.change.type === "task" &&
+        input.change.action === "archive" &&
+        !input.change.archived
+      )
+        archived.delete(input.projectId);
+      return Effect.succeed({
+        revision: "v2",
+        entries: [],
+        pins: [],
+        toolsEnabled: true,
+        memoryEnabled: false,
+        repositoryEnabled: false,
+      });
+    },
+  );
+  await using app = await openWorkflowApp({
+    route: `/tasks?env=${ENVIRONMENT_ID}`,
+    projects: [
+      { id: PROJECT_ID, title: "First", workspaceRoot: "/first" },
+      { id: other, title: "Second", workspaceRoot: "/second" },
+    ],
+  });
+  const main = app.screen.getByRole("main");
+  const search = main.getByRole("searchbox", { name: "Search tasks" });
+  const clear = main.getByRole("button", { name: /Archive completed/ });
+  await expect.element(clear).toHaveTextContent("Archive completed (2)");
+  await expect.element(main.getByRole("button", { name: /Verify migration First/ })).toBeVisible();
+  expect(main.getByText(raw).query()).toBeNull();
+  await search.fill("Please fix");
+  await expect.element(clear).toHaveTextContent("Archive completed (2)");
+  await search.fill("Verify migration");
+  await expect.element(clear).toHaveTextContent("Archive completed (2)");
+  await search.fill("Second");
+  await expect.element(clear).toHaveTextContent("Archive completed (1)");
+  await clear.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  expect(writes).toHaveLength(0);
+  await clear.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm" }).click();
+  await expect.element(clear).not.toBeInTheDocument();
+  expect(writes).toEqual([
+    { projectId: other, revision: `v1:${other}`, change: { type: "archiveCompleted", ids: [id] } },
+  ]);
+  await expect.element(main.getByText("Running delivery")).toBeVisible();
+  await search.fill("");
+  await expect.element(main.getByRole("button", { name: /Verify migration First/ })).toBeVisible();
+  const filter = main.getByRole("combobox", { name: "Filter tasks" });
+  await filter.selectOptions("archived");
+  await expect.element(main.getByRole("button", { name: /Verify migration Second/ })).toBeVisible();
+  await main.getByRole("button", { name: `Unarchive ${short}` }).click();
+  await expect.element(main.getByText("No matching tasks")).toBeVisible();
+  expect(writes[1]).toMatchObject({
+    projectId: other,
+    change: { type: "task", action: "archive", id, archived: false },
+  });
+  await filter.selectOptions("all");
+  await expect.element(clear).toHaveTextContent("Archive completed (2)");
+  conflicted = other;
+  await main.getByRole("button", { name: "Board", exact: true }).click();
+  await clear.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm" }).click();
+  await expect.element(main.getByRole("alert")).toHaveTextContent("Could not update task. Second");
+  await expect.element(clear).toHaveTextContent("Archive completed (1)");
+  await expect.element(main.getByRole("button", { name: /Verify migration Second/ })).toBeVisible();
+  await expect
+    .element(main.getByRole("button", { name: /Verify migration First/ }))
+    .not.toBeInTheDocument();
+  expect(writes.slice(2)).toEqual([
+    {
+      projectId: PROJECT_ID,
+      revision: `v1:${PROJECT_ID}`,
+      change: { type: "archiveCompleted", ids: [id] },
+    },
+    { projectId: other, revision: `v1:${other}`, change: { type: "archiveCompleted", ids: [id] } },
+  ]);
+  await main.getByRole("button", { name: "List", exact: true }).click();
+});
 
 it("keeps notes inert and sends one previewed request without taking ownership or leaking another turn", async () => {
   setLanguagePreference("en");

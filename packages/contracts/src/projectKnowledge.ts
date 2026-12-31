@@ -290,6 +290,7 @@ const taskRun = knowledgeStruct({
 });
 export const KnowledgeTodoTask = knowledgeStruct({
   archivedAt: Schema.optionalKey(Timestamp),
+  manualTitle: Schema.optionalKey(Schema.Literal(true)),
   requestId: Schema.optionalKey(EntryId),
   collaboratorTeamIds: Schema.optionalKey(collaborators),
   teamLesson: Schema.optionalKey(
@@ -362,6 +363,8 @@ export type KnowledgeEntry = typeof KnowledgeEntry.Type;
 
 export const ProjectTaskSummary = knowledgeStruct({
   id: EntryId,
+  revision: Schema.optionalKey(Revision),
+  displayTitle: Schema.optionalKey(KnowledgeEntry.fields.title),
   owner: Schema.optionalKey(TaskRole.fields.name),
   attachmentCount: Schema.optionalKey(PositiveInt),
   title: KnowledgeEntry.fields.title,
@@ -400,6 +403,7 @@ export const KnowledgeEntryChanges = [
   knowledgeStruct({
     type: Schema.Literal("create"),
     fields: KnowledgeFields,
+    manualTitle: Schema.optionalKey(Schema.Literal(true)),
     attachments,
     ownerId: Schema.optionalKey(EntryId),
     ownerTeamId: Schema.optionalKey(EntryId),
@@ -419,6 +423,10 @@ export const KnowledgeEntryChanges = [
 
 export const KnowledgeChange = Schema.Union([
   ...KnowledgeEntryChanges,
+  knowledgeStruct({
+    type: Schema.Literal("archiveCompleted"),
+    ids: EntryIds.check(Schema.isMinLength(1)),
+  }),
   knowledgeStruct({ type: Schema.Literal("teamMessage"), message: knowledgeStruct(messageFields) }),
   knowledgeStruct({ ...TaskKey, action: Schema.Literal("collaborators"), teamIds: collaborators }),
   knowledgeStruct({
@@ -515,6 +523,7 @@ export type KnowledgeChange = typeof KnowledgeChange.Type;
 
 export const KnowledgeSnapshot = knowledgeStruct({
   ...teamDirectory,
+  taskTitles: Schema.optionalKey(Schema.Record(EntryId, KnowledgeEntry.fields.title)),
   teamMessages: Schema.optionalKey(Schema.Array(TeamMessage).check(Schema.isMaxLength(2000))),
   taskRoles: Schema.optionalKey(TeamRoles),
   globalTaskRoles: Schema.optionalKey(TeamRoles),

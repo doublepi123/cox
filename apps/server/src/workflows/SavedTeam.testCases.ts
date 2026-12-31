@@ -168,6 +168,29 @@ export function savedTeamCases(
     }),
   );
 
+  it.effect("sends a recheck proposal to the lead and preserves the independent rejection", () =>
+    Effect.gen(function* () {
+      const changes = { ...pass, verdict: "changes", repairId: "fix" };
+      const request = { action: "Check the isolated fixture", reason: "Missing proof" };
+      const { provider, calls } = script({
+        plan: { items: [{ ...fix, dependsOn: [] }, qa] },
+        "work-1": { report: "Candidate", split: [] },
+        "work-2": changes,
+        "redo-work-2": { ...changes, request },
+        "decide-redo-work-2": { decision: "approve", reason: "Within scope" },
+        "approved-redo-work-2": changes,
+      });
+      const ended = yield* run(input([editor, reviewer], "adaptive", 8), provider);
+      assert.deepInclude(resultOf(ended), { accepted: false, rework: 1 });
+      assert.deepEqual(
+        calls.slice(-3).map((call) => call.origin.step),
+        ["decide-redo-work-2", "approved-redo-work-2", "review"],
+      );
+      assert.equal(calls.at(-2)?.thread, "thread-redo-work-2");
+      assert.lengthOf(calls, 8);
+    }),
+  );
+
   it.effect("a requested decision never consumes the call reserved for final review", () =>
     Effect.gen(function* () {
       const { provider, calls } = script({
