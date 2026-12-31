@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
+import { runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { randomUUID } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -502,6 +503,9 @@ export function TeamTemplateDialog({
                         <Badge variant="secondary">
                           {row.existing ? say("已有", "Existing") : say("新增", "New")}
                         </Badge>
+                        <span className="text-xs text-muted-foreground">
+                          {t(runtimeModeConfig[row.role.runtimeMode].label)}
+                        </span>
                       </div>
                       {row.assignment && (
                         <p className="text-xs text-muted-foreground wrap-anywhere">

@@ -250,6 +250,9 @@ it("transfers only one selected answer and links the team run without restarting
   await context.fill(`Answer 0 for ${threadId}.`);
   await page.getByRole("textbox", { name: "Task message" }).fill("Verify this");
   await page.getByRole("combobox", { name: "Link task" }).selectOptions(taskId);
+  await expect
+    .element(page.getByText(/Supervised members may request command approval/))
+    .toBeVisible();
   await button("Dispatch").click();
   await expect.poll(() => writes.length).toBe(1);
   expect(calls).toHaveLength(1);
@@ -259,6 +262,7 @@ it("transfers only one selected answer and links the team run without restarting
     team: {
       taskId,
       team: { name: "Review team" },
+      participants: [{ id: roleId, runtimeMode: "approval-required" }],
       brief: `Verify this\n\nSelected history (reference only)\nAnswer 0 for ${threadId}.`,
     },
   });

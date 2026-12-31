@@ -126,6 +126,7 @@ export default function TeamDispatchDialog({
     (brief.length > 128000 && t("Shorten the content to 128,000 characters or fewer."));
   const disabled =
     busy || saving || !canWrite || !data || !team || !prompt.trim() || !brief || !!problem;
+  const participants = team ? [...(team.lead ? [team.lead] : []), ...team.participants] : [];
   const submit = async () => {
     if (lock.current || !data || !canWrite || (!unlinked && disabled)) return;
     lock.current = true;
@@ -218,7 +219,7 @@ export default function TeamDispatchDialog({
                     {profile.maxCostUsd !== undefined && ` · $${profile.maxCostUsd}`}
                   </p>
                 )}
-                {[...(team.lead ? [team.lead] : []), ...team.participants].map((person) => (
+                {participants.map((person) => (
                   <p key={person.id}>
                     <strong className="text-foreground">@{person.name}</strong> ·{" "}
                     {roster.providerLabel(person.model.instanceId)} / {person.model.model} ·{" "}
@@ -226,6 +227,13 @@ export default function TeamDispatchDialog({
                     {person.worktree ? t("New worktree") : t("Current checkout")}
                   </p>
                 ))}
+                {participants.some((person) => person.runtimeMode === "approval-required") && (
+                  <p className="mt-1 border-t pt-2 text-foreground">
+                    {zh
+                      ? "受监督的成员会单独请求命令审批，不继承当前对话的权限。可在「团队 → 成员 → 执行设置」中调整。"
+                      : "Supervised members may request command approval separately. They use their own permissions. Edit them in Teams → Members → Run settings."}
+                  </p>
+                )}
               </div>
             )}
             <label className="grid gap-1.5 font-medium">

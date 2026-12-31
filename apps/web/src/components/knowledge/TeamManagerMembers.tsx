@@ -8,6 +8,7 @@ import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { copy, type TeamGroup, type TeamScope } from "./TeamManagerData";
 import type { useAgentOptions } from "./AgentDirectory";
+import { runtimeModeConfig } from "../chat/runtimeModeConfig";
 
 export function TeamManagerMembers({
   groups,
@@ -108,7 +109,7 @@ export function TeamManagerMembers({
                           </p>
                         )}
                         <p className="text-xs text-muted-foreground wrap-anywhere">
-                          {roster.modelLabel(role)}
+                          {roster.modelLabel(role)} · {t(runtimeModeConfig[role.runtimeMode].label)}
                         </p>
                         {issue && (
                           <p className="text-xs text-warning-foreground wrap-anywhere">{issue}</p>
