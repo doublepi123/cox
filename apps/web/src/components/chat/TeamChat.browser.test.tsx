@@ -86,6 +86,219 @@ const data: KnowledgeSnapshot = {
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const route = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
+const delivery: WorkflowRun = {
+  runId: "delivery",
+  workflow: TASK_TEAM_WORKFLOW,
+  title: "Review",
+  version: 1,
+  startedAt: at,
+  updatedAt: at,
+  endedAt: at,
+  status: "completed",
+  pauses: 0,
+  detail: null,
+  result: "OK",
+  retired: false,
+  resumesAt: null,
+  parentRunId: null,
+  parentStep: null,
+};
+
+it("offers saved teams and members on a bare @ and preserves prose around the selection", async () => {
+  using _locale = english();
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  using _files = answerRpc(WS_METHODS.projectsSearchEntries, () =>
+    Effect.succeed({ entries: [{ path: "docs/README.md", kind: "file" }], truncated: false }),
+  );
+  const id = "mention-picker";
+  await using _app = await openWorkflowApp({
+    route: route(id),
+    threads: [threadWithHistory(id, 1)],
+    providers: [CODEX_PROVIDER],
+    width: 390,
+    height: 844,
+  });
+  const editor = page.getByRole("textbox", { name: `Message Thread ${id}` });
+  await editor.click();
+  await userEvent.keyboard("@");
+  await expect.element(page.getByText("@Review team", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("@Reviewer", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("README.md", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Backspace}Check this @");
+  await page.getByText("@Review team", { exact: true }).click();
+  await expect
+    .element(page.getByRole("combobox", { name: "Send to" }))
+    .toHaveValue(`team:${data.teams![0]!.id}`);
+  await expect
+    .element(page.getByRole("textbox", { name: "Task message" }))
+    .toHaveValue("Check this");
+  await button("Cancel").click();
+  await expect.element(editor).toHaveTextContent("Check this @");
+  expect(dispatchedCommands()).not.toContainEqual(
+    expect.objectContaining({ type: "message.dispatch" }),
+  );
+});
+
+it("requires a choice for same-named teams, and never sends a streaming reply", async () => {
+  using _locale = english();
+  const id = "handoff-choice";
+  const thread = threadWithHistory(id, 2);
+  const sameName = { ...data.teams![0]!, id: "6a387c54-43ba-414a-bd35-6c18af8ab46c" };
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () =>
+    Effect.succeed({ ...data, globalTeams: [sameName] }),
+  );
+  await using _app = await openWorkflowApp({
+    route: route(id),
+    threads: [
+      {
+        ...thread,
+        items: thread.items.map((item, index) =>
+          item.type === "assistant_message" && index === 3 ? { ...item, streaming: true } : item,
+        ),
+      },
+    ],
+    providers: [CODEX_PROVIDER],
+  });
+  const editor = page.getByRole("textbox", { name: `Message Thread ${id}` });
+  await editor.click();
+  await userEvent.keyboard("Hand the previous plan to the Review team{Enter}");
+  const receiver = page.getByRole("combobox", { name: "Send to" });
+  await expect.element(receiver).toHaveValue("");
+  await expect.element(page.getByText(/No unique match/)).toBeVisible();
+  await receiver.selectOptions(`team:${sameName.id}`);
+  await expect.element(page.getByText(/No completed reply/)).toBeVisible();
+  await expect.element(button("Create and dispatch")).toBeDisabled();
+  expect(
+    page.getByRole("textbox", { name: "Selected history (reference only)" }).query(),
+  ).toBeNull();
+});
+
+it("keeps natural handoffs in preview in a plan-mode conversation", async () => {
+  using _locale = english();
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  const id = "handoff-plan-mode";
+  await using _app = await openWorkflowApp({
+    route: route(id),
+    threads: [{ ...threadWithHistory(id, 1), interactionMode: "plan" }],
+    providers: [CODEX_PROVIDER],
+  });
+  await page.getByRole("textbox", { name: `Message Thread ${id}` }).click();
+  await userEvent.keyboard("让团队修复登录页{Enter}");
+  await expect.element(page.getByText("Leave plan mode before dispatching.")).toBeVisible();
+  await expect.element(button("Create and dispatch")).toBeDisabled();
+  expect(dispatchedCommands()).not.toContainEqual(
+    expect.objectContaining({ type: "message.dispatch" }),
+  );
+});
+
+it("previews the last answer for a natural handoff, then sends only the edited context to the named team", async () => {
+  using _locale = english();
+  const id = "proposal-handoff";
+  const thread = threadWithHistory(id, 2);
+  const named = {
+    ...data.teams![0]!,
+    id: "d312cc4a-9fc4-4fb0-8d6f-b457e560ced1",
+    name: "研发团队",
+    isDefault: false,
+  };
+  let snapshot: KnowledgeSnapshot = { ...data, globalTeams: [named] };
+  const writes: KnowledgeWriteInput[] = [];
+  const starts: WorkflowStudioInput[] = [];
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(snapshot));
+  using _write = answerRpc(WS_METHODS.projectsKnowledgeWrite, (input: KnowledgeWriteInput) => {
+    writes.push(input);
+    const { change } = input;
+    if (change.type === "create" && change.requestId) {
+      snapshot = {
+        ...snapshot,
+        revision: "saved",
+        entries: [
+          {
+            ...data.entries[0]!,
+            title: change.fields.title,
+            body: change.fields.body ?? "",
+            threadId: thread.id,
+            task: { requestId: change.requestId, ownerTeamId: named.id },
+          },
+        ],
+      };
+    }
+    return Effect.succeed(snapshot);
+  });
+  await using _app = await openWorkflowApp({
+    route: route(id),
+    threads: [thread],
+    providers: [CODEX_PROVIDER],
+    studio: (input) => {
+      if (input.action === "thread")
+        return { runs: snapshot.revision === "linked" ? [delivery] : [] };
+      if (input.action !== "taskTeam") return {};
+      starts.push(input);
+      snapshot = {
+        ...snapshot,
+        revision: "linked",
+        entries: snapshot.entries.map((entry) => ({
+          ...entry,
+          task: {
+            ...entry.task,
+            runs: [{ id: "delivery", title: entry.title, at, dispatchKey: input.key }],
+          },
+        })),
+      };
+      return { runId: "delivery" };
+    },
+  });
+  const editor = page.getByRole("textbox", { name: `Message Thread ${id}` });
+  const request = "把刚才讨论的方案交给研发团队执行";
+  await editor.click();
+  await userEvent.keyboard(`${request}{Enter}`);
+  const receiver = page.getByRole("combobox", { name: "Send to" });
+  await expect.element(receiver).toHaveValue(`team:${named.id}`);
+  const history = page.getByRole("textbox", { name: "Selected history (reference only)" });
+  const quoted = history.element();
+  if (!(quoted instanceof HTMLTextAreaElement)) throw new Error("Missing context preview");
+  expect(quoted.value).toContain(`Answer 1 for ${id}.`);
+  expect(quoted.value).not.toContain("Answer 0");
+  await button("Cancel").click();
+  await expect.element(editor).toHaveTextContent(request);
+  await editor.click();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(history).toBeVisible();
+  await page.viewport(390, 844);
+  await history.fill("Only the approved plan");
+  expect(writes).toHaveLength(0);
+  expect(starts).toHaveLength(0);
+  expect(dispatchedCommands()).not.toContainEqual(
+    expect.objectContaining({ type: "message.dispatch" }),
+  );
+  await button("Create and dispatch").click();
+  await expect.poll(() => starts.length).toBe(1);
+  expect(writes).toMatchObject([
+    {
+      change: {
+        type: "create",
+        ownerTeamId: named.id,
+        fields: { source: { threadId: id, messageId: `${id}-assistant-1` } },
+      },
+    },
+  ]);
+  expect(starts).toMatchObject([
+    {
+      action: "taskTeam",
+      threadId: id,
+      team: {
+        taskId,
+        team: { id: named.id },
+        brief: expect.stringContaining("Only the approved plan"),
+      },
+    },
+  ]);
+  expect(JSON.stringify(starts)).not.toContain("Answer 1");
+  const link = page.getByRole("link", { name: "Open task" });
+  await expect.element(link).toBeVisible();
+  expect(link.element().getAttribute("href")).toContain(`task=${taskId}`);
+  expect(link.element().getAttribute("href")).toContain(`space=${named.id}`);
+});
 
 it.each([false, true])(
   "retries one owned delivery with its source (already started: %s)",
@@ -95,23 +308,7 @@ it.each([false, true])(
     const thread = threadWithHistory(threadId, 1);
     const ownerTeamId = data.teams![0]!.id;
     const id = "9726ad37-20cf-467c-b1e2-54043ff186e6";
-    const run: WorkflowRun = {
-      runId: "delivery",
-      workflow: TASK_TEAM_WORKFLOW,
-      title: "Review",
-      version: 1,
-      startedAt: at,
-      updatedAt: at,
-      endedAt: at,
-      status: "completed",
-      pauses: 0,
-      detail: null,
-      result: "OK",
-      retired: false,
-      resumesAt: null,
-      parentRunId: null,
-      parentStep: null,
-    };
+    const run = delivery;
     const writes: KnowledgeWriteInput[] = [];
     const launches: WorkflowStudioInput[] = [];
     let snapshot = data;

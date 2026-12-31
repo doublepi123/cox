@@ -262,7 +262,7 @@ export function useComposerMenuItems({
         ? teamMenuItems(directory, pathTriggerQuery, language === "zh")
         : [];
       return [
-        ...dispatch.filter((item) => !item.target),
+        ...dispatch,
         ...matchComposerThreadItems({
           shells: environmentThreadShells,
           environmentId,
@@ -276,7 +276,6 @@ export function useComposerMenuItems({
           modelOptionsByInstance: modelMentions?.modelOptionsByInstance ?? new Map<never, never>(),
           query: pathTriggerQuery,
         }),
-        ...dispatch.filter((item) => item.target),
         ...matchComposerProjectItems({ projects, environmentId, query: pathTriggerQuery }).map(
           (item) => ({
             ...item,

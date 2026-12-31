@@ -34,7 +34,7 @@ import { Textarea } from "../ui/textarea";
 import type { WorkflowStudio } from "../workflows/useWorkflowStudio";
 import { runtimeModeConfig } from "./runtimeModeConfig";
 import type { TeamDraft } from "./TeamChat";
-import { teamBrief, teamMention, teamRequest } from "./teamChat.logic";
+import { handoffTeam, teamBrief, teamMention, teamRequest } from "./teamChat.logic";
 
 type Props = {
   environmentId: EnvironmentId;
@@ -70,11 +70,12 @@ export default function TeamDispatchDialog({
   const roles = [...(data?.taskRoles ?? []), ...(data?.globalTaskRoles ?? [])];
   const roster = useAgentOptions(environmentId, projectId, roles);
   const mention = teamMention(draft.prompt);
+  const { handoff } = draft;
   const [prompt, setPrompt] = useState(mention?.body ?? draft.prompt);
   const [context, setContext] = useState(draft.context ?? "");
-  const [choice, setChoice] = useState(draft.target ?? (mention ? "" : pinned));
-  const [keep, setKeep] = useState(Boolean(pinned && !mention && !draft.target));
-  const [destination, setDestination] = useState(draft.taskId ?? "new");
+  const [choice, setChoice] = useState(draft.target ?? (mention || handoff ? "" : pinned));
+  const [keep, setKeep] = useState(Boolean(pinned && !mention && !draft.target && !handoff));
+  const [destination, setDestination] = useState(handoff?.consult ? "" : (draft.taskId ?? "new"));
   const [requireAcceptance, setRequireAcceptance] = useState(true);
   const [creating, setCreating] = useState(false);
   const [createdId, setCreatedId] = useState("");
@@ -97,11 +98,13 @@ export default function TeamDispatchDialog({
   const preferred = teams.find((item) => item.isDefault) ?? teams[0];
   const target =
     choice ||
-    (mention?.kind !== "member" && preferred
-      ? `team:${preferred.id}`
-      : mention?.kind !== "team" && roles[0]
-        ? `member:${roles[0].id}`
-        : "");
+    (handoff
+      ? handoffTeam(teams, handoff.recipient)
+      : mention?.kind !== "member" && preferred
+        ? `team:${preferred.id}`
+        : mention?.kind !== "team" && roles[0]
+          ? `member:${roles[0].id}`
+          : "");
   const profile = teams.find((item) => `team:${item.id}` === target);
   const member = roles.find((item) => `member:${item.id}` === target);
   const create = !!profile && destination === "new";
@@ -153,6 +156,18 @@ export default function TeamDispatchDialog({
         : "Worktrees require source control write access.")) ||
     (!creating && error) ||
     (data && !canWrite && t("Project knowledge is read-only")) ||
+    (data &&
+      handoff &&
+      !target &&
+      (zh
+        ? `无法唯一匹配「${handoff.recipient}」，请手动选择接收方。`
+        : `No unique match for “${handoff.recipient}”. Choose a recipient.`)) ||
+    (handoff?.reference &&
+      !draft.context &&
+      prompt === draft.prompt &&
+      (zh
+        ? "没有可引用的上一条完整回复，请先补充任务内容。"
+        : "No completed reply to share. Add the task details first.")) ||
     (data && taskId && !task && t("Task unavailable")) ||
     (data &&
       !teams.length &&
@@ -277,7 +292,7 @@ export default function TeamDispatchDialog({
               >
                 {!profile && !member && (
                   <option value={target} disabled>
-                    {t("Unavailable")}
+                    {handoff && !target ? (zh ? "请选择团队" : "Choose a team") : t("Unavailable")}
                   </option>
                 )}
                 <optgroup label={zh ? "团队" : "Teams"}>
@@ -400,12 +415,20 @@ export default function TeamDispatchDialog({
               <label className="grid gap-1.5 font-medium">
                 {t("Selected history (reference only)")}
                 <Textarea
+                  aria-label={t("Selected history (reference only)")}
                   rows={4}
                   scrollable
                   dir="auto"
                   value={context}
                   onChange={(e) => setContext(e.target.value)}
                 />
+                {handoff && (
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {zh
+                      ? "仅引用上一条回复，可编辑或清空。"
+                      : "Last reply only. Edit or clear it before sending."}
+                  </span>
+                )}
               </label>
             )}
             <label className="flex min-h-11 items-center gap-2 sm:min-h-7">

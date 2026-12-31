@@ -285,8 +285,14 @@ In team chat, post a note, check progress, ask for advice or preview tasks. Edit
 split and priorities before confirming. Save without running to create tasks without starting
 agents. Independent tasks can run in parallel. For ordered tasks, confirmation starts only the
 first: finish each prerequisite before manually starting the next. Quote a previous message
-or report to include it as context. In an ordinary chat, use **Team** to create a delivery,
-link an existing task or consult without creating one. Only the selected text is shared.
+or report to include it as context.
+
+In a saved project chat with workflows enabled, type `@` to see teams and members alongside
+files, or use **Team**. You can also write “Hand the previous plan to the Review team” or
+“把刚才讨论的方案交给研发团队执行”. Cox opens a preview, not a running task. If you refer
+to prior discussion, check the quoted reply or plan and edit or clear it before confirming.
+Choose a recipient if there is no unique match. Create a delivery, link an existing task or
+consult without creating one. The original conversation shows the delivery's progress.
 
 Connect providers in **Settings → Providers**. Under **My teams → Templates**, select
 **Project** or **Global** and preview a template such as **Development team** or **Code review**.

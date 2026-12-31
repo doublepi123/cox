@@ -1,14 +1,18 @@
 import type { EnvironmentId, ProjectId, ThreadId, WorkflowRun } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import * as Schema from "effect/Schema";
 import { UsersRoundIcon } from "lucide-react";
 import { createContext, lazy, Suspense, use, useState, type ReactNode } from "react";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentThreadDetails } from "~/state/threads";
 import { useTaskWritePermission } from "../knowledge/useProjectKnowledge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
 import { WorkflowChat, type WorkflowChatProps } from "../workflows/WorkflowChat";
+import { handoffReference, parseTeamHandoff, type TeamHandoff } from "./teamChat.logic";
 
 const TeamDispatchDialog = lazy(() => import("./TeamDispatchDialog"));
 const TeamTimelineCards = lazy(() => import("./TeamTimelineCards"));
@@ -26,6 +30,7 @@ export function TeamTimeline({ state }: { state: TeamTimelineState }) {
 
 export type TeamDraft = {
   prompt: string;
+  handoff?: TeamHandoff;
   target?: string;
   context?: string;
   messageId?: string;
@@ -74,14 +79,25 @@ export function TeamChatProvider({
   const writable = useTaskWritePermission(environmentId);
   const available = enabled && writable && studio.allowed;
   if (draft && (!available || draft.scope !== scope)) setDraft(null);
+  const open = (input: TeamDraft) => {
+    const handoff = input.target || input.context ? null : parseTeamHandoff(input.prompt);
+    const reference = handoff?.reference
+      ? handoffReference(
+          appAtomRegistry.get(
+            environmentThreadDetails.visibleTurnItemsAtom(scopeThreadRef(environmentId, threadId)),
+          ),
+          threadId,
+        )
+      : null;
+    setDraft({
+      ...input,
+      scope,
+      ...(handoff ? { handoff } : {}),
+      ...reference,
+    });
+  };
   return (
-    <TeamContext
-      value={
-        available
-          ? { pinned, unpin: () => setPinned(""), open: (input) => setDraft({ ...input, scope }) }
-          : null
-      }
-    >
+    <TeamContext value={available ? { pinned, unpin: () => setPinned(""), open } : null}>
       <Revision value={revision}>{children}</Revision>
       {available && draft?.scope === scope && (
         <Suspense fallback={null}>

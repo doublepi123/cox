@@ -1259,6 +1259,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerTrigger =
     mention &&
     rawComposerTrigger?.kind === "path" &&
+    !/^(team|member|团队|成员)$/iu.test(rawComposerTrigger.query) &&
     isTriggerAtPromptStart(prompt, rawComposerTrigger)
       ? null
       : rawComposerTrigger;
@@ -1396,9 +1397,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   } = useComposerMenuItems({
     composerTrigger,
     dispatchProjectId:
-      canDispatchTeam && composerTrigger && isTriggerAtPromptStart(prompt, composerTrigger)
-        ? activeProjectId
-        : null,
+      canDispatchTeam && !prompt.trimStart().startsWith("/") ? activeProjectId : null,
     environmentId,
 
     gitCwd,
@@ -2260,9 +2259,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
     if (item.type === "dispatch") {
-      if (trigger.kind !== "path" || !isTriggerAtPromptStart(snapshot.value, trigger)) return;
+      if (trigger.kind !== "path" || !canDispatchTeam) return;
       dismissComposerTrigger(trigger);
-      const rest = snapshot.value.slice(trigger.rangeEnd).trimStart();
+      const before = snapshot.value.slice(0, trigger.rangeStart);
+      const after = snapshot.value.slice(trigger.rangeEnd);
+      const rest = `${before}${after}`.trim();
       openTeam(item.target ? rest : `${item.label} ${rest}`, item.target);
       return;
     }
