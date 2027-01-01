@@ -125,6 +125,13 @@ export function followThroughCases(
         assert.equal(calls[2]?.launch?.runtimeMode, "approval-required");
         assert.equal(calls[2]?.launch?.interactionMode, "plan");
         assert.include(calls[2]?.prompt ?? "", batchOne.evidence);
+        const review = calls[2]?.prompt ?? "";
+        for (const step of end.steps.filter((s) => s.kind === "agent" && s.threadId === "t-1")) {
+          assert.isString(step.messageId);
+          assert.isString(step.endedAt);
+          assert.include(review, step.messageId ?? "");
+          assert.include(review, step.endedAt ?? "");
+        }
         assert.include(String(end.result), verified.evidence);
         assert.include(String(end.result), delivered.report);
       }),
