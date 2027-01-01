@@ -34,8 +34,16 @@ import { ServerConfig } from "../config.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { launchThread } from "../orchestration-v2/ThreadMessageIntake.ts";
-import { knowledgeScopeForProject } from "../project/KnowledgeAccess.ts";
-import { prepareTaskAttachments, readAgentDirectory } from "../project/ProjectKnowledge.ts";
+import {
+  knowledgeScopeForProject,
+  sameSelection,
+  taskTeamReady,
+} from "../project/KnowledgeAccess.ts";
+import {
+  prepareTaskAttachments,
+  readAgentDirectory,
+  readKnowledge,
+} from "../project/ProjectKnowledge.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { DocumentText } from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -156,6 +164,32 @@ const make = Effect.gen(function* () {
       const messageId = MessageId.make(id);
       const outputSchema =
         input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
+      const task = input.ownership;
+      if (task) {
+        if (
+          !task.followThrough ||
+          !input.managedTeam ||
+          input.origin.workflow !== TASK_TEAM_WORKFLOW ||
+          (input.thread === undefined && input.project !== task.projectId) ||
+          Option.isNone(config)
+        )
+          return yield* new WorkflowAgentError({ reason: "Task owner scope is unavailable." });
+        const { project } = yield* projectDefaults(task.projectId);
+        const scope = yield* knowledgeScopeForProject(
+          task.projectId,
+          project,
+          config.value.stateDir,
+        ).pipe(Effect.mapError(failed("Cannot check task ownership")));
+        const snapshot = yield* Effect.tryPromise({
+          try: () => readKnowledge(scope),
+          catch: failed("Cannot check task ownership"),
+        });
+        if (!taskTeamReady(snapshot, task, snapshot.revision, false, input.origin.runId))
+          return yield* new WorkflowAgentError({
+            reason:
+              "The task or its owner's permissions changed. Review the task before continuing.",
+          });
+      }
 
       if (input.thread !== undefined) {
         if (input.launch !== undefined) return yield* launchOnContinue;
@@ -170,7 +204,8 @@ const make = Effect.gen(function* () {
         }
         if (
           input.managedTeam &&
-          (shell.workflowRun?.runId !== input.origin.runId ||
+          (shell.archivedAt !== null ||
+            shell.workflowRun?.runId !== input.origin.runId ||
             shell.workflowRun.workflow !== input.origin.workflow ||
             shell.workflowRun.environmentId !== here ||
             (shell.workflowRun.workflow !== TASK_TEAM_WORKFLOW && !shell.workflowRun.managedTeam))
@@ -178,6 +213,31 @@ const make = Effect.gen(function* () {
           return yield* new WorkflowAgentError({
             reason: "Team continuation is outside this run.",
           });
+        }
+        if (task) {
+          const [member] = task.participants;
+          const { defaults } = yield* projectDefaults(task.projectId);
+          if (
+            !member ||
+            shell.projectId !== task.projectId ||
+            shell.runtimeMode !== member.runtimeMode ||
+            shell.interactionMode !== "default" ||
+            shell.createdBy !== "system" ||
+            shell.creationSource !== "server" ||
+            shell.latestRunStopRequested ||
+            shell.status === "cancelled" ||
+            shell.status === "interrupted" ||
+            shell.status === "rolled_back" ||
+            shell.pendingRuntimeRequest ||
+            Boolean(shell.worktreePath) !== member.worktree ||
+            !sameSelection(
+              shell.modelSelection,
+              normalizeModelServiceSelection(defaults, member.model),
+            )
+          )
+            return yield* new WorkflowAgentError({
+              reason: "Task thread stopped or changed. Check its current scope before continuing.",
+            });
         }
         const sent = yield* threads
           .sendToThread({

@@ -3288,10 +3288,22 @@ export const layerWsRpc = (
             for (const role of [...input.team.participants, input.team.lead]) {
               if (role) yield* checkRoleCapacity(scope.projectId, data, role.id);
             }
+            if (input.team.followThrough && entry?.task) {
+              yield* checkTaskSettlement(scope.projectId, entry.task);
+              for (const previous of entry.task.runs ?? []) {
+                const detail = yield* workflows
+                  .get(previous.id)
+                  .pipe(Effect.mapError(knowledgeStoreError));
+                if (!detail.run.endedAt)
+                  return yield* new KnowledgeError({
+                    message: "This task already has active work. Open its run instead.",
+                  });
+              }
+            }
             const last = entry?.task?.runs?.findLast(
               (row) => row.dispatchKey && row.teamId === profile?.id,
             );
-            if (last) {
+            if (last && !input.team.followThrough) {
               const detail = yield* workflows
                 .get(last.id)
                 .pipe(Effect.mapError(knowledgeStoreError));

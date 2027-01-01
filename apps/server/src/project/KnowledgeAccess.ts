@@ -61,7 +61,7 @@ export const resolveKnowledgeScope = Effect.fn("KnowledgeAccess.resolveKnowledge
 
 type KnowledgeThread = Pick<OrchestrationV2ThreadShell, "projectId" | "deletedAt">;
 
-function sameSelection(a: ModelSelection, b: ModelSelection) {
+export function sameSelection(a: ModelSelection, b: ModelSelection) {
   return (
     a.instanceId === b.instanceId &&
     a.model === b.model &&
@@ -178,9 +178,21 @@ export function taskTeamReady(
   team: TaskTeamInput,
   revision: string,
   chat = false,
+  runningId?: string,
 ) {
   const task = data.entries.find((e) => e.id === team.taskId && e.kind === "todo");
   if (!validRecipe(data, team) || data.revision !== revision) return false;
+  if (
+    team.followThrough &&
+    (chat ||
+      team.mode !== "sequence" ||
+      team.team ||
+      team.recipe ||
+      team.lead ||
+      team.participants.length !== 1 ||
+      task?.task?.budget)
+  )
+    return false;
   if (chat) {
     if (
       task ||
@@ -197,7 +209,8 @@ export function taskTeamReady(
       task.task?.ownerTeamId &&
       task.task.ownerTeamId !== team.team.id &&
       !task.task.collaboratorTeamIds?.includes(team.team.id)) ||
-    (task.task?.runs?.length ?? 0) >= 200 ||
+    ((task.task?.runs?.length ?? 0) >= 200 &&
+      !task.task?.runs?.some((run) => run.id === runningId)) ||
     task.title !== team.title ||
     (task.task?.attachments?.length ?? 0) !== (team.attachmentIds?.length ?? 0) ||
     team.attachmentIds?.some((id, index) => task.task?.attachments?.[index]?.id !== id) ||
@@ -213,6 +226,7 @@ export function taskTeamReady(
         .find((r) => r.id === member.id);
       return (
         role &&
+        (!team.followThrough || role.budget === null) &&
         role.name === member.name &&
         sanitizeLinkedPrompt(role.instructions).text === member.role &&
         role.runtimeMode === member.runtimeMode &&

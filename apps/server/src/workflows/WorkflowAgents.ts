@@ -6,6 +6,7 @@ import type {
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProviderInteractionMode,
   RuntimeMode,
+  TaskTeamInput,
 } from "@t3tools/contracts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -93,6 +94,7 @@ export class WorkflowAgents extends Context.Service<
     /** Start a turn. The same `key` is the same turn, however often it is asked for. */
     readonly start: (input: {
       readonly managedTeam?: boolean;
+      readonly ownership?: TaskTeamInput;
       readonly key: string;
       /** The run and step this turn is for, which a new thread is marked with. */
       readonly origin: { readonly runId: string; readonly workflow: string; readonly step: string };

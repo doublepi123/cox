@@ -69,6 +69,13 @@ import { noteReference } from "./runReferences.ts";
 import { agent, ask, settleTurn } from "./workflowAgent.ts";
 import { isTaskFileSelection, taskTeamWorkflow } from "./TaskTeamWorkflow.ts";
 import { managedTeamCases } from "./ManagedTeam.testCases.ts";
+import {
+  followThroughCases,
+  ownerInput,
+  batchOne,
+  delivered,
+  verified,
+} from "./FollowThrough.testCases.ts";
 import { savedTeamCases } from "./SavedTeam.testCases.ts";
 import { teamDeliveryCase } from "./TeamDelivery.testCases.ts";
 import { runTeam } from "./workflowRunTeam.ts";
@@ -2943,8 +2950,60 @@ const runTeamDelivery = (
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped, Effect.orDie);
 
 managedTeamCases(runTeamDelivery);
+followThroughCases(runTeamDelivery);
 savedTeamCases(runTeamDelivery);
 teamDeliveryCase(runTeamDelivery);
+
+it.effect(
+  "follow-through replays a checkpoint across restart without repeating work or decisions",
+  () =>
+    Effect.gen(function* () {
+      const agents = fakeAgents();
+      const starts: string[] = [];
+      const { boot } = yield* harness(undefined, {
+        ...agents.service,
+        start: (input) => {
+          starts.push(input.origin.step);
+          return agents.service.start(input);
+        },
+      });
+      const runId = yield* boot(
+        Effect.gen(function* () {
+          const service = yield* Workflows.Workflows;
+          const started = yield* service.start(taskTeamWorkflow.name, ownerInput, studioTeam);
+          const id = started.runId;
+          yield* agents.end(id, "owner-1/0", {
+            output: { ...batchOne, status: "decision", report: "Which validation target?" },
+          });
+          const wait = yield* service.waitFor(
+            id,
+            (run) => run.detail === "decision-1" || !!run.endedAt,
+          );
+          assert.equal(wait.status, "waiting", wait.detail ?? "");
+          assert.deepStrictEqual(starts, ["owner-1"]);
+          return id;
+        }),
+        [taskTeamWorkflow],
+      );
+      yield* boot(
+        Effect.gen(function* () {
+          const service = yield* Workflows.Workflows;
+          const again = yield* service.start(taskTeamWorkflow.name, ownerInput, studioTeam);
+          assert.equal(again.runId, runId);
+          yield* service.answer(runId, "decision-1", { choice: "Continue", reason: "Linux" });
+          const next = yield* agents.started(runId, "owner-2/0");
+          assert.equal(next.thread, "thread-1");
+          assert.include(next.prompt, "Linux");
+          yield* agents.end(runId, "owner-2/0", { output: delivered });
+          yield* agents.end(runId, "verify-3/0", { output: verified });
+          const result = yield* service.waitFor(runId, status("completed", "stopped", "paused"));
+          assert.equal(result.status, "completed", result.detail ?? "");
+          assert.deepStrictEqual(starts, ["owner-1", "owner-2", "verify-3"]);
+        }),
+        [taskTeamWorkflow],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 const decodeAgentDirectory = Schema.decodeUnknownSync(AgentDirectory);
 const queuedTeam = (concurrency: number, workerLimit: number) => {

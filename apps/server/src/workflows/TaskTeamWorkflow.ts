@@ -7,6 +7,7 @@ import { WorkflowAgents } from "./WorkflowAgents.ts";
 import { managedTeam } from "./ManagedTeam.ts";
 import { savedTeam } from "./SavedTeam.ts";
 import { taskRoleOptions } from "./TaskRoleAgent.ts";
+import { followThrough } from "./FollowThrough.ts";
 
 const fingerprint = "cox-task-team-v1";
 
@@ -41,6 +42,8 @@ export const taskTeamWorkflow = {
           Array.from({ length: 24 }, (_, i) => [
             [`work-${i + 1}`, "Work"],
             [`redo-work-${i + 1}`, "Review"],
+            [`owner-${i + 1}`, "Work"],
+            [`verify-${i + 1}`, "Review"],
           ]).flat(),
         ),
         review: "Review",
@@ -78,6 +81,7 @@ export const taskTeamWorkflow = {
           };
         }
         yield* title(team.title);
+        if (team.followThrough) return yield* followThrough(team, roleAgents);
         if (team.team) return yield* savedTeam(team, roleAgents);
         if (team.recipe) return yield* managedTeam(team, roleAgents);
         const run = (step: string, member: TaskParticipant, job: string, evidence: string) =>

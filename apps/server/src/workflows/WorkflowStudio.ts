@@ -162,6 +162,11 @@ export const workflowStudio = Effect.fn("workflowStudio")(function* (
       )
         return yield* requestError("Task team workflow unavailable.");
       const threadId = input.action === "spaceTeam" ? undefined : input.threadId;
+      if (
+        input.team.followThrough &&
+        (input.action !== "taskTeam" || input.intent || input.workflowStart)
+      )
+        return yield* requestError("Follow-through requires a task delivery to one role.");
       if (input.team.delivery !== undefined)
         return yield* requestError("Team delivery metadata is assigned by the server.");
       const order = input.action === "taskTeam" ? input.workflowStart : undefined;

@@ -851,6 +851,59 @@ describe("project todo task authorization and dependencies", () => {
       expect(ready({ ...team, participants: [{ ...member, ...patch }] })).toBe(false);
   });
 
+  it("only admits follow-through for a single authorized role on a live task", async ({
+    onTestFinished,
+  }) => {
+    const { scope } = await fixture(onTestFinished);
+    const saved = await save(scope, { type: "create", fields: { kind: "todo", title: "Migrate" } });
+    const role = {
+      id: "e39ed39c-f925-49b3-929c-c8ba84159401",
+      name: "Lead",
+      instructions: "Migrate",
+      runtimeMode: "approval-required",
+      model: { instanceId: ProviderInstanceId.make("codex"), model: "pinned" },
+      skills: [],
+      worktree: false,
+      concurrency: 1,
+      budget: null,
+      shortcuts: [],
+    } as const;
+    const data = { ...saved, taskRoles: [role] };
+    const member = { ...role, role: role.instructions, assignment: "" };
+    const team = {
+      projectId: scope.projectId,
+      title: "Migrate",
+      taskId: find(data, "Migrate").id,
+      brief: "Finish both batches",
+      participants: [member],
+      mode: "sequence",
+      lead: null,
+      followThrough: { maxTurns: 4 },
+    } as const;
+    expect(taskTeamReady(data, team, data.revision)).toBe(true);
+    expect(taskTeamReady(data, { ...team, mode: "parallel" }, data.revision)).toBe(false);
+    expect(taskTeamReady(data, { ...team, taskId: role.id }, data.revision, true)).toBe(false);
+    expect(taskTeamReady(data, { ...team, maxSteps: 12 }, data.revision)).toBe(false);
+    for (const change of [
+      { budget: 10_000 },
+      { runtimeMode: "full-access" as const },
+      { model: null, instructions: "New scope" },
+    ]) {
+      expect(
+        taskTeamReady({ ...data, taskRoles: [{ ...role, ...change }] }, team, data.revision),
+      ).toBe(false);
+    }
+    const constrained = {
+      ...data,
+      entries: data.entries.map((item) => ({
+        ...item,
+        task: { budget: { softTokenLimit: 1000 } },
+      })),
+    };
+    expect(taskTeamReady(constrained, team, constrained.revision)).toBe(false);
+    expect(taskTeamReady(data, team, "stale")).toBe(false);
+  });
+
   it("admits a supervised mixed-scope council but rejects duplicate models and fallback seats", async ({
     onTestFinished,
   }) => {
