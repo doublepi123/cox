@@ -56,6 +56,7 @@ import { linkKnowledgeExecution, linkTaskRun } from "./useProjectKnowledge";
 import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { buildTeamRun } from "./teamDispatch";
+import { TaskOwnership, ownedDelivery, ownershipIssue, type Responsibility } from "./TaskOwnership";
 import { useTeamWorkflowChoice } from "./TeamWorkflowChoice";
 import { useTaskFileLoader } from "./useTaskFiles";
 import {
@@ -94,6 +95,8 @@ const useTaskDraft = createHandoffDraft<{
   saved: KnowledgeEntry | null;
   assigned: string;
   mode: string;
+  responsibility: Responsibility;
+  turns: number;
   files: File[];
   agent: ProviderInstanceId | null;
   model: string;
@@ -144,6 +147,8 @@ function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope
     pending: null,
     error: "",
     requireAcceptance: entry ? entry.task?.acceptance === "user" : true,
+    responsibility: "",
+    turns: 6,
     mode: entry?.task?.ownerTeamId
       ? `team:${entry.task.ownerTeamId}`
       : entry?.threadId
@@ -220,6 +225,18 @@ function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope
   );
   const teamIssue = teamRoles.map((r) => (r ? roster.issueFor(r) : t("Unavailable"))).find(Boolean);
   const role = mode === "owner" ? owner : null;
+  const [responsibility, setResponsibility] = draft.field("responsibility");
+  const [turns, setTurns] = draft.field("turns");
+  const scopeMode = responsibility || (role?.specialty === "orchestrator" ? "" : "once");
+  const follow = !!role && scopeMode === "follow";
+  const ownerIssue = role
+    ? ownershipIssue(role, saved, zh) ||
+      (!workflowEnabled
+        ? t("Workflows are off")
+        : !studio.allowed
+          ? t("You do not have permission to run workflows on this server.")
+          : "")
+    : "";
   const worktree = mode === "worktree" || Boolean(role?.worktree);
   const agents = providerInstanceEntriesFor(providers, settings, projectId).filter(
     isProviderInstancePickerReady,
@@ -306,6 +323,8 @@ function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope
       uncertain ||
       (teamRoles.some((r) => r?.worktree) && !canWorktree)
     : disabled ||
+      (!!role && !scopeMode) ||
+      (follow && !!ownerIssue) ||
       !canOperate ||
       uncertain ||
       !provider ||
@@ -431,7 +450,7 @@ function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope
         finish();
         return;
       }
-      if (profile) {
+      if (profile || (role && follow)) {
         const taskId = task.id;
         if (requireAcceptance !== (task.task?.acceptance === "user")) {
           const updated = await mutate(
@@ -443,6 +462,7 @@ function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope
         }
         const ownerTeamId = task.task?.ownerTeamId;
         if (
+          profile &&
           ownerTeamId &&
           ownerTeamId !== profile.id &&
           !task.task?.collaboratorTeamIds?.includes(profile.id)
@@ -459,18 +479,24 @@ function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope
           revision = updated.revision;
           task = updated.entries.find((item) => item.id === taskId) ?? task;
         }
-        const team = buildTeamRun({
-          profile,
-          roles: roster.roles,
-          resolve: roster.resolve,
-          projectId,
-          taskId: task.id,
-          title: task.title,
-          brief: [task.body, task.task?.rejectReason].filter(Boolean).join("\n\n") || task.title,
-          ...(task.task?.attachments?.length
-            ? { attachmentIds: task.task.attachments.map((a) => a.id) }
-            : {}),
-        });
+        const responsible = profile ?? role;
+        if (!responsible) throw new Error(t("Task unavailable"));
+        const team =
+          "members" in responsible
+            ? buildTeamRun({
+                profile: responsible,
+                roles: roster.roles,
+                resolve: roster.resolve,
+                projectId,
+                taskId: task.id,
+                title: task.title,
+                brief:
+                  [task.body, task.task?.rejectReason].filter(Boolean).join("\n\n") || task.title,
+                ...(task.task?.attachments?.length
+                  ? { attachmentIds: task.task.attachments.map((a) => a.id) }
+                  : {}),
+              })
+            : ownedDelivery({ projectId, task, role: responsible, roster, maxTurns: turns });
         const signature = JSON.stringify([team, workflowChoice.order]);
         if (attempt.current?.signature !== signature)
           attempt.current = { signature, key: requestId };
@@ -483,7 +509,7 @@ function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope
         });
         if (!runId) throw new Error(t("The server did not return a new run."));
         launched = true;
-        const name = `${profile.name} · ${task.title}`;
+        const name = `${responsible.name} · ${task.title}`;
         setUnlinked({ id: runId, name, taskId: task.id });
         await linkTaskRun(environmentId, projectId, task.id, runId, name);
         setUnlinked(null);
@@ -759,6 +785,8 @@ function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope
                     disabled={busy}
                     onChange={(e) => {
                       setAssigned(e.target.value);
+                      setResponsibility("");
+                      setTurns(6);
                       setMode(
                         e.target.value.startsWith("team:")
                           ? e.target.value
@@ -808,7 +836,7 @@ function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope
               )}
             </div>
           )}
-          {(!saved || usingTeam) && (
+          {(!saved || usingTeam || follow) && (
             <div className="grid min-w-0 gap-1">
               <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-8">
                 <input
@@ -848,7 +876,11 @@ function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope
                   className={select}
                   value={mode}
                   disabled={busy}
-                  onChange={(e) => setMode(e.target.value)}
+                  onChange={(e) => {
+                    setMode(e.target.value);
+                    setResponsibility("");
+                    setTurns(6);
+                  }}
                 >
                   {saved?.threadId && (
                     <option value="continue">
@@ -930,6 +962,16 @@ function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope
                 </div>
               )}
             </>
+          )}
+          {role && (
+            <TaskOwnership
+              value={scopeMode}
+              onChange={setResponsibility}
+              turns={turns}
+              onTurns={setTurns}
+              disabled={busy}
+              issue={ownerIssue}
+            />
           )}
           <HandoffScope
             environmentId={environmentId}
@@ -1027,11 +1069,15 @@ function TaskForm({ section, entry, canWorktree, close, scope }: Props & { scope
               <Button size="touch" disabled={cannotRun} onClick={() => void submit(true)}>
                 {pending === "run"
                   ? t("Starting…")
-                  : saved
-                    ? continuing
-                      ? t("Continue task")
-                      : t("Start task")
-                    : t("Create and run")}
+                  : follow
+                    ? zh
+                      ? "开始持续执行"
+                      : "Start follow-through"
+                    : saved
+                      ? continuing
+                        ? t("Continue task")
+                        : t("Start task")
+                      : t("Create and run")}
               </Button>
             </div>
           </div>

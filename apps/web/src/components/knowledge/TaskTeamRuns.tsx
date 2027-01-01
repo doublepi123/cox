@@ -34,6 +34,7 @@ import { SaveTaskResult } from "./SaveTaskResult";
 import { Button } from "../ui/button";
 import { hasThreadUsageAmount, ThreadUsageAmountView } from "../chat/ThreadUsageAmount";
 import {
+  currentCheckpoint,
   deliveryStepStatus,
   taskDeliveryProgress,
   taskDeliveryStepName,
@@ -53,6 +54,8 @@ const statusLabels = {
   blocked: "Blocked",
   changes: "Returned for changes",
   approval: "Waiting",
+  progress: "In progress",
+  decision: "Needs you",
 } as const;
 
 const executionStatusLabels = {
@@ -242,6 +245,9 @@ function MemberStep({
     (typeof step.result === "string"
       ? step.result
       : (step.detail ?? (step.result == null ? "" : JSON.stringify(step.result))));
+  const round = /^(owner|verify)-(\d+)$/.exec(step.name);
+  const state = deliveryStepStatus(step);
+  const phase = round?.[1] === "verify" ? (zh ? "复核" : "Verification") : zh ? "执行" : "Work";
   return (
     <div className="grid min-w-0 gap-1 border-t py-2">
       {local && step.status === "running" && (
@@ -249,7 +255,8 @@ function MemberStep({
       )}
       <details>
         <summary className="min-h-11 cursor-pointer py-3 text-sm wrap-anywhere sm:min-h-7 sm:py-1">
-          {label} · {t(statusLabels[deliveryStepStatus(step)])}
+          {round ? `${phase} ${round[2]}${thread ? ` · ${label}` : ""}` : label} ·{" "}
+          {state === "progress" ? (zh ? "阶段进展" : "Checkpoint") : t(statusLabels[state])}
         </summary>
         {thread && !thread.deletedAt && (
           <div>
@@ -577,6 +584,10 @@ export function TaskTeamRuns({
         const round = runs.length - index;
         const text = taskRunText(detail, target, zh);
         const progress = taskDeliveryProgress(detail);
+        const limit = detail?.run.tags
+          ?.find((tag) => /^follow-through:\d+$/.test(tag))
+          ?.split(":")[1];
+        const checkpoint = detail && limit ? currentCheckpoint(detail.steps) : null;
         const queued =
           progress.queued || activity.get(JSON.stringify(["workflow", record.id]))?.queued;
         return (
@@ -595,25 +606,55 @@ export function TaskTeamRuns({
                   ? t("Queued")
                   : detail
                     ? t(
-                        hasTeamHandoff(detail.run)
-                          ? "Awaiting review"
-                          : statusLabels[detail.run.status],
+                        detail.questions?.length && !detail.run.endedAt
+                          ? "Needs you"
+                          : detail.run.status === "waiting" &&
+                              detail.run.detail?.startsWith("agent ") &&
+                              progress.active
+                            ? "Running"
+                            : hasTeamHandoff(detail.run)
+                              ? "Awaiting review"
+                              : statusLabels[detail.run.status],
                       )
                     : t("Open run")}
               </span>
               <span className="text-xs text-muted-foreground">
                 {zh ? `第 ${round} 轮` : `Round ${round}`}
               </span>
-              {progress.total > 0 && (
+              {limit ? (
                 <span className="text-xs text-muted-foreground tabular-nums">
                   {zh
-                    ? `${progress.done}/${progress.total} 个岗位已完成`
-                    : `${progress.done}/${progress.total} jobs completed`}
-                  {progress.failed > 0 &&
-                    ` · ${zh ? `${progress.failed} 个失败` : `${progress.failed} failed`}`}
+                    ? `持续负责 · 已用 ${progress.total}/${limit} 轮`
+                    : `Follow-through · ${progress.total}/${limit} turns used`}
                 </span>
+              ) : (
+                progress.total > 0 && (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {zh
+                      ? `${progress.done}/${progress.total} 个岗位已完成`
+                      : `${progress.done}/${progress.total} jobs completed`}
+                    {progress.failed > 0 &&
+                      ` · ${zh ? `${progress.failed} 个失败` : `${progress.failed} failed`}`}
+                  </span>
+                )
               )}
             </div>
+            {checkpoint && !text && (
+              <div className="grid min-w-0 gap-1 text-xs wrap-anywhere">
+                {checkpoint.evidence && (
+                  <p className="line-clamp-3 text-muted-foreground">
+                    {zh ? "最近证据：" : "Latest evidence: "}
+                    {withoutMarker(checkpoint.evidence)}
+                  </p>
+                )}
+                {checkpoint.remaining.length > 0 && (
+                  <p>
+                    {zh ? "尚待完成：" : "Remaining: "}
+                    {withoutMarker(checkpoint.remaining.join(" · "))}
+                  </p>
+                )}
+              </div>
+            )}
             {!latest &&
               (detail?.run.status === "stopped" || detail?.run.status === "paused") &&
               detail.run.detail && (

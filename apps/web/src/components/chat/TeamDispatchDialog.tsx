@@ -22,6 +22,7 @@ import { createHandoffDraft } from "../knowledge/handoffDraft";
 import { openDelivery } from "../knowledge/teamConversation";
 import { manualTeam } from "../knowledge/taskTeamRecipes.logic";
 import { buildTeamRun } from "../knowledge/teamDispatch";
+import { TaskOwnership, ownershipIssue, type Responsibility } from "../knowledge/TaskOwnership";
 import { useTeamWorkflowChoice } from "../knowledge/TeamWorkflowChoice";
 import {
   linkTaskRun,
@@ -62,6 +63,8 @@ const useChatDraft = createHandoffDraft<{
   context: string;
   keep: boolean;
   destination: string;
+  responsibility: Responsibility;
+  turns: number;
   requireAcceptance: boolean;
   storeReference: boolean;
   creating: boolean;
@@ -129,7 +132,11 @@ export default function TeamDispatchDialog({
     prompt: mention?.body ?? draft.prompt,
     context: draft.context ?? "",
     keep: Boolean(pinned && !mention && !draft.target && !handoff),
-    destination: handoff?.consult ? "" : (draft.taskId ?? "new"),
+    destination: handoff?.consult
+      ? ""
+      : (draft.taskId ?? (target.startsWith("member:") ? "" : "new")),
+    responsibility: "once",
+    turns: 6,
     requireAcceptance: true,
     storeReference: true,
     creating: false,
@@ -146,6 +153,8 @@ export default function TeamDispatchDialog({
   const [context, setContext] = form.field("context");
   const [keep, setKeep] = form.field("keep");
   const [destination, setDestination] = form.field("destination");
+  const [responsibility, setResponsibility] = form.field("responsibility");
+  const [turns, setTurns] = form.field("turns");
   const [requireAcceptance, setRequireAcceptance] = form.field("requireAcceptance");
   const [creating, setCreating] = form.field("creating");
   const [createdId, setCreatedId] = form.field("createdId");
@@ -162,7 +171,7 @@ export default function TeamDispatchDialog({
   }, [planning, canWrite]);
   const profile = teams.find((item) => `team:${item.id}` === target);
   const member = roles.find((item) => `member:${item.id}` === target);
-  const create = !!profile && destination === "new";
+  const create = !!(profile || member) && destination === "new";
   const taskId = destination === "new" ? "" : destination;
   const tasks = data?.entries.filter(
     (entry) =>
@@ -174,6 +183,8 @@ export default function TeamDispatchDialog({
         entry.task.collaboratorTeamIds?.includes(profile.id)),
   );
   const task = tasks?.find((item) => item.id === taskId);
+  const follow = !!member && !!destination && responsibility === "follow";
+  const ownerIssue = member ? ownershipIssue(member, task ?? null, zh) : "";
   const attachmentIds = task?.task?.attachments?.map((file) => file.id) ?? [];
   const brief = teamBrief(prompt, context, t("Selected history (reference only)"));
   const taskBody = storeReference ? brief : teamBrief(prompt, "", "");
@@ -198,7 +209,17 @@ export default function TeamDispatchDialog({
       mode: "sequence",
       leadId: "",
     });
-    if (single.ready) team = { ...base, ...single.members };
+    if (single.ready)
+      team = {
+        ...base,
+        ...single.members,
+        ...(follow
+          ? {
+              followThrough: { maxTurns: turns },
+              brief: [task?.body, task?.task?.rejectReason, brief].filter(Boolean).join("\n\n"),
+            }
+          : {}),
+      };
     else issue = roster.issueFor(member) ?? t("Unavailable");
   }
   const participants = team ? [...(team.lead ? [team.lead] : []), ...team.participants] : [];
@@ -221,6 +242,11 @@ export default function TeamDispatchDialog({
   );
   const problem =
     draft.blocked ||
+    (follow && ownerIssue) ||
+    (!!member &&
+      !!destination &&
+      !responsibility &&
+      (zh ? "请选择负责范围。" : "Choose responsibility.")) ||
     (planning && (zh ? "请先退出计划模式。" : "Leave plan mode before dispatching.")) ||
     (!canWorktree &&
       participants.some((person) => person.worktree) &&
@@ -252,7 +278,8 @@ export default function TeamDispatchDialog({
       (zh ? "请先在「团队」中添加团队或岗位。" : "Add a team or role in Teams first.")) ||
     (data && target && !profile && !member && t("Unavailable")) ||
     issue ||
-    (brief.length > 128000 && t("Shorten the content to 128,000 characters or fewer."));
+    ((team?.brief.length ?? brief.length) > 128000 &&
+      t("Shorten the content to 128,000 characters or fewer."));
   const disabled =
     busy ||
     saving ||
@@ -273,7 +300,7 @@ export default function TeamDispatchDialog({
       let link = unlinked;
       if (!link && team) {
         let snapshot = data;
-        if (create && profile) {
+        if (create && (profile || member)) {
           setCreating(true);
           if (creating) snapshot = await refreshTaskSnapshot(environmentId, projectId);
           if (!active.current) return setBusy(false);
@@ -283,7 +310,7 @@ export default function TeamDispatchDialog({
                 type: "create",
                 requestId,
                 requireAcceptance,
-                ownerTeamId: profile.id,
+                ...(profile ? { ownerTeamId: profile.id } : member ? { ownerId: member.id } : {}),
                 fields: {
                   kind: "todo",
                   title: team.title,
@@ -316,6 +343,7 @@ export default function TeamDispatchDialog({
             !openDelivery(delivery, snapshot.entries) ||
             delivery.task?.runs?.length ||
             delivery.task?.ownerTeamId !== profile?.id ||
+            delivery.task?.ownerId !== member?.id ||
             delivery.body !== taskBody ||
             delivery.title !== team.title ||
             delivery.threadId !== threadId
@@ -415,15 +443,19 @@ export default function TeamDispatchDialog({
               consult={!create && !taskId}
               attachments={task?.task?.attachments ?? []}
             />
-            {profile || tasks?.length || taskId ? (
+            {profile || member || tasks?.length || taskId ? (
               <label className="grid min-w-0 gap-1.5">
                 {zh ? "关联任务" : "Link task"}
                 <select
                   className={taskSelect}
-                  value={profile ? destination : taskId}
-                  onChange={(e) => setDestination(e.target.value)}
+                  value={destination}
+                  onChange={(e) => {
+                    setDestination(e.target.value);
+                    setResponsibility(member?.specialty === "orchestrator" ? "" : "once");
+                    setTurns(6);
+                  }}
                 >
-                  {profile && (
+                  {(profile || member) && (
                     <option value="new">
                       {zh ? "交付 · 创建新任务" : "Delivery · Create a task"}
                     </option>
@@ -449,6 +481,16 @@ export default function TeamDispatchDialog({
                 )}
               </label>
             ) : null}
+            {member && destination && (
+              <TaskOwnership
+                value={responsibility}
+                onChange={setResponsibility}
+                turns={turns}
+                onTurns={setTurns}
+                disabled={busy}
+                issue={ownerIssue}
+              />
+            )}
             {create && (
               <label className="flex min-h-8 items-center gap-2">
                 <input
@@ -626,17 +668,21 @@ export default function TeamDispatchDialog({
                     ? zh
                       ? "重试启动"
                       : "Retry launch"
-                    : create
+                    : follow
                       ? zh
-                        ? "创建并派发"
-                        : "Create and dispatch"
-                      : profile && !taskId
+                        ? "开始持续执行"
+                        : "Start follow-through"
+                      : create
                         ? zh
-                          ? "发起咨询"
-                          : "Consult"
-                        : zh
-                          ? "确认派发"
-                          : "Dispatch"}
+                          ? "创建并派发"
+                          : "Create and dispatch"
+                        : profile && !taskId
+                          ? zh
+                            ? "发起咨询"
+                            : "Consult"
+                          : zh
+                            ? "确认派发"
+                            : "Dispatch"}
             </Button>
           </div>
         </DialogFooter>

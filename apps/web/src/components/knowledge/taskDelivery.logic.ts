@@ -85,10 +85,33 @@ export function deliveryStepStatus(step: WorkflowStep) {
     !Array.isArray(result)
   ) {
     const state = "status" in result ? result.status : "verdict" in result ? result.verdict : null;
+    if (state === "decision") return "decision";
+    if (
+      state === "progress" ||
+      (state === "completed" &&
+        (("next" in result && result.next) ||
+          ("remaining" in result && Array.isArray(result.remaining) && result.remaining.length)))
+    )
+      return "progress";
     if (state === "blocked" || state === "failed" || state === "changes" || state === "approval")
       return state;
   }
   return step.status;
+}
+
+export function currentCheckpoint(steps: readonly WorkflowStep[]) {
+  const step = steps.findLast((item) => item.kind === "agent" && item.status === "completed");
+  const result = step?.result;
+  if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+  const evidence =
+    "evidence" in result && typeof result.evidence === "string" ? result.evidence : "";
+  const remaining =
+    "remaining" in result && Array.isArray(result.remaining)
+      ? result.remaining.filter((item): item is string => typeof item === "string")
+      : "next" in result && typeof result.next === "string"
+        ? [result.next]
+        : [];
+  return { evidence, remaining };
 }
 
 export function taskDeliveryProgress(detail: WorkflowRunDetail | undefined) {

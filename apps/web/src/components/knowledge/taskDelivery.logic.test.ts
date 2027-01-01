@@ -149,6 +149,16 @@ it("does not count a blocker, failed worker or rejection as delivered work", () 
   });
 });
 
+it("does not count an intermediate receipt, decision or remaining work as a delivery", () => {
+  const steps = [
+    { status: "progress", next: "second batch" },
+    { status: "decision", remaining: ["test"] },
+    { status: "completed", remaining: ["check"] },
+    { status: "completed", remaining: [] },
+  ].map((result) => step({ result, status: "completed", endedAt: at }));
+  expect(taskDeliveryProgress(detail(steps)).done).toBe(1);
+});
+
 it("keeps team receipts concise and separate from review intent", () => {
   expect(taskDeliveryReceipt({ title: "Fix mobile" }, true)).toBe(
     "Read-only consultation requested: Fix mobile",

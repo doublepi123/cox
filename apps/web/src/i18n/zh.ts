@@ -232,7 +232,7 @@ export const zh = {
   "Post note": "发表留言",
   "Task note": "任务留言",
   "Handle only this request. Do not close or reassign the task.":
-    "只处理本次请求，不要完成或转派整个任务。",
+    "完整处理本次请求，不要把任务标记为已完成，也不要更换负责人。",
   "One request only. The primary conversation stays unchanged.": "只处理这次请求，不更换主对话。",
   "Archived runs ({count})": "已归档（{count}）",
   "Restore to list": "放回列表",

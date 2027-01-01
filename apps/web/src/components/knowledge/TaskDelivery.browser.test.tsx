@@ -54,6 +54,68 @@ function taskSnapshot(task: NonNullable<KnowledgeEntry["task"]>): KnowledgeSnaps
   };
 }
 
+it("requires explicit follow-through consent and keeps the key after a lost reply", async () => {
+  setLanguagePreference("en");
+  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  const roleId = "e956b6e6-33a2-476b-9956-5de8e4418d0a";
+  const data: KnowledgeSnapshot = {
+    ...taskSnapshot({ ownerId: roleId }),
+    taskRoles: [
+      {
+        id: roleId,
+        name: "Owner",
+        specialty: "orchestrator",
+        model: null,
+        instructions: "Check",
+        runtimeMode: "approval-required",
+        worktree: false,
+        concurrency: 1,
+        budget: null,
+        skills: [],
+        shortcuts: [],
+      },
+    ],
+  };
+  const calls: Array<{ key: string; team: unknown }> = [];
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  await using app = await openWorkflowApp({
+    route: `/tasks?env=${ENVIRONMENT_ID}&project=${PROJECT_ID}&task=${taskId}`,
+    providers: [CODEX_PROVIDER],
+    width: 390,
+    height: 844,
+    studio: (input) => {
+      if (input.action !== "taskTeam") return {};
+      calls.push(input);
+      if (calls.length === 1) throw new Error("Response lost");
+      return { runId };
+    },
+  });
+  const button = (name: string) => app.screen.getByRole("button", { name, exact: true });
+  await button("@Owner").click();
+  await page.getByRole("textbox", { name: "Task message" }).fill("Complete all batches");
+  await expect.element(button("Preview")).toBeDisabled();
+  await page.getByRole("combobox", { name: "Responsibility" }).selectOptions("follow");
+  await button("Preview").click();
+  await page.getByRole("combobox", { name: "Maximum turns" }).selectOptions("4");
+  expect(button("Send request").query()).toBeNull();
+  expect(calls).toHaveLength(0);
+  await button("Preview").click();
+  await button("Send request").click();
+  await expect.element(page.getByText(/Response lost/)).toBeVisible();
+  await button("Send request").click();
+  await expect.poll(() => calls.length).toBe(2);
+  expect(calls[1]).toEqual(calls[0]);
+  expect(calls[1]?.team).toMatchObject({
+    taskId,
+    mode: "sequence",
+    lead: null,
+    followThrough: { maxTurns: 4 },
+    participants: [{ id: roleId, runtimeMode: "approval-required" }],
+  });
+  expect(JSON.stringify(calls[1]?.team)).toContain("Complete all batches");
+  expect(JSON.stringify(calls[1]?.team)).toContain("Check the delivery on a phone.");
+});
+
 it("shows role delivery progress and workflow questions on phone and desktop", async () => {
   setLanguagePreference("en");
   const engineer = {

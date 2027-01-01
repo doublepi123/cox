@@ -7,6 +7,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthSourceControlWriteScope,
   isProviderNativeSubagentThread,
   type KnowledgeEntry,
   getProviderAttachmentLimitError,
@@ -20,7 +21,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import { useTranslation } from "~/i18n";
-import { cn, newMessageId, newThreadId } from "~/lib/utils";
+import { cn, newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { TaskAttachmentList } from "./TaskAttachmentControls";
 import { useTaskFiles, useTaskFileLoader } from "./useTaskFiles";
@@ -38,11 +39,14 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { knowledgeTodoBlocked } from "./knowledgeActions.logic";
 import type { KnowledgeSectionProps } from "./KnowledgePanel";
-import { linkKnowledgeExecution } from "./useProjectKnowledge";
+import { linkKnowledgeExecution, refreshTaskSnapshot } from "./useProjectKnowledge";
 import { TaskCollaboration } from "./TaskCollaboration";
 import { SaveTaskResult } from "./SaveTaskResult";
 import { useTaskText } from "./taskViewState";
 import { TaskTeamRuns } from "./TaskTeamRuns";
+import { ownedDelivery, ownershipIssue, TaskOwnership, type Responsibility } from "./TaskOwnership";
+import { useWorkflowStudio } from "../workflows/useWorkflowStudio";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import type { TaskActivityStatus } from "./useTaskActivity";
 
 type Props = {
@@ -212,6 +216,12 @@ export function TaskActivity({
   const online = useConnectedEnvironmentIds().includes(environmentId);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canWorktree = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const studio = useWorkflowStudio(environmentId);
+  const workflows = useWorkflowEnvironmentIds().includes(environmentId);
+  const [responsibility, setResponsibility] = useState<Responsibility>("once");
+  const [turns, setTurns] = useState(6);
+  const attempt = useRef<{ key: string; signature: string } | null>(null);
   const start = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [text, setText] = useTaskText(
     JSON.stringify(["message", environmentId, projectId, todo.id]),
@@ -278,6 +288,20 @@ export function TaskActivity({
   const thread = useThreadShell(reply && canRead ? scopeThreadRef(environmentId, reply) : null);
   const agent = agents.find((a) => a.instanceId === target);
   const role = roles.find((r) => `role:${r.id}` === target);
+  const follow = !!role && responsibility === "follow";
+  const consult = !!role && responsibility === "consult";
+  const issue = !role
+    ? ""
+    : ownershipIssue(role, todo, zh) ||
+      (!workflows
+        ? t("Workflows are off")
+        : !studio.allowed
+          ? t("You do not have permission to run workflows on this server.")
+          : files.items.length
+            ? zh
+              ? "请先将新附件保存到任务，再交给负责人。"
+              : "Save new attachments to the task before dispatching."
+            : "");
   const models = agent ? roster.modelsFor(agent.instanceId) : [];
   const budget = todo.task?.budget?.softTokenLimit ?? role?.budget ?? null;
   const used = breakdown.total.tokens;
@@ -321,6 +345,8 @@ export function TaskActivity({
     !canWrite ||
     !online ||
     !message ||
+    Boolean(role && (!responsibility || (role.worktree && !canWorktree))) ||
+    Boolean(follow && issue) ||
     (!note &&
       (!project ||
         project.archivedAt ||
@@ -335,7 +361,11 @@ export function TaskActivity({
     [
       role ? taskSkillPrompt(role.skills) : null,
       role?.instructions,
-      t("Handle only this request. Do not close or reassign the task."),
+      consult
+        ? zh
+          ? "只读咨询：只给建议，不实施或转派。"
+          : "Read-only consultation: advice only. Do not implement or delegate."
+        : t("Handle only this request. Do not close or reassign the task."),
       message,
       `${t("Task details")}: ${todo.title}`,
       todo.body,
@@ -345,7 +375,21 @@ export function TaskActivity({
       .filter(Boolean)
       .join("\n\n"),
   ).text;
+  const deliveryTeam =
+    follow && role && selection
+      ? ownedDelivery({
+          projectId,
+          task: todo,
+          role,
+          roster,
+          message,
+          context,
+          maxTurns: turns,
+        })
+      : null;
   const signature = JSON.stringify([
+    responsibility,
+    deliveryTeam,
     target,
     selection,
     reply,
@@ -357,6 +401,9 @@ export function TaskActivity({
     data.revision,
   ]);
   const choose = (id: string, threadId: ThreadId | null = null) => {
+    const selectedRole = roles.find((r) => `role:${r.id}` === id);
+    setResponsibility(selectedRole?.specialty === "orchestrator" ? "" : "once");
+    setTurns(6);
     setTarget(id);
     setReply(threadId);
     setModel("");
@@ -379,12 +426,28 @@ export function TaskActivity({
         data.revision,
       );
       setReceipt({ kind: "recorded" });
+    } else if (deliveryTeam) {
+      const keySource = JSON.stringify(deliveryTeam);
+      if (attempt.current?.signature !== keySource)
+        attempt.current = { signature: keySource, key: randomUUID() };
+      const { runId } = await studio.call({
+        action: "taskTeam",
+        team: deliveryTeam,
+        key: attempt.current.key,
+        revision: data.revision,
+      });
+      if (!runId) throw new Error(t("The server did not return a new run."));
+      setReceipt({ kind: "workflow", runId });
+      await refreshTaskSnapshot(environmentId, projectId);
+      attempt.current = null;
     } else if (selection && label) {
       const threadId = reply ?? newThreadId(),
         messageId = newMessageId(),
         createdAt = new Date().toISOString();
-      const runtimeMode = thread?.runtimeMode ?? role?.runtimeMode ?? "approval-required";
-      const interactionMode = thread?.interactionMode ?? "default";
+      const runtimeMode = consult
+        ? "approval-required"
+        : (thread?.runtimeMode ?? role?.runtimeMode ?? "approval-required");
+      const interactionMode = consult ? "plan" : (thread?.interactionMode ?? "default");
       const title = `${label} · ${todo.title}`.slice(0, 80);
       const issue = getProviderAttachmentLimitError([
         ...(todo.task?.attachments ?? []),
@@ -507,6 +570,11 @@ export function TaskActivity({
     })),
     ...(todo.task?.executions ?? []).map((turn) => ({ at: turn.at ?? "", turn })),
   ].sort((a, b) => b.at.localeCompare(a.at));
+  const send = (
+    <Button size="sm-touch" disabled={Boolean(disabled)} onClick={() => void post()}>
+      {note ? t("Post note") : preview === signature ? t("Send request") : t("Preview")}
+    </Button>
+  );
   return (
     <div className="mx-auto grid w-full max-w-3xl min-w-0 gap-3">
       <TaskRoles
@@ -629,11 +697,7 @@ export function TaskActivity({
                 <option value="restart">{t("Stop and restart")}</option>
               </select>
             )}
-            <div className="ms-auto">
-              <Button size="sm-touch" disabled={Boolean(disabled)} onClick={() => void post()}>
-                {note ? t("Post note") : preview === signature ? t("Send request") : t("Preview")}
-              </Button>
-            </div>
+            {!role && <div className="ms-auto">{send}</div>}
           </div>
           {files.items.length > 0 && !note && (
             <p className="text-xs text-muted-foreground">
@@ -650,7 +714,24 @@ export function TaskActivity({
               <p className="text-xs text-muted-foreground">{t("No providers available")}</p>
             )
           )}
-          {!note && (
+          {role && (
+            <TaskOwnership
+              consult
+              value={responsibility}
+              onChange={(next) => {
+                setResponsibility(next);
+                setPreview("");
+              }}
+              turns={turns}
+              onTurns={(n) => {
+                setTurns(n);
+                setPreview("");
+              }}
+              issue={issue}
+              disabled={busy}
+            />
+          )}
+          {!note && !follow && !consult && responsibility && (
             <p className="text-xs text-muted-foreground">
               {unavailable
                 ? t("Continue in the original conversation.")
@@ -673,21 +754,40 @@ export function TaskActivity({
                       : t("Stop and restart")
                   : reply
                     ? t("Reply")
-                    : t("New thread")}{" "}
+                    : follow
+                      ? zh
+                        ? "持续负责"
+                        : "Follow through"
+                      : t("New thread")}{" "}
                 ·{" "}
                 {t(
-                  runtimeModeConfig[thread?.runtimeMode ?? role?.runtimeMode ?? "approval-required"]
-                    .label,
+                  runtimeModeConfig[
+                    consult
+                      ? "approval-required"
+                      : (thread?.runtimeMode ?? role?.runtimeMode ?? "approval-required")
+                  ].label,
                 )}
                 {role?.worktree ? ` · ${t("New worktree")}` : ""}
               </p>
               <p className="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere text-muted-foreground">
-                {brief}
+                {deliveryTeam?.brief ?? brief}
               </p>
               <TaskAttachmentList items={todo.task?.attachments ?? []} load={load} />
-              <Button size="sm-touch" variant="ghost" onClick={() => setPreview("")}>
-                {t("Cancel")}
-              </Button>
+            </div>
+          )}
+          {(role || (!note && preview === signature)) && (
+            <div className="flex items-center justify-end gap-2">
+              {preview === signature && (
+                <Button
+                  size="sm-touch"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => setPreview("")}
+                >
+                  {t("Cancel")}
+                </Button>
+              )}
+              {role && send}
             </div>
           )}
           {error && (

@@ -727,6 +727,52 @@ it("routes a member mention through confirmation, retaining the draft after a re
   );
 });
 
+it("keeps consultation separate from a bounded member delivery to an existing task", async () => {
+  using _locale = english();
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+  using _write = answerRpc(WS_METHODS.projectsKnowledgeWrite, () => Effect.succeed(data));
+  const threadId = "owned-chat";
+  const calls: WorkflowStudioInput[] = [];
+  await using _app = await openWorkflowApp({
+    route: route(threadId),
+    threads: [threadWithHistory(threadId, 1)],
+    providers: [CODEX_PROVIDER],
+    width: 390,
+    height: 844,
+    studio: (input) => {
+      if (input.action !== "taskTeam" && input.action !== "chatTeam") return {};
+      calls.push(input);
+      return { runId: "owned" };
+    },
+  });
+  await button("Send to a team or member").last().click();
+  await page.getByRole("combobox", { name: "Send to" }).selectOptions(`member:${roleId}`);
+  const destination = page.getByRole("combobox", { name: "Link task" });
+  await expect.element(destination).toHaveValue("");
+  const responsibility = page.getByRole("combobox", { name: "Responsibility" });
+  expect(responsibility.query()).toBeNull();
+  await destination.selectOptions(taskId);
+  await responsibility.selectOptions("follow");
+  await page.getByRole("combobox", { name: "Maximum turns" }).selectOptions("4");
+  await destination.selectOptions("");
+  expect(responsibility.query()).toBeNull();
+  await destination.selectOptions(taskId);
+  await expect.element(responsibility).toHaveValue("once");
+  await responsibility.selectOptions("follow");
+  expect(calls).toHaveLength(0);
+  await button("Start follow-through").click();
+  await expect.poll(() => calls.length).toBe(1);
+  expect(calls[0]).toMatchObject({
+    action: "taskTeam",
+    threadId,
+    team: {
+      taskId,
+      followThrough: { maxTurns: 6 },
+      participants: [{ id: roleId, runtimeMode: "approval-required" }],
+    },
+  });
+});
+
 it("transfers only one selected answer and links the team run without restarting it", async () => {
   using _locale = english();
   using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
