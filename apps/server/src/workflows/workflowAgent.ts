@@ -298,7 +298,10 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
               ? launch
               : undefined,
         prompt,
-        outputSchema,
+        outputSchema:
+          allowReply && outputSchema
+            ? { ...outputSchema, "x-cox-task-receipt": true }
+            : outputSchema,
         model: roleModel ?? options.model,
         project: roleModel ? run.projectId : options.project,
         environment: thread === undefined && !roleModel ? options.environment : thread?.environment,

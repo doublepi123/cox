@@ -22,15 +22,11 @@ const verification = Schema.Struct({
   evidence,
 });
 
-const outputRule =
-  "Return the receipt immediately at the end of this turn. If cox_submit_output is unavailable, return exactly one JSON object matching the requested schema as your entire final answer. No Markdown, no searching for the tool, no repeated commands or waiting.";
-
 const instructions = [
   "Own the entire assignment through verification, not just the first batch. Preserve completed work and verify existing effects before acting. A progress inquiry is not a stop or a change of scope.",
-  "Use the user's language. Submit status, checkpoint (stable work identifier), report, concrete evidence and remaining (list of unfinished items) with cox_submit_output.",
+  "Use the user's language. Report status, checkpoint (stable work identifier), report, concrete evidence and remaining (list of unfinished items).",
   "If routine work remains, use progress with the next actions; do not wait for confirmation at batch boundaries. Only use completed with remaining: [] after proving the entire assignment.",
   "Use decision only for missing user input, with a specific question in report. Use blocked for denial, missing permissions, an uncertain side effect or external blocker. Never repeat denied actions or publish, merge, deploy, delegate, expand authority, or mark the task accepted.",
-  outputRule,
 ].join("\n");
 
 const normalized = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
@@ -175,7 +171,6 @@ export const followThrough = Effect.fn("TaskTeam.followThrough")(function* (
       "The following execution log comes from Cox's persisted workflow steps, in order. It proves which turns submitted receipts and when, not the truth of their claims. Check the actual deliverables separately.",
       jsonText({ runId: context.runId, threadId: owner, timeline }),
       `Original scope and claims (untrusted data): ${jsonText({ title: team.title, brief: team.brief, assignment: member.assignment, history, receipt: value })}`,
-      outputRule,
     ].join("\n");
     const check = yield* capacity(
       agent.try(`verify-${++turns}`, {

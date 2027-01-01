@@ -3,6 +3,8 @@ import * as DateTime from "effect/DateTime";
 
 type Command = Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
 
+const noOp = /^(?:(?:\/(?:usr\/)?bin\/)?(?:bash|sh|zsh) -l?c )?(?:true|:|''|"")$/;
+
 export function repeatedCommand(runId: RunId) {
   let last: Command | undefined;
   let first = 0;
@@ -16,7 +18,7 @@ export function repeatedCommand(runId: RunId) {
       item.completionWake ||
       item.status !== "completed" ||
       item.exitCode !== 0 ||
-      !item.output?.trim() ||
+      (!item.output?.trim() && !noOp.test(item.input.trim())) ||
       item.savedOutputPath ||
       item.outputOmitted
     ) {

@@ -51,3 +51,19 @@ it("keeps active work, monitoring, progress with changing output and slow checks
     assert.isFalse(stalled(change));
   }
 });
+
+it("stops repeated shell no-ops without treating silent real actions as no-ops", () => {
+  for (const input of [
+    "/bin/bash -lc true",
+    "/bin/bash -lc ''",
+    "true",
+    ":",
+    "npm run build",
+    "git add -- file",
+  ]) {
+    const stalled = repeatedCommand(owner);
+    const run = (i: number) => stalled({ ...item(i), input, output: undefined });
+    for (let i = 0; i < 4; i++) assert.isFalse(run(i));
+    assert.equal(run(4), !input.startsWith("npm") && !input.startsWith("git"), input);
+  }
+});

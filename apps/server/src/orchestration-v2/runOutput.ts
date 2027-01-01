@@ -111,13 +111,21 @@ export const outputRequestProblem = (
     : outputSchemaProblem(schema);
 
 /** Appended to the turn's prompt: the agent learns the shape and how to hand the result back. */
-export const outputInstructions = (schema: OutputSchema): string =>
-  [
+export const outputInstructions = (schema: OutputSchema): string => {
+  if (schema["x-cox-task-receipt"] === true) {
+    return [
+      "Return exactly one JSON object as your entire final answer, matching this JSON Schema:",
+      JSON.stringify(schema),
+      "If blocked, report that in the receipt. If you already submitted with cox_submit_output, do not submit again. Do not search for tools, wait or run placeholder commands. Finish immediately once you have the evidence.",
+    ].join("\n");
+  }
+  return [
     "A program reads the result of this turn, not a person.",
     "When the work is done, call the `cox_submit_output` tool once with `json` set to JSON text matching this JSON Schema:",
     JSON.stringify(schema),
     "If you could not finish, still submit, with the fields that say so. A rejected submission names what did not fit: correct it and submit again.",
   ].join("\n");
+};
 
 /** Why a submission was turned down. What did not fit is in `cause`, never in the problem. */
 export interface OutputRejection {

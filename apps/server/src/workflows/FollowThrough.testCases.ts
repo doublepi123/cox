@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import { checkOutput, outputRequestProblem } from "../orchestration-v2/runOutput.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import { jsonText, type WorkflowRun, type WorkflowStep } from "./WorkflowStore.ts";
 
@@ -118,6 +120,16 @@ export function followThroughCases(
         assert.equal(end.status, "completed", end.detail ?? "");
         assert.lengthOf(calls, 3);
         assert.isTrue(calls.every((c) => c.managedTeam && c.outputSchema));
+        for (const [index, call] of calls.entries()) {
+          const schema = call.outputSchema;
+          if (!schema) throw new Error("Missing output schema");
+          assert.isNull(outputRequestProblem(schema, { text: call.prompt }));
+          const valid = index === 2 ? verified : delivered;
+          assert.isTrue(Result.isSuccess(yield* checkOutput(schema, jsonText(valid))));
+          assert.isTrue(
+            Result.isFailure(yield* checkOutput(schema, jsonText({ ...valid, approve: true }))),
+          );
+        }
         assert.equal(calls[1]?.thread, "t-1");
         assert.isUndefined(calls[1]?.launch);
         assert.include(calls[1]?.prompt ?? "", batchOne.remaining[0] ?? "");
