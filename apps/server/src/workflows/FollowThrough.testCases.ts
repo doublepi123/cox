@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
-import type { WorkflowRun, WorkflowStep } from "./WorkflowStore.ts";
+import { jsonText, type WorkflowRun, type WorkflowStep } from "./WorkflowStore.ts";
 
 type Provider = WorkflowAgents["Service"];
 type Call = Parameters<Provider["start"]>[0];
@@ -72,6 +72,40 @@ export function followThroughCases(
   run: (input: unknown, provider: Provider) => Effect.Effect<Delivery>,
 ) {
   it.effect(
+    "follow-through accepts a strict final JSON receipt without a redundant paid turn",
+    () =>
+      Effect.gen(function* () {
+        const { provider, calls } = fixture([
+          { reply: jsonText(batchOne) },
+          { reply: jsonText(delivered) },
+          { reply: jsonText(verified) },
+        ]);
+        const end = yield* run(ownerInput, provider);
+        assert.equal(end.status, "completed", end.detail ?? "");
+        assert.deepStrictEqual(
+          calls.map((c) => c.thread),
+          [undefined, "t-1", undefined],
+        );
+        assert.deepEqual(end.steps.find((s) => s.name === "owner-1")?.result, batchOne);
+      }),
+  );
+  it.effect(
+    "follow-through does not accept quoted JSON, extra authority, or a conflicting tool result",
+    () =>
+      Effect.gen(function* () {
+        for (const answer of [
+          { reply: `Example: ${jsonText(delivered)}` },
+          { reply: jsonText({ ...delivered, approval: true }) },
+          { reply: jsonText(delivered), output: { status: "blocked" } },
+        ]) {
+          const { provider, calls } = fixture([answer, { output: verified }]);
+          const end = yield* run(ownerInput, provider);
+          assert.equal(end.status, "stopped");
+          assert.isFalse(calls.some((c) => c.origin.step.startsWith("verify-")));
+        }
+      }),
+  );
+  it.effect(
     "follow-through keeps unfinished batches in the same thread until independently checked",
     () =>
       Effect.gen(function* () {
@@ -90,6 +124,7 @@ export function followThroughCases(
         assert.isUndefined(calls[2]?.thread);
         assert.equal(calls[2]?.launch?.runtimeMode, "approval-required");
         assert.equal(calls[2]?.launch?.interactionMode, "plan");
+        assert.include(calls[2]?.prompt ?? "", batchOne.evidence);
         assert.include(String(end.result), verified.evidence);
         assert.include(String(end.result), delivered.report);
       }),

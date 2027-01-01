@@ -46,6 +46,10 @@ export const TeamStepPrefix = Context.Reference<string>("cox/workflows/TeamStepP
 export const SingleAgentTurn = Context.Reference<boolean>("cox/workflows/SingleAgentTurn", {
   defaultValue: () => false,
 });
+export const TaskReceiptReply = Context.Reference<boolean>("cox/workflows/TaskReceiptReply", {
+  defaultValue: () => false,
+});
+const parseReply = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
 export interface AgentOptions<A, I> extends AgentLaunch {
   readonly brief: string;
@@ -219,6 +223,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   const run = yield* claim(name);
   const agents = yield* WorkflowAgents;
   const singleTurn = yield* SingleAgentTurn;
+  const allowReply = yield* TaskReceiptReply;
   const outputSchema =
     options.returns === undefined ? undefined : jsonSchemaOf(options.returns, true);
   // Only a turn asked for a result can owe one from a later turn.
@@ -432,10 +437,18 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       }
       // What the submitted result got wrong; undefined when nothing was submitted.
       let misfit: string | undefined;
-      if (result.output !== undefined) {
-        const decoded = yield* Effect.result(decodeOutput(result.output));
+      const output =
+        result.output !== undefined
+          ? result.output
+          : allowReply && result.reply.length <= 32000
+            ? Option.getOrUndefined(parseReply(result.reply))
+            : undefined;
+      if (output !== undefined) {
+        const decoded = yield* Effect.result(
+          decodeOutput(output, allowReply ? { onExcessProperty: "error" } : undefined),
+        );
         if (Result.isSuccess(decoded)) {
-          yield* done(round, result.output, result.reply);
+          yield* done(round, output, result.output === undefined ? undefined : result.reply);
           return { outcome: "done", value: decoded.success, thread: threadOf(turn) };
         }
         misfit = text(decoded.failure);
