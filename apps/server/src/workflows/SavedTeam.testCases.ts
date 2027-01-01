@@ -76,7 +76,7 @@ function script(outputs: Record<string, Schema.Json> = {}) {
       Effect.sync(() => {
         calls.push(call);
         const step = call.origin.step;
-        return { threadId: `thread-${step}`, turnId: step };
+        return { threadId: call.thread ?? `thread-${step}`, turnId: step };
       }),
     ),
     result: Effect.fn("script.result")(({ turnId }) =>
@@ -111,6 +111,139 @@ export function savedTeamCases(
   const blocked = { status: "blocked", report: "No verified base", split: [], safeToRetry: true };
   const plan = { items: [job(scan), job(fix), job(qa)] };
   const managed = { ...input(), delivery };
+  const partial = {
+    status: "progress",
+    report: "First batch checked",
+    checkpoint: "Desktop",
+    next: "Check mobile",
+    evidence: "Desktop fits at 1280px",
+    split: [],
+  };
+  it.effect("delivery progress keeps ownership and evidence until dependencies can run", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({
+        plan,
+        "work-1": partial,
+        "continue-work-1-1": complete,
+        "work-2": partial,
+        "continue-work-2-1": { ...partial, checkpoint: "Mobile", next: "Check tablet" },
+        "continue-work-2-2": complete,
+        "work-3": pass,
+      });
+      const ended = yield* run({ ...input(undefined, "adaptive", 8), delivery }, provider);
+      assert.deepInclude(resultOf(ended), { accepted: true });
+      assert.deepEqual(
+        calls.map((c) => c.origin.step),
+        [
+          "plan",
+          "work-1",
+          "continue-work-1-1",
+          "work-2",
+          "continue-work-2-1",
+          "continue-work-2-2",
+          "work-3",
+          "review",
+        ],
+      );
+      for (const c of [calls[2]!, calls[4]!, calls[5]!]) {
+        assert.equal(c.thread, c === calls[2] ? "thread-work-1" : "thread-work-2");
+        assert.isUndefined(c.launch);
+        assert.isUndefined(c.model);
+        assert.include(c.prompt, partial.evidence);
+      }
+      assert.include(calls[3]!.prompt, partial.evidence);
+      assert.include(calls[6]!.prompt, partial.evidence);
+      assert.deepEqual(ended.steps.find((s) => s.name === "work-1")?.result, partial);
+    }),
+  );
+  it.effect("delivery progress reserves shared budget across parallel jobs", () =>
+    Effect.gen(function* () {
+      const { provider, calls } = script({
+        plan: { items: [job(scan), { ...job(scan), id: "other" }, job(fix), job(qa)] },
+        "work-1": partial,
+        "work-2": partial,
+        "continue-work-1-1": complete,
+        "continue-work-2-1": complete,
+      });
+      const ended = yield* run({ ...input(undefined, "adaptive", 7), delivery }, provider);
+      assert.equal(ended.status, "stopped");
+      assert.include(ended.detail ?? "", "step budget");
+      assert.lengthOf(calls, 4);
+      assert.equal(calls.at(-1)?.thread, "thread-work-1");
+    }),
+  );
+  it.effect("delivery progress stops on cycles, empty proof or conflicting completion", () =>
+    Effect.gen(function* () {
+      for (const report of [
+        { ...partial, evidence: " " },
+        { ...partial, next: "" },
+        { ...partial, checkpoint: "" },
+        { ...complete, next: "Still need mobile" },
+        { ...partial, split: ["Delegate"] },
+        { ...partial, checkpoint: "Renamed", next: "Check tablet" },
+        partial,
+      ]) {
+        const { provider, calls } = script({
+          "work-1": report,
+          "continue-work-1-1": { ...partial, checkpoint: "Mobile", next: "Check tablet" },
+          "continue-work-1-2": { ...partial, checkpoint: " DESKTOP ", report: "Same again" },
+        });
+        const ended = yield* run({ ...input([editor, reviewer], "sequence"), delivery }, provider);
+        assert.equal(ended.status, "stopped");
+        const expected = report === partial ? 3 : report.next === "Check tablet" ? 2 : 1;
+        assert.lengthOf(calls, expected);
+        if (expected > 1) assert.include(ended.detail ?? "", "repeated");
+      }
+    }),
+  );
+  it.effect("delivery progress checks cost and never repeats approved risks", () =>
+    Effect.gen(function* () {
+      const fixed = input([editor], "sequence");
+      const cost = script({ "work-1": partial });
+      let checks = 0;
+      const ended = yield* run(
+        { ...fixed, delivery, maxCostUsd: 1, team: { ...fixed.team, maxCostUsd: 1 } },
+        { ...cost.provider, checkTeamBudget: () => Effect.sync(() => ++checks === 1) },
+      );
+      assert.equal(ended.status, "stopped");
+      assert.include(ended.detail ?? "", "cost budget");
+      assert.equal(checks, 2);
+      assert.lengthOf(cost.calls, 1);
+      const { provider, calls } = script({
+        plan,
+        "work-1": complete,
+        "work-2": {
+          ...complete,
+          status: "approval",
+          request: { action: "Import fixture", reason: "Check route" },
+        },
+        "decide-work-2": { decision: "approve", reason: "Within scope" },
+        "approved-work-2": partial,
+      });
+      assert.equal((yield* run(managed, provider)).status, "stopped");
+      assert.equal(calls.at(-1)?.origin.step, "approved-work-2");
+    }),
+  );
+  it.effect("delivery progress stops at cancellation, failure or a new blocker", () =>
+    Effect.gen(function* () {
+      for (const ending of ["stopped", "failed", "completed"] as const) {
+        const { provider, calls } = script({ plan, "work-1": partial });
+        const ended = yield* run(managed, {
+          ...provider,
+          result: (turn) =>
+            turn.turnId === "continue-work-1-1"
+              ? Effect.succeed({ ending, detail: "Interrupted", reply: "", output: blocked })
+              : provider.result(turn),
+        });
+        assert.equal(ended.status, "stopped");
+        assert.include(ended.detail ?? "", ending === "completed" ? blocked.report : "Interrupted");
+        assert.deepEqual(
+          calls.map((c) => c.origin.step),
+          ["plan", "work-1", "continue-work-1-1"],
+        );
+      }
+    }),
+  );
   it.effect("delivery retains the first blocker and parallel receipts when recovery fails", () =>
     Effect.gen(function* () {
       const { provider, calls } = script({

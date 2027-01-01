@@ -9,6 +9,7 @@ import { jsonText } from "./WorkflowStore.ts";
 import {
   DeliveryPlan,
   DeliveryProgress,
+  DeliveryWorker,
   repairTarget,
   TeamActionDecision,
   TeamActionRequest,
@@ -83,7 +84,7 @@ const DeliveryVerdict = Schema.Struct({
   safeToRetry: Schema.optionalKey(Schema.Boolean),
 });
 const isDeliveryPlan = Schema.is(DeliveryPlan);
-const isDeliveryProgress = Schema.is(DeliveryProgress);
+const isDeliveryWorker = Schema.is(DeliveryWorker);
 const Plan = Schema.Struct({
   plan: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(6000)),
   specialistIds: Schema.Array(Schema.String).check(Schema.isMaxLength(8)),
@@ -95,6 +96,7 @@ interface RoleStep extends Assignment {
   readonly verify: boolean;
   readonly allowance: number;
   readonly structuredReport?: boolean;
+  readonly allowProgress?: boolean;
   readonly decide?: boolean;
   readonly resolve?: boolean;
   readonly continueThread?: string;
@@ -155,6 +157,8 @@ export const roleRunner = Effect.fnUntraced(function* (
             });
           if (step.continueThread) {
             const continuation = { thread: { threadId: step.continueThread }, brief: step.job };
+            if (delivery && !step.verify && step.allowProgress)
+              return yield* agent.try(key, { ...continuation, returns: DeliveryWorker });
             if (delivery)
               return step.verify
                 ? yield* agent.try(key, { ...continuation, returns: DeliveryVerdict })
@@ -174,6 +178,8 @@ export const roleRunner = Effect.fnUntraced(function* (
               });
             if (step.verify)
               return yield* agent.try(key, { ...options, model, returns: DeliveryVerdict });
+            if (step.allowProgress)
+              return yield* agent.try(key, { ...options, model, returns: DeliveryWorker });
             if (step.structuredReport)
               return yield* agent.try(key, { ...options, model, returns: DeliveryProgress });
             if (name === "review")
@@ -217,7 +223,25 @@ export const roleRunner = Effect.fnUntraced(function* (
         const items = data && "items" in data ? data.items : undefined;
         const progress = data && "split" in data ? data : undefined;
         const repairId = data && "repairId" in data ? data.repairId : null;
-        const status = isDeliveryProgress(data) ? data.status : check?.verdict;
+        const worker = delivery && isDeliveryWorker(data) ? data : undefined;
+        const status = worker?.status ?? check?.verdict;
+        if (worker?.status === "completed" && worker.next)
+          return yield* stop(`${key}: completed with unfinished work.`);
+        let pending;
+        if (worker?.status === "progress") {
+          const { checkpoint, next, evidence } = worker;
+          if (!step.allowProgress || !checkpoint || !next || !evidence || worker.safeToRetry)
+            return yield* stop(`${key}: progress requires a checkpoint, next step and evidence.`);
+          if (!result.thread.threadId.trim() || result.thread.environment !== undefined)
+            return yield* stop(`${key}: cannot confirm the original delivery thread.`);
+          pending = { checkpoint, next, evidence };
+        }
+        if (
+          step.allowProgress &&
+          step.continueThread &&
+          result.thread.threadId !== step.continueThread
+        )
+          return yield* stop(`${key}: delivery thread changed.`);
         const request = data && "request" in data ? data.request : undefined;
         if (
           delivery &&
@@ -234,6 +258,7 @@ export const roleRunner = Effect.fnUntraced(function* (
         if (!text.trim()) return yield* stop(`${key}: empty report.`);
         return {
           used,
+          pending,
           check:
             check && (check.verdict === "pass" || check.verdict === "changes")
               ? { ...check, verdict: check.verdict }

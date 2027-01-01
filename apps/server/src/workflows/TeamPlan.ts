@@ -44,6 +44,13 @@ export const DeliveryProgress = Schema.Struct({
   ...TeamProgress.fields,
   status: Schema.Literals(["completed", "blocked", "failed", "approval"]),
   safeToRetry: Schema.optionalKey(Schema.Boolean),
+  next: Schema.optionalKey(job),
+});
+export const DeliveryWorker = Schema.Struct({
+  ...DeliveryProgress.fields,
+  status: Schema.Literals(["completed", "blocked", "failed", "approval", "progress"]),
+  checkpoint: Schema.optionalKey(job),
+  evidence: Schema.optionalKey(job),
 });
 export const repairTarget = Schema.NullOr(itemId);
 
