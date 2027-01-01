@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import { checkOutput, outputRequestProblem } from "../orchestration-v2/runOutput.ts";
+import { deliveryTraces } from "./specs/tla/FollowThrough.tla.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import { jsonText, type WorkflowRun, type WorkflowStep } from "./WorkflowStore.ts";
 
@@ -73,6 +74,45 @@ function fixture(responses: ReadonlyArray<Partial<AgentResult>>) {
 export function followThroughCases(
   run: (input: unknown, provider: Provider) => Effect.Effect<Delivery>,
 ) {
+  for (const maxTurns of [2, 3, 4]) {
+    for (const trace of deliveryTraces(maxTurns)) {
+      const actions = trace.map((step) => step.action).join(" → ");
+      it.effect(`follow-through with ${maxTurns} turns: ${actions}`, () =>
+        Effect.gen(function* () {
+          const { provider, calls } = fixture(
+            trace.map((step, i) => {
+              if (step.by === "verify")
+                return {
+                  output: {
+                    verdict: step.action === "refused" ? "blocked" : step.action,
+                    evidence: `Review ${i}`,
+                  },
+                };
+              if (step.action === "missing") return {};
+              return {
+                output: {
+                  ...(step.action === "complete" ? delivered : batchOne),
+                  ...(step.action === "blocked" ? { status: "blocked" } : {}),
+                  checkpoint: `batch-${i}`,
+                  evidence: `Checked batch ${i}`,
+                },
+              };
+            }),
+          );
+          const end = yield* run({ ...ownerInput, followThrough: { maxTurns } }, provider);
+          assert.deepStrictEqual(
+            calls.map((call) => [call.origin.step, call.thread]),
+            trace.map(({ by }, i) => [`${by}-${i + 1}`, i && by === "owner" ? "t-1" : undefined]),
+            end.detail ?? actions,
+          );
+          assert.equal(new Set(calls.map((call) => call.key)).size, trace.length);
+          const passed = trace.at(-1)?.action === "pass";
+          assert.equal(end.status, passed ? "completed" : "stopped", end.detail ?? actions);
+          assert.equal(end.result !== null, passed);
+        }),
+      );
+    }
+  }
   it.effect(
     "follow-through accepts a strict final JSON receipt without a redundant paid turn",
     () =>
