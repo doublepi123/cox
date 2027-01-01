@@ -727,6 +727,62 @@ it("routes a member mention through confirmation, retaining the draft after a re
   );
 });
 
+it("requires a scope for a coordinator even when the draft already links a task", async () => {
+  using _locale = english();
+  const thread = threadWithHistory("task-draft", 1);
+  const snapshot: KnowledgeSnapshot = {
+    ...data,
+    taskRoles: [{ ...data.taskRoles![0]!, specialty: "orchestrator" }],
+    entries: [{ ...data.entries[0]!, body: "Check the mobile\u200B view as well" }],
+  };
+  const calls: WorkflowStudioInput[] = [];
+  using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(snapshot));
+  using _write = answerRpc(WS_METHODS.projectsKnowledgeWrite, () => Effect.succeed(snapshot));
+  await using _app = await openWorkflowApp({
+    route: route(thread.id),
+    threads: [thread],
+    providers: [CODEX_PROVIDER],
+    studio: (input) => {
+      if (input.action !== "taskTeam") return {};
+      calls.push(input);
+      return { runId: "scoped" };
+    },
+  });
+  const { scopeThreadRef } = await import("@t3tools/client-runtime/environment");
+  const { useComposerDraftStore } = await import("~/composerDraftStore");
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  useComposerDraftStore.getState().setPrompt(ref, "Check both widths", {
+    threadId: thread.id,
+    environmentId: ENVIRONMENT_ID,
+    projectId: PROJECT_ID,
+    taskId,
+    entries: [],
+  });
+  await expect
+    .element(page.getByRole("textbox", { name: `Message Thread ${thread.id}` }))
+    .toHaveTextContent("Check both widths");
+  await button("Team").last().click();
+  await page.getByRole("combobox", { name: "Send to" }).selectOptions(`member:${roleId}`);
+  await expect.element(page.getByRole("combobox", { name: "Link task" })).toHaveValue(taskId);
+  const scope = page.getByRole("combobox", { name: "Responsibility" });
+  await expect.element(scope).toHaveValue("");
+  await expect.element(button("Dispatch")).toBeDisabled();
+  await scope.selectOptions("follow");
+  await expect
+    .element(page.getByText("Check the mobile view as well", { exact: true }))
+    .toBeVisible();
+  await button("Start follow-through").click();
+  await expect.poll(() => calls.length).toBe(1);
+  expect(calls[0]).toMatchObject({
+    action: "taskTeam",
+    team: {
+      taskId,
+      brief: "Check the mobile view as well\n\nCheck both widths",
+      followThrough: { maxTurns: 6 },
+    },
+  });
+});
+
 it("keeps consultation separate from a bounded member delivery to an existing task", async () => {
   using _locale = english();
   using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));

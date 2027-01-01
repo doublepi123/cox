@@ -135,7 +135,7 @@ export default function TeamDispatchDialog({
     destination: handoff?.consult
       ? ""
       : (draft.taskId ?? (target.startsWith("member:") ? "" : "new")),
-    responsibility: "once",
+    responsibility: "",
     turns: 6,
     requireAcceptance: true,
     storeReference: true,
@@ -183,9 +183,14 @@ export default function TeamDispatchDialog({
         entry.task.collaboratorTeamIds?.includes(profile.id)),
   );
   const task = tasks?.find((item) => item.id === taskId);
-  const follow = !!member && !!destination && responsibility === "follow";
+  const scopeMode = responsibility || (member?.specialty === "orchestrator" ? "" : "once");
+  const follow = !!member && !!destination && scopeMode === "follow";
   const ownerIssue = member ? ownershipIssue(member, task ?? null, zh) : "";
   const attachmentIds = task?.task?.attachments?.map((file) => file.id) ?? [];
+  const taskContext =
+    follow && task
+      ? teamBrief([task.body, task.task?.rejectReason].filter(Boolean).join("\n\n"), "", "")
+      : "";
   const brief = teamBrief(prompt, context, t("Selected history (reference only)"));
   const taskBody = storeReference ? brief : teamBrief(prompt, "", "");
   const base = {
@@ -216,7 +221,7 @@ export default function TeamDispatchDialog({
         ...(follow
           ? {
               followThrough: { maxTurns: turns },
-              brief: [task?.body, task?.task?.rejectReason, brief].filter(Boolean).join("\n\n"),
+              brief: [taskContext, brief].filter(Boolean).join("\n\n"),
             }
           : {}),
       };
@@ -245,7 +250,7 @@ export default function TeamDispatchDialog({
     (follow && ownerIssue) ||
     (!!member &&
       !!destination &&
-      !responsibility &&
+      !scopeMode &&
       (zh ? "请选择负责范围。" : "Choose responsibility.")) ||
     (planning && (zh ? "请先退出计划模式。" : "Leave plan mode before dispatching.")) ||
     (!canWorktree &&
@@ -451,7 +456,7 @@ export default function TeamDispatchDialog({
                   value={destination}
                   onChange={(e) => {
                     setDestination(e.target.value);
-                    setResponsibility(member?.specialty === "orchestrator" ? "" : "once");
+                    setResponsibility("");
                     setTurns(6);
                   }}
                 >
@@ -483,13 +488,21 @@ export default function TeamDispatchDialog({
             ) : null}
             {member && destination && (
               <TaskOwnership
-                value={responsibility}
+                value={scopeMode}
                 onChange={setResponsibility}
                 turns={turns}
                 onTurns={setTurns}
                 disabled={busy}
                 issue={ownerIssue}
               />
+            )}
+            {taskContext && (
+              <div className="grid min-w-0 gap-1">
+                <span>{zh ? "同时发送的任务内容" : "Included task details"}</span>
+                <p className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+                  {taskContext}
+                </p>
+              </div>
             )}
             {create && (
               <label className="flex min-h-8 items-center gap-2">

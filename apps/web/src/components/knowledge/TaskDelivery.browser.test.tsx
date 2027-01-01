@@ -1,5 +1,6 @@
 import {
   TASK_TEAM_WORKFLOW,
+  type KnowledgeChange,
   type KnowledgeEntry,
   type KnowledgeSnapshot,
   type WorkflowRunDetail,
@@ -54,11 +55,9 @@ function taskSnapshot(task: NonNullable<KnowledgeEntry["task"]>): KnowledgeSnaps
   };
 }
 
-it("requires explicit follow-through consent and keeps the key after a lost reply", async () => {
-  setLanguagePreference("en");
-  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
-  const roleId = "e956b6e6-33a2-476b-9956-5de8e4418d0a";
-  const data: KnowledgeSnapshot = {
+const roleId = "e956b6e6-33a2-476b-9956-5de8e4418d0a";
+function ownerSnapshot(): KnowledgeSnapshot {
+  return {
     ...taskSnapshot({ ownerId: roleId }),
     taskRoles: [
       {
@@ -76,6 +75,90 @@ it("requires explicit follow-through consent and keeps the key after a lost repl
       },
     ],
   };
+}
+
+it.each(["existing", "new"])(
+  "starts one bounded delivery from the %s task form",
+  async (source) => {
+    setLanguagePreference("en");
+    using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+    const saved = ownerSnapshot();
+    const create = source === "new";
+    let data: KnowledgeSnapshot = create ? { ...saved, entries: [] } : saved;
+    const changes: KnowledgeChange[] = [];
+    const calls: unknown[] = [];
+    using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
+    using _write = answerRpc(
+      WS_METHODS.projectsKnowledgeWrite,
+      ({ change }: { change: KnowledgeChange }) => {
+        changes.push(change);
+        if (change.type === "create") {
+          data = {
+            ...saved,
+            revision: "created",
+            entries: [
+              {
+                ...saved.entries[0]!,
+                title: change.fields.title,
+                body: change.fields.body ?? "",
+                task: {
+                  ownerId: roleId,
+                  acceptance: "user",
+                  ...(change.requestId ? { requestId: change.requestId } : {}),
+                },
+              },
+            ],
+          };
+        }
+        return Effect.succeed(data);
+      },
+    );
+    await using _app = await openWorkflowApp({
+      route: `/tasks?env=${ENVIRONMENT_ID}&project=${PROJECT_ID}${create ? "" : `&task=${taskId}`}`,
+      providers: [CODEX_PROVIDER],
+      width: 390,
+      height: 844,
+      studio: (input) => {
+        if (input.action !== "taskTeam") return {};
+        calls.push(input);
+        return { runId };
+      },
+    });
+    const label = create ? "New task" : "Start task";
+    await page.getByRole("button", { name: label, exact: true }).click();
+    const form = page.getByRole("dialog", { name: label, exact: true });
+    if (create) {
+      await form.getByRole("textbox", { name: "Description" }).fill("Check all batches");
+      await form.getByRole("combobox", { name: "Task owner" }).selectOptions(roleId);
+    }
+    await expect
+      .element(form.getByRole("button", { name: create ? "Create and run" : "Start task" }))
+      .toBeDisabled();
+    await form.getByRole("combobox", { name: "Responsibility" }).selectOptions("follow");
+    await form.getByRole("combobox", { name: "Maximum turns" }).selectOptions("4");
+    expect(calls).toHaveLength(0);
+    await form.getByRole("button", { name: "Start follow-through" }).click();
+    await expect.poll(() => calls.length).toBe(1);
+    expect(calls).toMatchObject([
+      {
+        revision: create ? "created" : "a",
+        team: {
+          taskId,
+          brief: create ? "Check all batches" : saved.entries[0]!.body,
+          participants: [{ id: roleId, runtimeMode: "approval-required" }],
+          followThrough: { maxTurns: 4 },
+        },
+      },
+    ]);
+    expect(changes.filter((c) => c.type === "create")).toHaveLength(create ? 1 : 0);
+    if (create) expect(changes[0]).toMatchObject({ ownerId: roleId, requireAcceptance: true });
+  },
+);
+
+it("requires explicit follow-through consent and keeps the key after a lost reply", async () => {
+  setLanguagePreference("en");
+  using _language = { [Symbol.dispose]: () => setLanguagePreference("system") };
+  const data = ownerSnapshot();
   const calls: Array<{ key: string; team: unknown }> = [];
   using _read = answerRpc(WS_METHODS.projectsKnowledgeRead, () => Effect.succeed(data));
   await using app = await openWorkflowApp({
