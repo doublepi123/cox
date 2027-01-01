@@ -2995,6 +2995,9 @@ it.effect(
           assert.equal(next.thread, "thread-1");
           assert.include(next.prompt, "Linux");
           yield* agents.end(runId, "owner-2/0", { output: delivered });
+          const review = yield* agents.started(runId, "verify-3/0");
+          assert.include(review.prompt, "Which validation target?");
+          assert.include(review.prompt, "Linux");
           yield* agents.end(runId, "verify-3/0", { output: verified });
           const result = yield* service.waitFor(runId, status("completed", "stopped", "paused"));
           assert.equal(result.status, "completed", result.detail ?? "");
