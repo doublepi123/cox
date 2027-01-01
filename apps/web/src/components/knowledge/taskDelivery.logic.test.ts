@@ -131,6 +131,24 @@ it("uses role names for generic steps and counts only delivery jobs", () => {
   ).toEqual({ done: 1, failed: 0, active: true, queued: true, total: 2 });
 });
 
+it("does not show stale work or questions after cancellation", () => {
+  const ended = { ...run, status: "cancelled", endedAt: at } as const;
+  const snapshot = {
+    ...detail([step({ threadId: "owner" }), step({ name: "capacity", kind: "queue" })]),
+    run: ended,
+  };
+  const activity = workflowActivityStatus(
+    ended,
+    snapshot,
+    [thread({ hasPendingApprovals: true })],
+    [{ runId: run.runId }],
+  );
+  expect(activity.hasPendingApprovals).toBe(false);
+  expect(activity.hasPendingUserInput).toBe(false);
+  expect(activity.queued).toBeFalsy();
+  expect(taskDeliveryProgress(snapshot)).toMatchObject({ active: false, queued: false });
+});
+
 it("does not count a blocker, failed worker or rejection as delivered work", () => {
   const reports = [
     { status: "blocked" },

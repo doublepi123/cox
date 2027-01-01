@@ -123,7 +123,9 @@ export function taskRunText(
   return [
     summary,
     `${zh ? "团队验收" : "Team acceptance"}: ${status}`,
-    result.evidence && `${zh ? "验证证据" : "Evidence"}: ${withoutMarker(result.evidence)}`,
+    result.evidence &&
+      !summary.endsWith(result.evidence) &&
+      `${zh ? "验证证据" : "Evidence"}: ${withoutMarker(result.evidence)}`,
     result.lesson && `${zh ? "经验" : "Lessons"}: ${withoutMarker(result.lesson)}`,
   ]
     .filter(Boolean)
@@ -197,10 +199,12 @@ function StepRequests({
 
 function MemberStep({
   step,
+  ended,
   environmentId,
   open,
 }: {
   readonly step: WorkflowStep;
+  readonly ended: boolean;
   readonly environmentId: EnvironmentId;
   readonly open: (id: ThreadId, messageId?: string) => void;
 }) {
@@ -250,13 +254,19 @@ function MemberStep({
   const phase = round?.[1] === "verify" ? (zh ? "复核" : "Verification") : zh ? "执行" : "Work";
   return (
     <div className="grid min-w-0 gap-1 border-t py-2">
-      {local && step.status === "running" && (
+      {local && !ended && state === "running" && (
         <StepRequests threadRef={local} label={label} messageId={step.messageId} open={open} />
       )}
       <details>
         <summary className="min-h-11 cursor-pointer py-3 text-sm wrap-anywhere sm:min-h-7 sm:py-1">
           {round ? `${phase} ${round[2]}${thread ? ` · ${label}` : ""}` : label} ·{" "}
-          {state === "progress" ? (zh ? "阶段进展" : "Checkpoint") : t(statusLabels[state])}
+          {ended && state === "running"
+            ? t("Interrupted")
+            : state === "progress"
+              ? zh
+                ? "阶段进展"
+                : "Checkpoint"
+              : t(statusLabels[state])}
         </summary>
         {thread && !thread.deletedAt && (
           <div>
@@ -588,8 +598,16 @@ export function TaskTeamRuns({
           ?.find((tag) => /^follow-through:\d+$/.test(tag))
           ?.split(":")[1];
         const checkpoint = detail && limit ? currentCheckpoint(detail.steps) : null;
-        const queued =
-          progress.queued || activity.get(JSON.stringify(["workflow", record.id]))?.queued;
+        const status = activity.get(JSON.stringify(["workflow", record.id]));
+        const live = !detail?.run.endedAt;
+        const queued = live && (progress.queued || status?.queued);
+        const needsInput =
+          live &&
+          (detail?.questions?.length ||
+            status?.hasPendingApprovals ||
+            status?.hasPendingUserInput ||
+            status?.pendingSubagentRequest ||
+            status?.pendingGuestMessageCount);
         return (
           <article key={record.id} className="grid min-w-0 gap-2 border-b py-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -606,11 +624,12 @@ export function TaskTeamRuns({
                   ? t("Queued")
                   : detail
                     ? t(
-                        detail.questions?.length && !detail.run.endedAt
+                        needsInput
                           ? "Needs you"
                           : detail.run.status === "waiting" &&
                               detail.run.detail?.startsWith("agent ") &&
-                              progress.active
+                              progress.active &&
+                              !status?.blockedOnThreadWait
                             ? "Running"
                             : hasTeamHandoff(detail.run)
                               ? "Awaiting review"
@@ -619,7 +638,13 @@ export function TaskTeamRuns({
                     : t("Open run")}
               </span>
               <span className="text-xs text-muted-foreground">
-                {zh ? `第 ${round} 轮` : `Round ${round}`}
+                {limit
+                  ? zh
+                    ? `第 ${round} 次派发`
+                    : `Dispatch ${round}`
+                  : zh
+                    ? `第 ${round} 轮`
+                    : `Round ${round}`}
               </span>
               {limit ? (
                 <span className="text-xs text-muted-foreground tabular-nums">
@@ -681,23 +706,25 @@ export function TaskTeamRuns({
                   detail={detail}
                 />
               )}
-            {detail?.questions?.map((question) => (
-              <WorkflowQuestionRow
-                key={`${question.runId}:${question.name}`}
-                question={question}
-                environmentId={section.environmentId}
-                detail={detail}
-                open={open}
-                openRun={openRun}
-                showText={!latest}
-              />
-            ))}
+            {live &&
+              detail?.questions?.map((question) => (
+                <WorkflowQuestionRow
+                  key={`${question.runId}:${question.name}`}
+                  question={question}
+                  environmentId={section.environmentId}
+                  detail={detail}
+                  open={open}
+                  openRun={openRun}
+                  showText={!latest}
+                />
+              ))}
             {detail?.steps
               .filter((step) => step.kind === "agent")
               .map((step) => (
                 <MemberStep
                   key={`${step.name}:${step.startedAt}`}
                   step={step}
+                  ended={!live}
                   environmentId={section.environmentId}
                   open={open}
                 />

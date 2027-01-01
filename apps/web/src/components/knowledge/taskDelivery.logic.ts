@@ -40,9 +40,10 @@ export function workflowActivityStatus(
   stepThreads: readonly (TodoBoardThreadStatus | null)[],
   questions: readonly { readonly runId: string }[],
 ): TaskActivityStatus {
-  const pending = stepThreads.filter((thread) => thread !== null);
+  const live = !run.endedAt;
+  const pending = live ? stepThreads.filter((thread) => thread !== null) : [];
   const queued =
-    detail?.steps.some((step) => step.kind === "queue" && step.status === "running") ?? false;
+    live && !!detail?.steps.some((step) => step.kind === "queue" && step.status === "running");
   const childNeedsInput = detail?.children?.some(
     (child) =>
       !child.endedAt &&
@@ -54,11 +55,12 @@ export function workflowActivityStatus(
     deliveryState,
     hasPendingApprovals: pending.some((thread) => thread.hasPendingApprovals),
     hasPendingUserInput:
-      (run.status === "paused" && !run.resumesAt) ||
-      !!childNeedsInput ||
-      questions.some((question) => question.runId === run.runId) ||
-      (detail?.questions?.length ?? 0) > 0 ||
-      pending.some((thread) => thread.hasPendingUserInput),
+      live &&
+      ((run.status === "paused" && !run.resumesAt) ||
+        !!childNeedsInput ||
+        questions.some((question) => question.runId === run.runId) ||
+        (detail?.questions?.length ?? 0) > 0 ||
+        pending.some((thread) => thread.hasPendingUserInput)),
     pendingSubagentRequest:
       pending.find((thread) => thread.pendingSubagentRequest)?.pendingSubagentRequest ?? null,
     pendingGuestMessageCount: pending.reduce(
@@ -119,9 +121,10 @@ export function taskDeliveryProgress(detail: WorkflowRunDetail | undefined) {
   return {
     done: steps.filter((step) => deliveryStepStatus(step) === "completed").length,
     failed: steps.filter((step) => deliveryStepStatus(step) === "failed").length,
-    active: steps.some((step) => step.status === "running"),
+    active: !detail?.run.endedAt && steps.some((step) => step.status === "running"),
     queued:
-      detail?.steps.some((step) => step.kind === "queue" && step.status === "running") ?? false,
+      !detail?.run.endedAt &&
+      !!detail?.steps.some((step) => step.kind === "queue" && step.status === "running"),
     total: steps.length,
   };
 }
