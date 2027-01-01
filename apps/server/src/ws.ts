@@ -3315,6 +3315,11 @@ export const layerWsRpc = (
             const experience = teamExperience(data, input.team);
             const team: TaskTeamInput = {
               ...input.team,
+              ...(input.team.followThrough &&
+              entry?.task?.ownerId &&
+              entry.task.ownerId === input.team.participants[0]?.id
+                ? { followThrough: { ...input.team.followThrough, boundToOwner: true } }
+                : {}),
               ...(experience ? { experience } : {}),
               ...(profile
                 ? { teamScope: data.teams?.some((t) => t.id === profile.id) ? "project" : "global" }

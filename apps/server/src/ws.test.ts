@@ -3040,12 +3040,12 @@ it.effect(
     }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 
-it.effect(
-  "pins one follow-through dispatch across concurrent requests and rejects a stale role",
-  () =>
+it.effect.each([true, false])(
+  "pins one follow-through dispatch across concurrent requests and rejects a stale role (assigned: %s)",
+  (assigned) =>
     Effect.gen(function* () {
       const { stateDir } = yield* ServerConfigModule.ServerConfig;
-      const projectId = ProjectId.make("project:follow-through");
+      const projectId = ProjectId.make(`project:follow-through-${assigned}`);
       const scope = { stateDir, workspaceRoot: stateDir, projectId };
       const role = {
         id: "7ae88eca-fb84-438c-9f56-50739a06fea1",
@@ -3076,6 +3076,7 @@ it.effect(
           {
             type: "create",
             fields: { kind: "todo", title: "Check" },
+            ...(assigned ? { ownerId: role.id } : {}),
           },
           "user",
         );
@@ -3118,6 +3119,23 @@ it.effect(
       const replies = yield* Effect.all([send(input), send(input)], { concurrency: 2 });
       assert.deepEqual(replies, [{ runId: "studio-run-1" }, { runId: "studio-run-1" }]);
       assert.lengthOf(calls, 1);
+      assert.deepInclude(calls[0], {
+        start: {
+          workflow: "cox-task-team",
+          input: {
+            ...input.team,
+            followThrough: {
+              maxTurns: 6,
+              ...(assigned ? { boundToOwner: true } : {}),
+            },
+          },
+          options: {
+            version: 1,
+            idempotencyKey: `task:${projectId}:${taskId}:${input.key}`,
+            studio: { fingerprint: "cox-task-team-v1" },
+          },
+        },
+      });
       const data = yield* Effect.promise(() => Knowledge.readKnowledge(scope));
       assert.isFalse(data.entries[0]?.done);
       assert.deepEqual(

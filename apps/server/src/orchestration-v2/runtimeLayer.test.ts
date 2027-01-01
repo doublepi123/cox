@@ -49,6 +49,7 @@ import {
   RunAttemptId,
   RunId,
   ScheduledTaskId,
+  TASK_TEAM_WORKFLOW,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -73,6 +74,7 @@ import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as Knowledge from "../project/ProjectKnowledge.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -9634,6 +9636,144 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
 );
 
 it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
+  it.effect.each(["remove", "replace", "note"] as const)(
+    "checks the assigned owner before a follow-through continuation: %s",
+    (change) =>
+      Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const agents = yield* WorkflowAgents;
+        const projectId = ProjectId.make(`workflow-assignment-${change}`);
+        const threadId = ThreadId.make(`${projectId}:thread`);
+        const runId = `${projectId}:run`;
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceRoot = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const scope = { stateDir, workspaceRoot, projectId };
+        const owner = {
+          id: "7ae88eca-fb84-438c-9f56-50739a06fea1",
+          name: "Lead",
+          instructions: "Check",
+          model: modelSelection,
+          runtimeMode: "approval-required",
+          worktree: false,
+          concurrency: 1,
+          skills: [],
+          shortcuts: [],
+          budget: null,
+        } as const;
+        const alternate = { ...owner, id: "7ae88eca-fb84-438c-9f56-50739a06fea2", name: "Other" };
+        yield* projects.create({
+          commandId: CommandId.make(`${projectId}:project`),
+          projectId,
+          title: "Assigned work",
+          workspaceRoot,
+        });
+        const taskId = yield* Effect.promise(async () => {
+          for (const role of [owner, alternate]) {
+            await Knowledge.writeAgentDirectory(
+              stateDir,
+              {
+                scope: "project",
+                projectId,
+                revision: (await Knowledge.readAgentDirectory(stateDir, scope)).revision,
+                change: { type: "save", role },
+              },
+              scope,
+            );
+          }
+          const data = await Knowledge.writeKnowledge(
+            scope,
+            (await Knowledge.readKnowledge(scope)).revision,
+            {
+              type: "create",
+              ownerId: owner.id,
+              fields: { kind: "todo", title: "Check" },
+            },
+            "user",
+          );
+          const id = data.entries[0]!.id;
+          assert.equal(data.entries[0]?.task?.ownerId, owner.id);
+          await Knowledge.writeKnowledge(
+            scope,
+            data.revision,
+            change === "note"
+              ? { type: "task", id, action: "note", text: "Keep going" }
+              : {
+                  type: "task",
+                  id,
+                  action: "owner",
+                  roleId: change === "remove" ? null : alternate.id,
+                },
+            "user",
+          );
+          return id;
+        });
+        const origin = { runId, workflow: TASK_TEAM_WORKFLOW, step: "owner-1" };
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId,
+          title: "Assigned work",
+          modelSelection,
+          runtimeMode: owner.runtimeMode,
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "system",
+          creationSource: "server",
+          workflowRun: {
+            ...origin,
+            environmentId: EnvironmentId.make("workflow-agents"),
+            managedTeam: true,
+          },
+        });
+        const followThrough = { maxTurns: 4, boundToOwner: true } as const;
+        const result = yield* agents
+          .start({
+            key: `${runId}/owner-2/0`,
+            origin: { ...origin, step: "owner-2" },
+            title: "Check",
+            prompt: "Continue",
+            thread: threadId,
+            managedTeam: true,
+            project: undefined,
+            environment: undefined,
+            model: undefined,
+            outputSchema: undefined,
+            ownership: {
+              projectId,
+              taskId,
+              title: "Check",
+              brief: "Finish both batches",
+              mode: "sequence",
+              participants: [{ ...owner, role: "Check", assignment: "" }],
+              lead: null,
+              followThrough,
+            },
+          })
+          .pipe(Effect.result);
+        const actual = yield* orchestrator.getThreadProjection(threadId);
+        if (change === "note") {
+          assert.isTrue(Result.isSuccess(result));
+          assert.lengthOf(actual.runs, 1);
+        } else {
+          assert.isTrue(Result.isFailure(result));
+          if (Result.isFailure(result))
+            assert.include(result.failure.reason, "permissions changed");
+          assert.isEmpty(actual.runs);
+        }
+      }).pipe(
+        Effect.provide(
+          layerWorkflowAgentThreads.pipe(
+            Layer.provideMerge(layerServerConfig),
+            Layer.provideMerge(layerPlatformTest),
+          ),
+        ),
+      ),
+  );
+
   it.effect.each([
     { name: "new", outcome: "starting", cancelled: false, recorded: true },
     { name: "continued", outcome: "starting", cancelled: false, recorded: true },

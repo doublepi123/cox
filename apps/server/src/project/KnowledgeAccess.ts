@@ -190,6 +190,7 @@ export function taskTeamReady(
       team.recipe ||
       team.lead ||
       team.participants.length !== 1 ||
+      (team.followThrough.boundToOwner && task?.task?.ownerId !== team.participants[0]?.id) ||
       task?.task?.budget)
   )
     return false;

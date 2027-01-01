@@ -251,7 +251,10 @@ export const TeamWorkflowStart = knowledgeStruct({
 export type TeamWorkflowStart = typeof TeamWorkflowStart.Type;
 export const TaskTeamInput = knowledgeStruct({
   followThrough: Schema.optionalKey(
-    knowledgeStruct({ maxTurns: TeamStepLimit.check(Schema.isGreaterThanOrEqualTo(2)) }),
+    knowledgeStruct({
+      maxTurns: TeamStepLimit.check(Schema.isGreaterThanOrEqualTo(2)),
+      boundToOwner: Schema.optionalKey(Schema.Literal(true)),
+    }),
   ),
   delivery: Schema.optionalKey(
     knowledgeStruct({
