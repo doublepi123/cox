@@ -3234,6 +3234,34 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+for (const consultation of [false, true]) {
+  it.effect(`does not retry a failed single role request (consultation: ${consultation})`, () =>
+    Effect.gen(function* () {
+      const started: string[] = [];
+      const result = yield* runTeamDelivery(
+        {
+          ...teamInput,
+          participants: [participant(1)],
+          ...(consultation ? { consultation: true } : {}),
+        },
+        WorkflowAgents.of({
+          start: ({ key }) =>
+            Effect.sync(() => {
+              started.push(key);
+              return { threadId: "worker", turnId: key };
+            }),
+          result: () =>
+            Effect.succeed({ ending: "failed" as const, detail: "connection lost", reply: "" }),
+          interrupt: () => Effect.succeed("ended" as const),
+        }),
+      );
+      assert.equal(result.status, "paused");
+      assert.include(result.detail ?? "", "connection lost");
+      assert.lengthOf(started, 1);
+    }),
+  );
+}
+
 const attachmentIds = ["ce0f483b-2987-4abb-b553-a1ad6c96018a"];
 
 const checkTaskFiles = (input: Started) => {

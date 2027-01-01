@@ -90,7 +90,10 @@ export const taskTeamWorkflow = {
             { limit: member.concurrency },
             agent(step, taskRoleOptions(team, member, { job, evidence })).pipe(
               Effect.provideService(WorkflowAgents, roleAgents),
-              Effect.provideService(SingleAgentTurn, team.consultation === true),
+              Effect.provideService(
+                SingleAgentTurn,
+                team.consultation === true || (!team.lead && team.participants.length === 1),
+              ),
             ),
           );
         const plan = team.lead
