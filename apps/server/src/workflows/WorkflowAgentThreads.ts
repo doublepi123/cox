@@ -5,7 +5,7 @@ import {
   type ModelSelection,
   ProjectId,
   ProviderInstanceId,
-  type RunId,
+  RunId,
   TASK_TEAM_WORKFLOW,
   ThreadId,
 } from "@t3tools/contracts";
@@ -26,8 +26,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { teamBudgetAllowsNext } from "./WorkflowStepUsage.ts";
+import { repeatedCommand } from "./RepeatedCommand.ts";
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 
 import { ServerConfig } from "../config.ts";
@@ -239,6 +241,11 @@ const make = Effect.gen(function* () {
               reason: "Task thread stopped or changed. Check its current scope before continuing.",
             });
         }
+        const guardFrom = task
+          ? yield* threads
+              .getThreadEventSequence(threadId)
+              .pipe(Effect.mapError(failed("Cannot observe task progress")))
+          : undefined;
         const sent = yield* threads
           .sendToThread({
             projectId: shell.projectId,
@@ -253,7 +260,7 @@ const make = Effect.gen(function* () {
             creationSource: "server",
           })
           .pipe(Effect.mapError(failed("Could not send to the thread")));
-        return { threadId, turnId: sent.run.id };
+        return { threadId, turnId: sent.run.id, ...(guardFrom === undefined ? {} : { guardFrom }) };
       }
 
       if (input.project === undefined) {
@@ -359,7 +366,7 @@ const make = Effect.gen(function* () {
           reason: `Thread ${launched.threadId} started without a turn for its first message.`,
         });
       }
-      return { threadId: launched.threadId, turnId: run.id };
+      return { threadId: launched.threadId, turnId: run.id, ...(task ? { guardFrom: 0 } : {}) };
     }),
     result: Effect.fn("WorkflowAgentThreads.result")(function* (turn, options) {
       yield* requireLocal(turn.environment);
@@ -374,15 +381,56 @@ const make = Effect.gen(function* () {
       }
       // The newest turn already seen to end without the result, so quiet is not restarted by it.
       let quietSince = -1;
+      const runId = RunId.make(turn.turnId);
+      let guardFrom = turn.guardFrom;
+      const wait = threads
+        .waitForThread({
+          projectId: shell.projectId,
+          threadId,
+          runId,
+          timeoutMs: Duration.toMillis(WAIT_SLICE),
+        })
+        .pipe(Effect.mapError(failed("Could not wait for the turn")));
       while (true) {
-        const waited = yield* threads
-          .waitForThread({
-            projectId: shell.projectId,
-            threadId,
-            runId: turn.turnId as RunId,
-            timeoutMs: Duration.toMillis(WAIT_SLICE),
-          })
-          .pipe(Effect.mapError(failed("Could not wait for the turn")));
+        const stalled = repeatedCommand(runId);
+        const waited = yield* guardFrom === undefined
+          ? wait
+          : Effect.raceFirst(
+              wait,
+              threads
+                .streamStoredEventsFrom({
+                  threadId,
+                  afterSequence: guardFrom,
+                  eventType: "turn-item.updated",
+                })
+                .pipe(
+                  Stream.filter(
+                    ({ event }) => event.type === "turn-item.updated" && stalled(event.payload),
+                  ),
+                  Stream.runHead,
+                  Effect.flatMap((match) =>
+                    Option.isSome(match) ? Effect.succeed(null) : Effect.never,
+                  ),
+                  Effect.mapError(failed("Could not observe task progress")),
+                ),
+            );
+        if (!waited) {
+          const reason =
+            "Repeated the same successful command five times with identical output in one minute. Check the last result before resuming.";
+          const interrupted = yield* threads
+            .interruptThread({
+              projectId: shell.projectId,
+              threadId,
+              runId,
+              reason,
+              commandId: CommandId.make(`workflow:stalled:${runId}`),
+            })
+            .pipe(Effect.mapError(failed("Could not stop the repeated command")));
+          if (interrupted.type === "interrupt_requested")
+            return { ending: "stopped" as const, detail: reason, reply: "" };
+          guardFrom = undefined;
+          continue;
+        }
         let run = waited.run;
         if (waited.timedOut || run === null) continue;
         // The agent may have ended its turn to wait for something that will wake it.
