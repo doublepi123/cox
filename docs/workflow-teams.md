@@ -60,3 +60,13 @@ Only `teamId` and `brief` are accepted. The server pins the directory revision a
 When a trusted project workflow selects a role with `Cox.agents`, pass the returned `member.model` directly to `Cox.agent` or `Cox.agent.try` with the selected `projectId` and `member.runtimeMode`. An `approval-required` role then runs under the same noninteractive, read-only boundary, including when queued with `Cox.within`. An unsupported operation must be reported as blocked, not silently granted. The workflow can use `Cox.ask` for a decision.
 
 This binding belongs to the current run. A role cannot be redirected to another project, environment or worktree, or switched to a more permissive mode. A separately constructed model selection, even with the same name, is an ordinary agent, not a role credential. A continued thread keeps its original permissions. This does not approve requests already pending in a running thread.
+
+## Keep a role responsible for an entire delivery
+
+In a task's **Activity**, select a saved role, write the request, choose **Follow through to verification**, set **Maximum turns**, and preview before sending. The same choice is available when starting a task with its owner or linking a chat handoff to a member's task. A note does not notify an agent. A single request does not authorize another paid turn. A read-only consultation is not a delivery. Existing conversations are never converted or restarted automatically.
+
+The limit includes the owner's turns, a possible receipt correction, verification and rework. It is not a limit on tokens, tool calls or the cost of a single turn. A role or task with a separate token budget cannot use this mode. An unfinished batch stays on the original execution thread. Each checkpoint records evidence and remaining work. A user decision waits for an explicit answer; opening progress does not send another request. Use the task's stop control to cancel the whole run.
+
+For a root checkout, a separate read-only turn checks the original assignment against the candidate and the recorded batches. An isolated worktree stays on the original thread for a self-check and still needs manual integration. Neither path accepts the result on the user's behalf or authorizes publication. If the limit is reached, a checkpoint repeats, permissions change, or the outcome is uncertain, inspect the delivery record before starting more work. A fresh dispatch has its own budget and thread; explicitly include any prior evidence it needs.
+
+Saved teams can also report a partial batch for a delivery item. A worker with a new checkpoint, evidence and a next step continues in the same thread, using only unreserved calls in the team's existing budget. Dependent work waits for that item to finish.
